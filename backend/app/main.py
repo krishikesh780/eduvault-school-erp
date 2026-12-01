@@ -1,0 +1,146 @@
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.api.v1 import (
+    academics,
+    admissions,
+    auth,
+    automation,
+    features,
+    materials,
+    media,
+    school_team,
+    students,
+    website,
+)
+from app.core.config import get_settings, uploads_root
+from app.db.database import init_db
+
+cfg = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title=cfg.APP_NAME, lifespan=lifespan)
+
+_cors_origins = {
+    "http://localhost:5176",
+    "http://127.0.0.1:5176",
+    "http://localhost:8020",
+    "http://127.0.0.1:8020",
+    cfg.PUBLIC_APP_URL.rstrip("/"),
+}
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o for o in _cors_origins if o],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+if getattr(cfg, "GCS_BUCKET", ""):
+
+    @app.get("/uploads/{rel_path:path}", include_in_schema=False)
+    def uploads_from_gcs(rel_path: str):
+        from fastapi import Response
+
+        from app.core.storage import read_bytes
+
+        data = read_bytes(rel_path)
+        if data is None:
+            raise HTTPException(status_code=404, detail="File not found.")
+        suffix = rel_path.rsplit(".", 1)[-1].lower()
+        media = {
+            "webp": "image/webp",
+            "png": "image/png",
+            "jpg": "image/jpeg",
+            "jpeg": "image/jpeg",
+            "svg": "image/svg+xml",
+            "gif": "image/gif",
+        }.get(suffix, "application/octet-stream")
+        return Response(content=data, media_type=media, headers={"Cache-Control": "public, max-age=31536000"})
+
+else:
+    app.mount("/uploads", StaticFiles(directory=str(uploads_root())), name="uploads")
+
+app.include_router(auth.router, prefix="/api/v1")
+app.include_router(academics.router, prefix="/api/v1")
+app.include_router(admissions.router, prefix="/api/v1")
+app.include_router(students.router, prefix="/api/v1")
+app.include_router(media.router, prefix="/api/v1")
+app.include_router(website.router, prefix="/api/v1")
+app.include_router(automation.router, prefix="/api/v1")
+app.include_router(school_team.router, prefix="/api/v1")
+app.include_router(materials.router, prefix="/api/v1")
+app.include_router(features.router, prefix="/api/v1")
+
+
+@app.get("/health")
+def health():
+    from sqlalchemy import text
+
+    from app.db.database import engine
+
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        db_status = "ok"
+    except Exception as exc:  # pragma: no cover
+        db_status = f"error: {exc.__class__.__name__}"
+    return {
+        "status": "ok",
+        "service": "EduVault AI School ERP",
+        "database": engine.dialect.name,
+        "db_status": db_status,
+    }
+
+
+@app.get("/ready")
+def ready():
+    """Readiness probe: 503 when the database is unreachable.
+
+    /health stays a cheap liveness endpoint; /ready is what Cloud Run probes
+    and what the deploy workflow gates traffic shift on.
+    """
+    from fastapi.responses import JSONResponse
+    from sqlalchemy import text
+
+    from app.db.database import engine
+
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception as exc:  # pragma: no cover
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unavailable", "db_status": f"error: {exc.__class__.__name__}"},
+        )
+    return {"status": "ready", "db_status": "ok"}
+
+
+# --- SPA hosting (production single origin) -------------------------------
+STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+if STATIC_DIR.exists():
+    if (STATIC_DIR / "assets").exists():
+        app.mount("/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def spa_fallback(full_path: str):
+        candidate = STATIC_DIR / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(candidate)
+        # Never cache the shell: a stale index.html points at deleted asset
+        # hashes and leaves users on a blank page after a deploy.
+        return FileResponse(
+            STATIC_DIR / "index.html",
+            headers={"Cache-Control": "no-cache, must-revalidate"},
+        )

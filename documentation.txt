@@ -1,0 +1,171 @@
+===============================================================================
+EDUVAULT — LOGIN & USAGE DOCUMENTATION
+Project: D:\School-Management  ·  Powered by SELECTION AIM
+Last updated: 2026-12-01
+===============================================================================
+
+------------------------------------------------------------------------------
+1. URLS
+------------------------------------------------------------------------------
+PRODUCTION (live, GCP Mumbai):
+  App          https://eduvault-api-542303252965.asia-south1.run.app
+  Login        https://eduvault-api-542303252965.asia-south1.run.app/login
+  Health       https://eduvault-api-542303252965.asia-south1.run.app/health
+  Super Admin  https://eduvault-api-542303252965.asia-south1.run.app/admin/clients
+  School site  https://eduvault-api-542303252965.asia-south1.run.app/school/<slug>
+
+LOCAL DEVELOPMENT:
+  App          http://localhost:5176
+  Backend      http://127.0.0.1:8020
+  Start both:  run the commands in server.txt
+
+OFFICIAL DOMAIN (pending): eduvault.in + *.eduvault.in (school sites)
+
+------------------------------------------------------------------------------
+2. DEMO CREDENTIALS
+------------------------------------------------------------------------------
+SUPER ADMIN (platform owner — EduVault team only)
+  Email     admin@eduvault.in
+  Password  admin123
+  Role      super_admin
+
+CLIENT SCHOOLS (tenant accounts)
+  School A (CBSE · New Delhi)   dpia@eduvault.in       / demo123
+  School B (ICSE · Lucknow)     xaviers@eduvault.in    / demo123
+  School C (IB · Bengaluru)     greenwood@eduvault.in  / demo123
+
+  Tip: Login page par "Try Demo" button = 1 click school login (dpia).
+
+SECURITY: production me ye demo passwords turant badalne hain.
+  Change: dashboard → Team & Settings → Change Password
+  Super admin: /admin/settings
+
+------------------------------------------------------------------------------
+3. SUPER ADMIN — LOGIN STEPS
+------------------------------------------------------------------------------
+STEP 1  Browser me kholen: <PROD URL>/login
+STEP 2  Email: admin@eduvault.in   Password: admin123
+STEP 3  Sign In dabayen.
+
+        Landing page auto-decide hota hai (permissions ke hisaab se):
+          manage_saas_website  ->  /admin/saas-website   (default owner)
+          manage_schools only  ->  /admin/clients
+          team member          ->  /admin/settings
+
+STEP 4  Left sidebar me "PLATFORM" menu milega:
+          My Website       /admin/saas-website   - apni SaaS marketing site edit
+          Clients          /admin/clients        - saare client schools ka control
+          AI Studio        /admin/ai-studio      - AI API keys + test + website generator
+          Team & Settings  /admin/settings       - team members, permissions, DB info
+
+------------------------------------------------------------------------------
+4. SUPER ADMIN — KYA KAAM KAHAN HOTA HAI
+------------------------------------------------------------------------------
+/admin/clients  (main control panel — tabs)
+  Tab  Clients        All client schools (search + pagination), profile, login info,
+                      website, domain/DNS (CNAME / hostname), enable-disable
+  Tab  Access         Kis client ko kaun sa feature ON/OFF hai
+  Tab  Modules        Global feature modules (sidebar me naye feature add/remove)
+  Tab  Requests       Clients ki website setup requests + approve/send-link
+
+/admin/ai-studio
+  AI provider API key + base URL add karen, "Test API" se verify karen,
+  1-click AI website generate (client ka name/logo/address fill -> site ready).
+
+/admin/saas-website
+  Apni (EduVault) marketing website ka content: hero, features, samples, FAQ,
+  contact - sab yahin se edit hota hai.
+
+DATA CONTROL
+  DB = Supabase Postgres (Mumbai). Super admin clients ka data dekh sakta hai
+  par academic records directly edit nahi karta (RBAC rule).
+  Health / DB size: /admin/settings
+
+------------------------------------------------------------------------------
+5. CLIENT (SCHOOL) — LOGIN STEPS
+------------------------------------------------------------------------------
+STEP 1  <PROD URL>/login
+STEP 2  Email: dpia@eduvault.in   Password: demo123
+STEP 3  Sign In -> redirect to /dashboard
+
+        Ya login page par "Try Demo" button se 1-click entry.
+
+Naya client (naya school) kaise aata hai:
+  (a) Login page → "Register School" tab → school name, email, password
+      → turant naya tenant ban jata hai (school_id auto)
+  (b) Ya super admin /admin/clients se client create karke credentials de
+
+------------------------------------------------------------------------------
+6. CLIENT — KYA KAAM KAHAN HOTA HAI (sidebar)
+------------------------------------------------------------------------------
+CAMPUS
+  Overview           /dashboard      - students, admissions, fees KPIs, class-wise dues
+  Attendance         /attendance     - daily register, class-wise present/absent
+  Admissions         /admissions     - enquiries + online applications, 1-click Enroll
+  Students & Notices /students       - student directory, CSV export, notices (public site par live)
+FINANCE
+  Fee Management     /fees           - fee register, collect payment, receipt
+  Fee Automation     /automation     - fee due reminders (Email / WhatsApp / SMS, manual + schedule)
+GROWTH
+  School Website     /website-setup  - apni school website request + theme + logo + pages
+
+  Nav items permission-based hain: jo permission nahi, wo menu dikhta hi nahi
+  (backend bhi har request par re-check karta hai).
+
+PUBLIC SCHOOL WEBSITE (koi login nahi)
+  <PROD URL>/school/delhi-public-international-academy
+  Sections: /school/<slug>/admissions, /academics, /gallery, /contact
+  Form submit -> client ke /admissions queue me aata hai.
+
+------------------------------------------------------------------------------
+7. ROLES & PERMISSIONS (kaise kaam karta hai)
+------------------------------------------------------------------------------
+3-tier model (rule: .cursor/rules/saas-multi-tenant-rbac.mdc)
+
+  TIER 1  super_admin        - platform: tenants, billing, website requests, AI keys
+  TIER 2  school_admin/owner - ek school (school_id), apni team banata hai
+  TIER 3  tenant roles       - Principal / Accountant / Teacher / Front Desk (data, code nahi)
+
+  Permission codes: manage_students, manage_fees, manage_website,
+                    manage_saas_website, manage_schools, manage_domains,
+                    manage_leads, manage_team, manage_db
+
+  Naya team member: login → Team & Settings → invite + role assign.
+  Naya module: permission catalog me add + system roles me seed → UI auto.
+
+------------------------------------------------------------------------------
+8. ROUTE MAP (quick reference)
+------------------------------------------------------------------------------
+  /                                     Landing (marketing)
+  /login                                Login / Register
+  /dashboard /admissions /students      Client portal
+  /attendance /fees /automation
+  /website-setup                        Client website request
+  /module/<moduleKey>                   Feature modules (super admin enabled)
+  /admin/saas-website                   Super admin — own site
+  /admin/clients                        Super admin — client control
+  /admin/ai-studio                      Super admin — AI keys
+  /admin/settings                       Super admin — team & settings
+  /school/<slug>[/<section>]            Public school website (no auth)
+
+------------------------------------------------------------------------------
+9. COMMON PROBLEMS
+------------------------------------------------------------------------------
+"Authentication required."         -> token expire; dobara login karen
+Client ko cross-school data dikhna -> bug; har query school_id filter honi chahiye
+Super admin ko school data edit   -> by design allowed nahi (RBAC tier 1)
+Website blank / 404               -> /api/v1/public/school/<slug> check karen (published?)
+Site pause / slow first request   -> Cloud Run scale-to-zero; keep-alive job har 6h
+Backup chahiye                    -> gs://eduvault-uploads/backups/ (roz 2 AM IST)
+
+------------------------------------------------------------------------------
+10. INFRA (reference)
+------------------------------------------------------------------------------
+  GCP project     eduvault-school-erp (billing <billing-account-id>)
+  Cloud Run       eduvault-api · asia-south1 · 0-5 instances · 512Mi
+  Database        Supabase Postgres · ap-south-1 (Mumbai) · pooled 5432
+  Uploads         gs://eduvault-uploads (served via /uploads/*)
+  Secrets         Secret Manager: DATABASE_URL, SECRET_KEY
+  Cron            eduvault-keepalive (6h) · eduvault-nightly-backup (20:30 UTC)
+  Deploy          .\deploy-cloudrun.ps1  (build frontend + deploy Cloud Run)
+===============================================================================

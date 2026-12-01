@@ -1,0 +1,65 @@
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Cloud Run revision to send 100% traffic to (e.g. eduvault-api-00042-abc)"
+        required: true
+      verify:
+        description: "Verify /ready after rollback"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+  GCP_REGION: ${{ vars.GCP_REGION }}
+  SERVICE_NAME: ${{ vars.SERVICE_NAME }}
+  PROD_URL: ${{ vars.PROD_URL }}
+
+jobs:
+  rollback:
+    name: shift traffic back
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Show available revisions
+        run: |
+          gcloud run revisions list --service="$SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --format="table(name,metadata.creationTimestamp,status.conditions[0].status)"
+
+      - name: Shift traffic
+        run: |
+          set -euo pipefail
+          gcloud run services update-traffic "$SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --to-revisions="$REVISION=100" --quiet
+        env:
+          REVISION: ${{ inputs.revision }}
+
+      - name: Verify
+        if: ${{ inputs.verify }}
+        run: |
+          set -euo pipefail
+          TARGET="${PROD_URL:-https://erp.selectionaim.com}"
+          for i in $(seq 1 20); do
+            if curl -fsS --max-time 5 "$TARGET/ready" | grep -q '"status":"ready"'; then
+              echo "Rollback verified."; exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Still unhealthy after rollback"
+          exit 1

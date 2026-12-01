@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+school_erp.db
+*.log
+uploads/
+__pycache__/
+*.pyc
+venv/
+.venv/
+scripts/

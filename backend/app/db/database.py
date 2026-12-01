@@ -1,0 +1,567 @@
+from __future__ import annotations
+
+import json
+import logging
+import os
+from datetime import date, datetime, timezone
+
+from app.core.config import get_settings
+from app.models.auth_models import (  # noqa: F401  (registers auth/RBAC tables on Base)
+    AuditLog,
+    AuthUser,
+    Permission,
+    RefreshSession,
+    Role,
+    RolePermission,
+    UserRole,
+)
+from app.models.models import (
+    AdmissionApplication,
+    AttendanceRecord,
+    Base,
+    FeePayment,
+    School,
+    SchoolNotice,
+    SchoolWebsite,
+    Student,
+)
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+cfg = get_settings()
+IS_SQLITE = cfg.DATABASE_URL.startswith("sqlite")
+if IS_SQLITE:
+    engine_kwargs = {"connect_args": {"check_same_thread": False}}
+else:
+    # Supabase/Postgres: sslmode URL me hota hai, pool small rakhein (pooler limits)
+    engine_kwargs = {
+        "pool_pre_ping": True,
+        "pool_size": 5,
+        "max_overflow": 5,
+        "pool_recycle": 1800,
+    }
+engine = create_engine(cfg.DATABASE_URL, future=True, **engine_kwargs)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+DEFAULT_PROGRAMS = [
+    {
+        "title": "Pre-Primary & Foundational Wing (Nursery – KG)",
+        "description": "Activity-based Montessori learning, phonics, storytelling, safe play arenas, and dedicated early-childhood educators.",
+    },
+    {
+        "title": "Primary School (Classes I – V)",
+        "description": "Strong foundations in English, Mathematics, EVS, Robotics basics, visual arts, and joyful project-based assessments.",
+    },
+    {
+        "title": "Middle School (Classes VI – VIII)",
+        "description": "Experiential STEM labs, coding & AI literacy, Olympiad preparation, public speaking, and inter-school sports coaching.",
+    },
+    {
+        "title": "Senior Secondary (Classes IX – XII)",
+        "description": "CBSE Science (PCM/PCB), Commerce & Humanities streams with JEE/NEET/CUET mentorship and 100% board exam track record.",
+    },
+    {
+        "title": "Smart Classrooms & STEM Labs",
+        "description": "Interactive digital panels, Physics/Chemistry/Biology labs, Robotics & AI lab, and a 20,000+ volume digital library.",
+    },
+    {
+        "title": "Sports, Music & Holistic Campus",
+        "description": "Cricket ground, basketball court, yoga, indoor athletics, classical music, debate club, and GPS-tracked AC bus transport.",
+    },
+]
+
+DEFAULT_GALLERY = [
+    {
+        "student_name": "Ananya Verma",
+        "class_or_batch": "Class XII Science · Batch 2025–26",
+        "achievement": "98.8% Board Topper · Merit Scholar",
+        "category": "Board Topper",
+        "quote": "Every teacher here believed in my potential. Weekly doubt-clearing sessions and smart Physics labs helped me score 100 in Mathematics and Physics.",
+        "photo_url": "",
+    },
+    {
+        "student_name": "Aarav Sharma",
+        "class_or_batch": "Class X · National Science Olympiad",
+        "achievement": "Gold Medalist · National STEM & Robotics Finalist",
+        "category": "STEM & Olympiad",
+        "quote": "Building our solar-powered rover inside the school Robotics & AI Lab was the highlight of my school life. Learning here feels exciting every single day.",
+        "photo_url": "",
+    },
+    {
+        "student_name": "Diya Kapoor",
+        "class_or_batch": "Class IX · State Athletics Championship",
+        "achievement": "State Gold Medal · 400m & Basketball Captain",
+        "category": "Sports Champion",
+        "quote": "Our school balances academics and sports brilliantly. Morning athletics coaching gave me discipline, fitness, and the confidence to represent my state.",
+        "photo_url": "",
+    },
+    {
+        "student_name": "Rohan Malhotra",
+        "class_or_batch": "Alumni Batch 2024 · IIT Delhi",
+        "achievement": "Selected in IIT Delhi (Computer Science)",
+        "category": "Alumni Star",
+        "quote": "My strong foundation in coding, problem solving, and stage confidence started right in this campus. Forever grateful to our Principal and faculty mentors.",
+        "photo_url": "",
+    },
+    {
+        "student_name": "Meera Nair",
+        "class_or_batch": "Class XI Humanities · Inter-School Debate",
+        "achievement": "Best Speaker · National Youth Parliament Winner",
+        "category": "Cultural & Arts",
+        "quote": "From MUN conferences to classical music recitals, the campus encourages every student to discover their voice beyond textbooks.",
+        "photo_url": "",
+    },
+    {
+        "student_name": "Mrs. Sunita & Vikas Gupta",
+        "class_or_batch": "Parents of Reyansh (Class V)",
+        "achievement": "Proud Parent Testimonial · 5-Star Campus Experience",
+        "category": "Parent Review",
+        "quote": "Safe GPS buses, caring teachers, transparent communication, and joyful learning — choosing this school was the best decision for our child's future.",
+        "photo_url": "",
+    },
+]
+
+
+def _seed_erp_extras(db, hash_password):
+    # Ensure 3rd demo school exists (Greenwood International Academy - IB/Cambridge)
+    school_c = db.query(School).filter(School.email == "greenwood@eduvault.in").first()
+    if not school_c:
+        school_c = School(
+            school_name="Greenwood International Academy",
+            principal_name="Dr. Kavita Deshmukh",
+            email="greenwood@eduvault.in",
+            password_hash=hash_password("demo123"),
+            phone="9845007788",
+            city="Bengaluru",
+            board="IB / Cambridge",
+            affiliation_no="KA-IB-4092",
+            school_code="BLR-704",
+            role="school",
+        )
+        db.add(school_c)
+        db.flush()
+
+        db.add_all([
+            Student(
+                school_id=school_c.id,
+                admission_no="GIA-2026-001",
+                student_name="Arjun Reddy",
+                class_name="Class IX",
+                section="A",
+                roll_no="03",
+                gender="Male",
+                dob="2012-03-19",
+                parent_name="Srinivas Reddy",
+                phone="9845112201",
+                email="srinivas@parentmail.in",
+                address="Whitefield, Bengaluru",
+                fee_status="paid",
+                attendance_pct=96,
+            ),
+            Student(
+                school_id=school_c.id,
+                admission_no="GIA-2026-002",
+                student_name="Meera Krishnan",
+                class_name="Class VI",
+                section="B",
+                roll_no="08",
+                gender="Female",
+                dob="2015-08-04",
+                parent_name="Raghav Krishnan",
+                phone="9845112202",
+                email="raghav@parentmail.in",
+                address="Indiranagar, Bengaluru",
+                fee_status="partial",
+                attendance_pct=93,
+            ),
+            Student(
+                school_id=school_c.id,
+                admission_no="GIA-2026-003",
+                student_name="Zoya Merchant",
+                class_name="Class XI (Science)",
+                section="A",
+                roll_no="01",
+                gender="Female",
+                dob="2010-10-12",
+                parent_name="Farhan Merchant",
+                phone="9845112203",
+                email="farhan@parentmail.in",
+                address="Koramangala, Bengaluru",
+                fee_status="pending",
+                attendance_pct=95,
+            ),
+        ])
+        db.add(
+            AdmissionApplication(
+                school_id=school_c.id,
+                application_no="ADM-2026-3001",
+                student_name="Devansh Rao",
+                dob="2017-01-20",
+                gender="Male",
+                applying_class="Class IV",
+                academic_session="2026–27",
+                parent_name="Prakash Rao",
+                phone="9845990011",
+                email="prakash.rao@gmail.com",
+                address="HSR Layout, Bengaluru",
+                previous_school="National Public School",
+                source="school_website",
+                status="new",
+                notes="Interested in IB Primary Years Programme campus tour.",
+            )
+        )
+        db.add(
+            SchoolNotice(
+                school_id=school_c.id,
+                title="IB Diploma Orientation & Campus Open House — Next Saturday",
+                category="Admission",
+                body="Meet faculty leads, inspect Robotics & Design labs, and explore scholarship options.",
+                is_public=True,
+            )
+        )
+        db.flush()
+
+    # Seed today's attendance records for students who don't have one yet
+    today_str = date.today().isoformat()
+    all_students = db.query(Student).all()
+    existing_att = {
+        r.student_id
+        for r in db.query(AttendanceRecord).filter(AttendanceRecord.date == today_str).all()
+    }
+    for idx, st in enumerate(all_students):
+        if st.id not in existing_att:
+            status = "present"
+            if idx % 7 == 4:
+                status = "late"
+            elif idx % 9 == 6:
+                status = "absent"
+            db.add(
+                AttendanceRecord(
+                    school_id=st.school_id,
+                    student_id=st.id,
+                    date=today_str,
+                    status=status,
+                    remark="Bus delay" if status == "late" else ("Medical leave" if status == "absent" else ""),
+                )
+            )
+
+    # Seed Term 1 tuition fee ledger for students without fee rows
+    existing_fees = {f.student_id for f in db.query(FeePayment).all()}
+    for idx, st in enumerate(all_students):
+        if st.id not in existing_fees:
+            due = 24000 if ("XI" in st.class_name or "XII" in st.class_name) else 18500
+            if st.fee_status == "paid":
+                paid = due
+                receipt = f"RCP-2026-{1001 + st.id}"
+                mode = "UPI" if idx % 2 == 0 else "Bank Transfer"
+                paid_at = datetime.now(timezone.utc)
+            elif st.fee_status == "partial":
+                paid = due // 2
+                receipt = f"RCP-2026-{1001 + st.id}"
+                mode = "UPI"
+                paid_at = datetime.now(timezone.utc)
+            else:
+                paid = 0
+                receipt = ""
+                mode = ""
+                paid_at = None
+            db.add(
+                FeePayment(
+                    school_id=st.school_id,
+                    student_id=st.id,
+                    term_name="Term 1 Tuition & Lab Fee (2026–27)",
+                    amount_due=due,
+                    amount_paid=paid,
+                    status=st.fee_status or "pending",
+                    receipt_no=receipt,
+                    payment_mode=mode,
+                    due_date="2026-04-30",
+                    paid_at=paid_at,
+                )
+            )
+    db.commit()
+
+
+logger = logging.getLogger("eduvault.db")
+
+
+def init_db():
+    """Boot-time DB initialisation.
+
+    Schema is owned by Alembic (`alembic upgrade head`, executed as a Cloud Run
+    job before traffic shifts). The previous inline `ALTER TABLE` block is gone:
+    it raced across instances and once took production down. Data seeding is
+    opt-in via RUN_DB_SEED.
+    """
+    from app.core.auth import hash_password
+
+    seed_enabled = os.getenv("RUN_DB_SEED", "1" if IS_SQLITE else "0") == "1"
+    if IS_SQLITE or seed_enabled:
+        Base.metadata.create_all(bind=engine)
+
+    db = SessionLocal()
+    try:
+        if not seed_enabled:
+            logger.info("DB seeding disabled (RUN_DB_SEED != 1); schema is managed by Alembic.")
+            return
+        try:
+            from app.api.v1.features import seed_feature_modules
+
+            seed_feature_modules(db)
+        except Exception:
+            pass
+
+        # Ensure existing school websites have default student gallery cards if empty
+        for site in db.query(SchoolWebsite).all():
+            if not site.gallery_json or site.gallery_json.strip() in ("", "[]"):
+                site.gallery_json = json.dumps(DEFAULT_GALLERY, ensure_ascii=False)
+        db.commit()
+
+        if db.query(School).count() > 0:
+            _seed_erp_extras(db, hash_password)
+            from app.db.auth_seed import seed_rbac
+
+            seed_rbac(db)
+            return
+
+        school_a = School(
+            school_name="Delhi Public International Academy",
+            principal_name="Dr. Meenakshi Verma",
+            email="dpia@eduvault.in",
+            password_hash=hash_password("demo123"),
+            phone="9811004401",
+            city="New Delhi",
+            board="CBSE",
+            affiliation_no="2730842",
+            school_code="25419",
+            role="school",
+        )
+        school_b = School(
+            school_name="St. Xavier's Global School",
+            principal_name="Fr. Robert D'Souza",
+            email="xaviers@eduvault.in",
+            password_hash=hash_password("demo123"),
+            phone="9820005502",
+            city="Lucknow",
+            board="ICSE",
+            affiliation_no="UP-14209",
+            school_code="88214",
+            role="school",
+        )
+        super_admin = School(
+            school_name="EduVault Central Super Admin",
+            principal_name="Platform Super Admin",
+            email="admin@eduvault.in",
+            password_hash=hash_password("admin123"),
+            phone="9999000100",
+            city="Gurugram",
+            board="HQ",
+            affiliation_no="EDUVAULT-HQ",
+            school_code="ADMIN-01",
+            role="super_admin",
+        )
+        db.add_all([school_a, school_b, super_admin])
+        db.flush()
+
+        # Published flagship website for School A (also powers live sample demos)
+        site_a = SchoolWebsite(
+            school_id=school_a.id,
+            slug="delhi-public-international-academy",
+            is_published=True,
+            theme_color="royal",
+            brand_name=school_a.school_name,
+            tagline="Nurturing Curious Minds & Future Leaders Since 2008",
+            hero_title="Empowering Every Child with World-Class CBSE Education",
+            hero_subtitle="Admissions Open for Academic Session 2026–27 (Nursery to Class XII). Smart classrooms, STEM & Robotics labs, and 100% CBSE board excellence.",
+            board="CBSE Affiliated · Nursery to XII",
+            admissions_open=True,
+            admission_session="2026–27",
+            admission_notice="Online Registration Open for Session 2026–27. Merit scholarships available for Classes IX & XI.",
+            classes_offered="Nursery to Class XII (Science, Commerce & Humanities)",
+            admission_fee_note="Zero-hassle online inquiry · Instant campus visit scheduling",
+            programs_json=json.dumps(DEFAULT_PROGRAMS, ensure_ascii=False),
+            about_title="About Delhi Public International Academy",
+            about_description=(
+                "Established in 2008 in New Delhi, Delhi Public International Academy blends rigorous CBSE academics with modern STEM labs, "
+                "sports excellence, and value-based mentorship for over 2,400 students across 5 acres of lush green campus."
+            ),
+            principal_message=(
+                "Every child carries unique potential. Our mission is to cultivate curiosity, character, and confidence in a safe, joyful learning environment."
+            ),
+            years_excellence="18+ Years of Academic Excellence",
+            affiliation_no="2730842",
+            school_code="25419",
+            phone="9811004401",
+            whatsapp="9811004401",
+            email="admissions@dpia-delhi.edu.in",
+            address="Sector 14, Dwarka Knowledge Park, New Delhi - 110078",
+            city="New Delhi",
+            school_hours="Mon – Sat · 7:45 AM – 2:15 PM",
+            transport_available=True,
+            transport_note="GPS-enabled AC buses across Dwarka, Janakpuri, Rohini & Gurugram",
+            request_status="published",
+            requested_theme="royal",
+            custom_domain="www.dpia-delhi.edu.in",
+            domain_status="verified_ssl",
+        )
+        db.add(site_a)
+
+        # Sample students for School A
+        sample_students_a = [
+            ("DPIA-2026-001", "Aarav Sharma", "Class X", "A", "01", "Male", "2011-04-12", "Rajesh Sharma", "9811223301", "paid", 97),
+            ("DPIA-2026-002", "Ananya Verma", "Class XII", "A", "04", "Female", "2009-08-22", "Suresh Verma", "9811223302", "paid", 95),
+            ("DPIA-2026-003", "Vivaan Malhotra", "Class VIII", "B", "11", "Male", "2013-01-19", "Deepak Malhotra", "9811223303", "pending", 89),
+            ("DPIA-2026-004", "Diya Kapoor", "Class V", "A", "07", "Female", "2016-11-05", "Neha Kapoor", "9811223304", "paid", 96),
+            ("DPIA-2026-005", "Kabir Singh", "Class IX", "C", "15", "Male", "2012-06-30", "Harpreet Singh", "9811223305", "partial", 91),
+            ("DPIA-2026-006", "Myra Jain", "Class III", "A", "03", "Female", "2018-03-14", "Amit Jain", "9811223306", "paid", 98),
+        ]
+        for adm, name, cls, sec, roll, gen, dob, parent, ph, fee, att in sample_students_a:
+            db.add(Student(
+                school_id=school_a.id,
+                admission_no=adm,
+                student_name=name,
+                class_name=cls,
+                section=sec,
+                roll_no=roll,
+                gender=gen,
+                dob=dob,
+                parent_name=parent,
+                phone=ph,
+                email=f"{name.split()[0].lower()}@parentmail.in",
+                address="Dwarka, New Delhi",
+                fee_status=fee,
+                attendance_pct=att,
+            ))
+
+        # Sample students for School B (multi-tenant isolation demo)
+        db.add_all([
+            Student(
+                school_id=school_b.id,
+                admission_no="XAV-2026-001",
+                student_name="Rohan Srivastava",
+                class_name="Class VII",
+                section="A",
+                roll_no="02",
+                gender="Male",
+                dob="2014-05-11",
+                parent_name="Alok Srivastava",
+                phone="9839001122",
+                email="alok@parentmail.in",
+                address="Gomti Nagar, Lucknow",
+                fee_status="paid",
+                attendance_pct=94,
+            ),
+            Student(
+                school_id=school_b.id,
+                admission_no="XAV-2026-002",
+                student_name="Ishita Mishra",
+                class_name="Class IV",
+                section="B",
+                roll_no="09",
+                gender="Female",
+                dob="2017-09-18",
+                parent_name="Prashant Mishra",
+                phone="9839001123",
+                email="prashant@parentmail.in",
+                address="Aliganj, Lucknow",
+                fee_status="pending",
+                attendance_pct=92,
+            ),
+        ])
+
+        # Sample Admission Applications for School A
+        db.add_all([
+            AdmissionApplication(
+                school_id=school_a.id,
+                application_no="ADM-2026-1001",
+                student_name="Reyansh Gupta",
+                dob="2019-07-14",
+                gender="Male",
+                applying_class="Class I",
+                academic_session="2026–27",
+                parent_name="Vikas Gupta",
+                phone="9811445566",
+                email="vikas.gupta@gmail.com",
+                address="Sector 12, Dwarka, New Delhi",
+                previous_school="Little Millennium Preschool",
+                source="school_website",
+                status="new",
+                notes="Interested in morning bus route from Sector 12.",
+            ),
+            AdmissionApplication(
+                school_id=school_a.id,
+                application_no="ADM-2026-1002",
+                student_name="Saanvi Nair",
+                dob="2010-12-03",
+                gender="Female",
+                applying_class="Class XI (Science)",
+                academic_session="2026–27",
+                parent_name="Manoj Nair",
+                phone="9811445577",
+                email="manoj.nair@gmail.com",
+                address="Janakpuri, New Delhi",
+                previous_school="Mount Carmel School",
+                source="school_website",
+                status="test_scheduled",
+                notes="Scored 96% in Class X pre-boards; applied for merit scholarship.",
+            ),
+            AdmissionApplication(
+                school_id=school_a.id,
+                application_no="ADM-2026-1003",
+                student_name="Advait Joshi",
+                dob="2015-02-25",
+                gender="Male",
+                applying_class="Class VI",
+                academic_session="2026–27",
+                parent_name="Ritu Joshi",
+                phone="9811445588",
+                email="ritu.joshi@gmail.com",
+                address="Palam Vihar, Gurugram",
+                previous_school="Ryan International",
+                source="walk_in",
+                status="approved",
+                notes="Documents verified, ready for enrollment.",
+            ),
+        ])
+
+        # Sample Live Notices for School A
+        db.add_all([
+            SchoolNotice(
+                school_id=school_a.id,
+                title="Admissions Open for Academic Session 2026–27 (Nursery to Class XII)",
+                category="Admission",
+                body="Online admission forms are now open. Campus visits & parent interactions run Monday to Saturday between 9:00 AM and 1:30 PM.",
+                is_public=True,
+            ),
+            SchoolNotice(
+                school_id=school_a.id,
+                title="Annual Science & Robotics Exhibition — Saturday 10:00 AM",
+                category="Event",
+                body="Parents and prospective families are invited to explore 60+ student AI, Robotics, and Green Energy working prototypes.",
+                is_public=True,
+            ),
+            SchoolNotice(
+                school_id=school_a.id,
+                title="Merit Scholarship Entrance Test for Class IX & XI",
+                category="Exam",
+                body="Up to 50% tuition waiver for top performers in Mathematics, Science, and Aptitude test.",
+                is_public=True,
+            ),
+        ])
+
+        db.commit()
+        _seed_erp_extras(db, hash_password)
+        from app.db.auth_seed import seed_rbac
+
+        seed_rbac(db)
+    finally:
+        db.close()

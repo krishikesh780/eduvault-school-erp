@@ -1,0 +1,37 @@
+# Secrets
+backend/.env
+.env
+.env.*
+!.env.example
+
+# Local database & uploads
+backend/school_erp.db
+backend/uploads/
+backend/*.log
+*.log
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.firebase/
+
+# Build output copied into the API image
+backend/static/
+
+# Firebase / hosting
+.firebase/
+hosting-public/assets/
+
+# Misc
+.DS_Store
+Thumbs.db

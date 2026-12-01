@@ -1,0 +1,274 @@
+name: Deploy Production
+
+# One-click: Actions -> Deploy Production -> Run workflow.
+# Automatic: every push to main that touches backend/frontend/Dockerfile.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "Dockerfile"
+      - ".github/workflows/deploy.yml"
+      - "firebase.json"
+      - ".firebaserc"
+  workflow_dispatch:
+    inputs:
+      skip_tests:
+        description: "Skip CI gate (emergency only)"
+        type: boolean
+        default: false
+      image_tag:
+        description: "Redeploy an existing image tag instead of building (optional)"
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT: ${{ vars.GCP_PROJECT }}
+  GCP_REGION: ${{ vars.GCP_REGION }}
+  SERVICE_NAME: ${{ vars.SERVICE_NAME }}
+  AR_REPO: ${{ vars.AR_REPO }}
+  AR_HOST: ${{ vars.AR_HOST }}
+  IMAGE: ${{ vars.AR_HOST }}/${{ vars.GCP_PROJECT }}/${{ vars.AR_REPO }}/${{ vars.SERVICE_NAME }}
+  MIGRATE_JOB: eduvault-migrate
+  PROD_URL: ${{ vars.PROD_URL || 'https://erp.selectionaim.com' }}
+  GCS_BUCKET: ${{ vars.GCS_BUCKET || 'eduvault-uploads' }}
+
+jobs:
+  # 1. Quality gate -----------------------------------------------------------
+  gate:
+    name: CI gate
+    uses: ./.github/workflows/ci.yml
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_tests) }}
+
+  # 2. Build + push immutable image -------------------------------------------
+  build-push:
+    name: build and push image
+    needs: gate
+    if: ${{ always() && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Resolve image tag
+        id: vars
+        run: echo "tag=${{ github.event.inputs.image_tag || github.sha }}" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure Artifact Registry repository
+        run: |
+          set -euo pipefail
+          if ! gcloud artifacts repositories describe "$AR_REPO" \
+                --location="$GCP_REGION" --project="$GCP_PROJECT" >/dev/null 2>&1; then
+            gcloud artifacts repositories create "$AR_REPO" \
+              --repository-format=docker --location="$GCP_REGION" \
+              --description="EduVault images" --project="$GCP_PROJECT"
+          fi
+          gcloud auth configure-docker "$AR_HOST" --quiet
+
+      - name: Build and push
+        if: ${{ github.event.inputs.image_tag == '' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: GIT_SHA=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.vars.outputs.tag }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Reuse existing image
+        if: ${{ github.event.inputs.image_tag != '' }}
+        run: |
+          set -euo pipefail
+          gcloud artifacts docker images describe "$IMAGE:${{ steps.vars.outputs.tag }}" \
+            --project="$GCP_PROJECT" >/dev/null
+
+  # 3. Apply migrations before any traffic moves ------------------------------
+  migrate:
+    name: database migrations
+    needs: build-push
+    runs-on: ubuntu-latest
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Create/update migration job
+        run: |
+          set -euo pipefail
+          gcloud run jobs deploy "$MIGRATE_JOB" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --image="$IMAGE:${{ needs.build-push.outputs.tag }}" \
+            --command=alembic --args=upgrade,head \
+            --set-secrets=DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest \
+            --set-env-vars=ENVIRONMENT=production,RUN_DB_SEED=0 \
+            --max-retries=1 --task-timeout=900 --quiet
+
+      - name: Execute migrations
+        run: |
+          set -euo pipefail
+          gcloud run jobs execute "$MIGRATE_JOB" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --wait --quiet
+
+  # 4. Deploy with no traffic, verify, then shift -----------------------------
+  deploy:
+    name: deploy and verify
+    needs: [build-push, migrate]
+    runs-on: ubuntu-latest
+    outputs:
+      short_sha: ${{ steps.vars.outputs.short_sha }}
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Resolve identifiers
+        id: vars
+        run: |
+          set -euo pipefail
+          SHORT="${TAG:0:7}"
+          echo "short_sha=$SHORT" >> "$GITHUB_OUTPUT"
+          PREV=$(gcloud run services describe "$SERVICE_NAME" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" \
+              --format='value(status.latestReadyRevisionName)' 2>/dev/null || true)
+          echo "previous_revision=$PREV" >> "$GITHUB_OUTPUT"
+          echo "Previous revision: ${PREV:-none}"
+
+          SECRETS="DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest"
+          for s in FIREBASE_CREDENTIALS FIREBASE_API_KEY; do
+            if gcloud secrets describe "$s" --project="$GCP_PROJECT" >/dev/null 2>&1; then
+              SECRETS="$SECRETS,$s=$s:latest"
+            fi
+          done
+          echo "secrets=$SECRETS" >> "$GITHUB_OUTPUT"
+        env:
+          TAG: ${{ needs.build-push.outputs.tag }}
+
+      - name: Deploy revision without traffic
+        run: |
+          set -euo pipefail
+          gcloud run deploy "$SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --image="$IMAGE:$TAG" \
+            --no-traffic --tag="sha-${TAG:0:7}" \
+            --allow-unauthenticated \
+            --memory=512Mi --cpu=1 --min-instances=0 --max-instances=5 --timeout=300 \
+            --set-secrets="$SECRETS_LIST" \
+            --set-env-vars="PUBLIC_APP_URL=$PROD_URL,GCS_BUCKET=$GCS_BUCKET,AUTH_MODE=dual,FIREBASE_PROJECT_ID=$GCP_PROJECT,ENVIRONMENT=production,RUN_DB_SEED=0" \
+            --quiet
+        env:
+          TAG: ${{ needs.build-push.outputs.tag }}
+          SECRETS_LIST: ${{ steps.vars.outputs.secrets }}
+
+      - name: Verify the tagged revision
+        run: |
+          set -euo pipefail
+          TAG_NAME="sha-${TAG:0:7}"
+          CANDIDATE=$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json \
+            | jq -r --arg t "$TAG_NAME" '.status.traffic[] | select(.tag==$t) | .url')
+          echo "Candidate URL: $CANDIDATE"
+          for i in $(seq 1 20); do
+            if curl -fsS --max-time 5 "$CANDIDATE/ready" | grep -q '"status":"ready"'; then
+              echo "Candidate is ready."; exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Candidate revision failed /ready"
+          exit 1
+        env:
+          TAG: ${{ needs.build-push.outputs.tag }}
+
+      - name: Shift traffic to the new revision
+        run: |
+          set -euo pipefail
+          gcloud run services update-traffic "$SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --to-latest --quiet
+
+      - name: Verify public endpoint
+        id: verify
+        run: |
+          set -euo pipefail
+          TARGET="${PROD_URL:-https://erp.selectionaim.com}"
+          for i in $(seq 1 30); do
+            if curl -fsS --max-time 5 "$TARGET/ready" | grep -q '"status":"ready"'; then
+              echo "Public endpoint healthy."; exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::Public /ready failed after deploy"
+          exit 1
+
+      - name: Rollback on failed verification
+        if: failure() && steps.verify.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          PREV="$PREV_REVISION"
+          if [ -z "$PREV" ]; then echo "::warning::No previous revision to roll back to"; exit 0; fi
+          echo "::warning::Rolling traffic back to $PREV"
+          gcloud run services update-traffic "$SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --to-revisions="$PREV=100" --quiet
+        env:
+          PREV_REVISION: ${{ steps.vars.outputs.previous_revision }}
+
+  # 5. Firebase Hosting (only when its config changed) ------------------------
+  hosting:
+    name: firebase hosting
+    needs: deploy
+    if: ${{ needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Detect hosting changes
+        id: changed
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          BEFORE="${{ github.event.before }}"
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if git diff --name-only "$BEFORE" "${{ github.sha }}" \
+               | grep -Eq '^(firebase\.json|\.firebaserc|hosting-public/)'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy hosting
+        if: steps.changed.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          npm i -g firebase-tools@13
+          firebase deploy --only hosting --project "$GCP_PROJECT" --non-interactive

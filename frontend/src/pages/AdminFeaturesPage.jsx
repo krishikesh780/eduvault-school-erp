@@ -1,0 +1,691 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Blocks,
+  Check,
+  ChevronRight,
+  Copy,
+  LayoutGrid,
+  Loader2,
+  Lock,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Settings2,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { apiFetch } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+
+const ICON_OPTIONS = [
+  'LayoutDashboard',
+  'ClipboardList',
+  'Users',
+  'CheckSquare',
+  'IndianRupee',
+  'BellRing',
+  'Globe',
+  'BookOpen',
+  'Calendar',
+  'GraduationCap',
+  'MessageSquare',
+  'BarChart3',
+  'Settings',
+  'FileText',
+  'LayoutGrid',
+  'Sparkles',
+];
+
+const PERM_OPTIONS = [
+  { value: '', label: 'Everyone in school' },
+  { value: 'manage_students', label: 'Students permission' },
+  { value: 'manage_fees', label: 'Fees permission' },
+  { value: 'manage_attendance', label: 'Attendance permission' },
+  { value: 'manage_website', label: 'Website permission' },
+  { value: 'manage_materials', label: 'Materials permission' },
+  { value: 'manage_diary', label: 'Diary permission' },
+  { value: 'manage_staff', label: 'Staff permission' },
+];
+
+const EMPTY_FORM = {
+  module_key: '',
+  label: '',
+  group_label: 'Campus',
+  icon: 'LayoutGrid',
+  path: '',
+  permission: '',
+  description: '',
+  is_active: true,
+  default_enabled: true,
+  sort_order: 100,
+};
+
+export default function AdminFeaturesPage({ embedded = false }) {
+  const { school } = useAuth();
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState('modules'); // modules | schools
+  const [search, setSearch] = useState('');
+  const [editing, setEditing] = useState(null); // module object | 'new'
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  const [target, setTarget] = useState(null); // school row
+  const [draft, setDraft] = useState([]);
+  const [savingSchool, setSavingSchool] = useState(false);
+
+  async function load() {
+    setLoading(true);
+    try {
+      const res = await apiFetch('/features/admin/overview');
+      setData(res);
+    } catch (err) {
+      toast.error(err.message || 'Could not load feature control');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const modules = data?.modules || [];
+  const schools = data?.schools || [];
+  const stats = data?.stats || {};
+
+  const filteredModules = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return modules;
+    return modules.filter(
+      (m) =>
+        m.label.toLowerCase().includes(q) ||
+        m.module_key.includes(q) ||
+        (m.group_label || '').toLowerCase().includes(q)
+    );
+  }, [modules, search]);
+
+  const filteredSchools = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return schools;
+    return schools.filter(
+      (s) => s.school_name.toLowerCase().includes(q) || (s.city || '').toLowerCase().includes(q)
+    );
+  }, [schools, search]);
+
+  function openNew() {
+    setEditing('new');
+    const nextOrder = modules.length ? Math.max(...modules.map((m) => m.sort_order)) + 10 : 10;
+    setForm({ ...EMPTY_FORM, sort_order: nextOrder });
+  }
+
+  function openEdit(mod) {
+    setEditing(mod);
+    setForm({
+      module_key: mod.module_key,
+      label: mod.label,
+      group_label: mod.group_label,
+      icon: mod.icon,
+      path: mod.path,
+      permission: mod.permission,
+      description: mod.description,
+      is_active: mod.is_active,
+      default_enabled: mod.default_enabled,
+      sort_order: mod.sort_order,
+    });
+  }
+
+  async function handleSaveModule() {
+    if (!form.label.trim()) {
+      toast.error('Module label is required');
+      return;
+    }
+    setSaving(true);
+    try {
+      if (editing === 'new') {
+        const res = await apiFetch('/features/admin/modules', {
+          method: 'POST',
+          body: JSON.stringify(form),
+        });
+        toast.success(res.message || 'Module added');
+      } else {
+        const res = await apiFetch(`/features/admin/modules/${editing.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(form),
+        });
+        toast.success(res.message || 'Module updated');
+      }
+      setEditing(null);
+      load();
+    } catch (err) {
+      toast.error(err.message || 'Save failed');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleModule(mod) {
+    try {
+      await apiFetch(`/features/admin/modules/${mod.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          label: mod.label,
+          group_label: mod.group_label,
+          icon: mod.icon,
+          path: mod.path,
+          permission: mod.permission,
+          description: mod.description,
+          is_active: !mod.is_active,
+          default_enabled: mod.default_enabled,
+          sort_order: mod.sort_order,
+        }),
+      });
+      toast.success(`${mod.label} ${mod.is_active ? 'disabled' : 'enabled'} globally`);
+      load();
+    } catch (err) {
+      toast.error(err.message || 'Update failed');
+    }
+  }
+
+  async function removeModule(mod) {
+    if (!window.confirm(`Remove "${mod.label}" from the registry and all client dashboards?`)) return;
+    try {
+      const res = await apiFetch(`/features/admin/modules/${mod.id}`, { method: 'DELETE' });
+      toast.success(res.message || 'Module removed');
+      load();
+    } catch (err) {
+      toast.error(err.message || 'Delete failed');
+    }
+  }
+
+  function openSchool(row) {
+    setTarget(row);
+    setDraft([...row.enabled_keys]);
+  }
+
+  function toggleDraft(key) {
+    setDraft((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
+  }
+
+  async function saveSchool() {
+    if (!target) return;
+    setSavingSchool(true);
+    try {
+      const res = await apiFetch(`/features/admin/schools/${target.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ enabled_keys: draft }),
+      });
+      toast.success(res.message || 'Modules updated');
+      setTarget(null);
+      load();
+    } catch (err) {
+      toast.error(err.message || 'Update failed');
+    } finally {
+      setSavingSchool(false);
+    }
+  }
+
+  async function resetSchool() {
+    if (!target) return;
+    try {
+      const res = await apiFetch(`/features/admin/schools/${target.id}/reset`, { method: 'POST' });
+      toast.success(res.message || 'Reset done');
+      const row = data.schools.find((s) => s.id === target.id);
+      setDraft(row?.enabled_keys || []);
+      setTarget(null);
+      load();
+    } catch (err) {
+      toast.error(err.message || 'Reset failed');
+    }
+  }
+
+  if (school?.role !== 'super_admin') {
+    return <div className="p-6 text-sm text-gray-500">Super Admin access required.</div>;
+  }
+
+  return (
+    <div className={embedded ? 'space-y-4' : 'p-5 max-w-6xl mx-auto space-y-4'}>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        {!embedded && (
+        <div>
+          <h1 className="text-xl font-bold text-[#1D2B4F] flex items-center gap-2">
+            <Blocks className="w-5 h-5 text-[#EE6330]" /> Feature Control
+          </h1>
+          <p className="text-xs text-gray-500 mt-0.5">
+            Control every module in client dashboards — turn features on/off, or add brand-new ones in seconds.
+          </p>
+        </div>
+        )}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={load}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-orange-200 bg-white text-xs font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED]"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Refresh
+          </button>
+          <button
+            type="button"
+            onClick={openNew}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#F59E0B] to-[#EE6330] text-white text-xs font-bold shadow-sm"
+          >
+            <Plus className="w-3.5 h-3.5" /> New Feature
+          </button>
+        </div>
+      </div>
+
+      {/* Stats */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          { label: 'Total Modules', value: stats.total_modules ?? '—' },
+          { label: 'Active', value: stats.active_modules ?? '—' },
+          { label: 'Custom Features', value: stats.custom_modules ?? '—' },
+          { label: 'Client Schools', value: stats.total_schools ?? '—' },
+        ].map((s) => (
+          <div key={s.label} className="rounded-2xl border border-orange-100 bg-white p-4">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{s.label}</div>
+            <div className="text-xl font-bold text-[#1D2B4F] mt-0.5">{s.value}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Tabs + search */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-white rounded-2xl border border-orange-100 p-1.5 flex items-center gap-1.5 w-fit">
+          {[
+            { id: 'modules', label: 'Modules', icon: Blocks },
+            { id: 'schools', label: 'Per School', icon: Settings2 },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition ${
+                tab === t.id ? 'bg-[#1D2B4F] text-white' : 'text-gray-600 hover:bg-gray-50'
+              }`}
+            >
+              <t.icon className="w-3.5 h-3.5" /> {t.label}
+            </button>
+          ))}
+        </div>
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={tab === 'modules' ? 'Search modules…' : 'Search schools…'}
+            className="pl-8 pr-3 py-2 w-56 rounded-xl border border-orange-200/80 bg-white text-xs text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
+          />
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="p-10 text-center text-xs text-gray-500 flex items-center justify-center gap-2">
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading feature registry…
+        </div>
+      ) : tab === 'modules' ? (
+        <div className="bg-white border border-orange-100 rounded-2xl overflow-hidden">
+          <div className="hidden md:grid grid-cols-12 gap-2 px-4 py-2.5 bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase tracking-wide text-gray-400">
+            <div className="col-span-4">Module</div>
+            <div className="col-span-3">Route</div>
+            <div className="col-span-2">Group</div>
+            <div className="col-span-2">Permission</div>
+            <div className="col-span-1 text-right">Actions</div>
+          </div>
+          {filteredModules.length === 0 ? (
+            <div className="p-10 text-center text-xs text-gray-500">No modules found.</div>
+          ) : (
+            filteredModules.map((mod) => (
+              <div
+                key={mod.id}
+                className="grid grid-cols-1 md:grid-cols-12 gap-2 px-4 py-3 border-b border-gray-50 last:border-0 items-center hover:bg-[#FFFDF9]"
+              >
+                <div className="md:col-span-4 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="w-7 h-7 rounded-lg bg-[#FFF7ED] text-[#EE6330] flex items-center justify-center shrink-0">
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-[#1D2B4F] truncate flex items-center gap-1.5">
+                        {mod.label}
+                        {mod.is_core && (
+                          <Lock className="w-3 h-3 text-gray-300" title="Core module" />
+                        )}
+                        {!mod.is_core && (
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-600">
+                            CUSTOM
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-gray-500 truncate">{mod.description || mod.module_key}</div>
+                    </div>
+                  </div>
+                </div>
+                <div className="md:col-span-3 text-[11px] font-mono text-gray-600 truncate">{mod.path}</div>
+                <div className="md:col-span-2">
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                    {mod.group_label}
+                  </span>
+                </div>
+                <div className="md:col-span-2 text-[10px] text-gray-500">
+                  {mod.permission || 'everyone'}
+                </div>
+                <div className="md:col-span-1 flex items-center justify-end gap-1">
+                  <button
+                    type="button"
+                    onClick={() => toggleModule(mod)}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
+                      mod.is_active
+                        ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                        : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
+                    }`}
+                  >
+                    {mod.is_active ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEdit(mod)}
+                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                  >
+                    <Settings2 className="w-3.5 h-3.5" />
+                  </button>
+                  {!mod.is_core && (
+                    <button
+                      type="button"
+                      onClick={() => removeModule(mod)}
+                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {filteredSchools.length === 0 ? (
+            <div className="p-10 text-center text-xs text-gray-500 bg-white rounded-2xl border border-orange-100">
+              No client schools yet.
+            </div>
+          ) : (
+            filteredSchools.map((row) => (
+              <div
+                key={row.id}
+                className="bg-white border border-orange-100 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-bold text-[#1D2B4F] truncate">{row.school_name}</div>
+                  <div className="text-[11px] text-gray-500">
+                    {row.board} · {row.city || 'India'} · {row.staff_count} staff
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {row.enabled_keys.slice(0, 7).map((k) => (
+                    <span
+                      key={k}
+                      className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700"
+                    >
+                      {modules.find((m) => m.module_key === k)?.label || k}
+                    </span>
+                  ))}
+                  {row.enabled_keys.length > 7 && (
+                    <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                      +{row.enabled_keys.length - 7}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openSchool(row)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-[11px] font-semibold"
+                >
+                  Manage <ChevronRight className="w-3 h-3" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* MODULE EDITOR MODAL */}
+      {editing && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl bg-white rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 p-5 border-b border-gray-100">
+              <div>
+                <h3 className="text-sm font-bold text-[#1D2B4F] flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#EE6330]" />
+                  {editing === 'new' ? 'Add New Client Feature' : `Edit ${editing.label}`}
+                </h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  New features appear in the client sidebar instantly once saved and enabled.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-xs font-semibold text-[#1D2B4F]">Feature Name *</span>
+                <input
+                  type="text"
+                  value={form.label}
+                  onChange={(e) => setForm((p) => ({ ...p, label: e.target.value }))}
+                  placeholder="e.g. Transport Tracking"
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-orange-200/80 text-sm"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-semibold text-[#1D2B4F]">Sidebar Group</span>
+                <input
+                  type="text"
+                  value={form.group_label}
+                  onChange={(e) => setForm((p) => ({ ...p, group_label: e.target.value }))}
+                  placeholder="Campus / Finance / Growth"
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-orange-200/80 text-sm"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-semibold text-[#1D2B4F]">Icon</span>
+                <select
+                  value={form.icon}
+                  onChange={(e) => setForm((p) => ({ ...p, icon: e.target.value }))}
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-orange-200/80 text-sm bg-white"
+                >
+                  {ICON_OPTIONS.map((ic) => (
+                    <option key={ic} value={ic}>
+                      {ic}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block">
+                <span className="text-xs font-semibold text-[#1D2B4F]">Permission Required</span>
+                <select
+                  value={form.permission}
+                  onChange={(e) => setForm((p) => ({ ...p, permission: e.target.value }))}
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-orange-200/80 text-sm bg-white"
+                >
+                  {PERM_OPTIONS.map((p) => (
+                    <option key={p.value} value={p.value}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="text-xs font-semibold text-[#1D2B4F]">Route Path</span>
+                <input
+                  type="text"
+                  value={form.path}
+                  onChange={(e) => setForm((p) => ({ ...p, path: e.target.value }))}
+                  placeholder="/module/transport or /transport"
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-orange-200/80 text-sm font-mono"
+                />
+                <span className="text-[10px] text-gray-500 mt-1 block">
+                  Leave blank to auto-create `/module/&lt;key&gt;` — a ready placeholder page opens until the real page is built.
+                </span>
+              </label>
+              <label className="block sm:col-span-2">
+                <span className="text-xs font-semibold text-[#1D2B4F]">Short Description</span>
+                <textarea
+                  rows={2}
+                  value={form.description}
+                  onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+                  placeholder="What does this module do?"
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-orange-200/80 text-sm"
+                />
+              </label>
+              <label className="block">
+                <span className="text-xs font-semibold text-[#1D2B4F]">Sort Order</span>
+                <input
+                  type="number"
+                  value={form.sort_order}
+                  onChange={(e) => setForm((p) => ({ ...p, sort_order: Number(e.target.value) }))}
+                  className="mt-1 w-full px-3 py-2 rounded-xl border border-orange-200/80 text-sm"
+                />
+              </label>
+              <div className="flex flex-col gap-1.5 justify-center pt-4">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.is_active)}
+                    onChange={(e) => setForm((p) => ({ ...p, is_active: e.target.checked }))}
+                    className="w-4 h-4 accent-[#EE6330]"
+                  />
+                  <span className="text-xs font-semibold text-[#1D2B4F]">Active globally</span>
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.default_enabled)}
+                    onChange={(e) => setForm((p) => ({ ...p, default_enabled: e.target.checked }))}
+                    className="w-4 h-4 accent-[#EE6330]"
+                  />
+                  <span className="text-xs font-semibold text-[#1D2B4F]">Enabled by default</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 p-5 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveModule}
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-xs font-bold disabled:opacity-60"
+              >
+                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                Save Feature
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SCHOOL MODULES MODAL */}
+      {target && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl bg-white rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 p-5 border-b border-gray-100">
+              <div>
+                <h3 className="text-sm font-bold text-[#1D2B4F]">{target.school_name}</h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Choose exactly which features this school sees in its sidebar.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTarget(null)}
+                className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-2">
+              {modules.map((mod) => {
+                const on = draft.includes(mod.module_key);
+                return (
+                  <button
+                    key={mod.id}
+                    type="button"
+                    onClick={() => toggleDraft(mod.module_key)}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border text-left transition ${
+                      on ? 'border-emerald-200 bg-emerald-50/60' : 'border-gray-200 bg-white hover:bg-gray-50'
+                    }`}
+                  >
+                    <span
+                      className={`w-5 h-5 rounded-md flex items-center justify-center border ${
+                        on ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-gray-300 text-transparent'
+                      }`}
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="text-xs font-bold text-[#1D2B4F] block truncate">{mod.label}</span>
+                      <span className="text-[10px] text-gray-500 block truncate">
+                        {mod.group_label} · {mod.path}
+                        {!mod.is_active ? ' · globally OFF' : ''}
+                      </span>
+                    </span>
+                    {mod.is_core && (
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
+                        CORE
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 p-5 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={resetSchool}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-gray-50"
+              >
+                <Copy className="w-3.5 h-3.5" /> Reset to defaults
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTarget(null)}
+                  className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={saveSchool}
+                  disabled={savingSchool}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-xs font-bold disabled:opacity-60"
+                >
+                  {savingSchool ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                  Save ({draft.length})
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500" width="400" height="500" role="img" aria-label="Sample student portrait">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#dcfce7"/><stop offset="1" stop-color="#bbf7d0"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="500" fill="url(#g)"/>
+  <circle cx="330" cy="86" r="72" fill="#ffffff" opacity="0.25"/>
+  <circle cx="56" cy="420" r="86" fill="#ffffff" opacity="0.18"/>
+  <circle cx="132" cy="176" r="34" fill="#4b2e1a"/><circle cx="200" cy="146" r="44" fill="#4b2e1a"/><circle cx="268" cy="176" r="34" fill="#4b2e1a"/>
+  <path d="M84 500 C84 404 128 352 200 352 C272 352 316 404 316 500 Z" fill="#27364a"/>
+  <path d="M150 356 L200 424 L250 356 L234 346 L200 392 L166 346 Z" fill="#f8fafc"/>
+  <path d="M200 424 L214 444 L200 496 L186 444 Z" fill="#047857"/>
+  <rect x="176" y="296" width="48" height="74" rx="20" fill="#f7d7b5"/>
+  <ellipse cx="200" cy="228" rx="78" ry="88" fill="#f7d7b5"/>
+  <circle cx="122" cy="236" r="14" fill="#f7d7b5"/>
+  <circle cx="278" cy="236" r="14" fill="#f7d7b5"/>
+  <path d="M126 200 C130 138 164 118 200 118 C238 118 272 140 276 200 C254 178 232 168 200 168 C168 168 148 176 126 200 Z" fill="#4b2e1a"/><circle cx="160" cy="150" r="20" fill="#4b2e1a"/><circle cx="204" cy="132" r="24" fill="#4b2e1a"/><circle cx="248" cy="152" r="20" fill="#4b2e1a"/>
+  <ellipse cx="173" cy="228" rx="7" ry="9" fill="#1f2937"/>
+  <ellipse cx="227" cy="228" rx="7" ry="9" fill="#1f2937"/>
+  <circle cx="175" cy="225" r="2.4" fill="#ffffff"/>
+  <circle cx="229" cy="225" r="2.4" fill="#ffffff"/>
+  <path d="M158 206 Q173 198 188 206" stroke="#4b2e1a" stroke-width="6" fill="none" stroke-linecap="round"/>
+  <path d="M212 206 Q227 198 242 206" stroke="#4b2e1a" stroke-width="6" fill="none" stroke-linecap="round"/>
+  <path d="M200 232 L200 252 Q200 258 206 258" stroke="#c2835c" stroke-width="4" fill="none" stroke-linecap="round"/>
+  <path d="M178 272 Q200 290 222 272" stroke="#a1552f" stroke-width="6" fill="none" stroke-linecap="round"/>
+</svg>

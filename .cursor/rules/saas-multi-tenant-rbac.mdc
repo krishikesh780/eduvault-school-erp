@@ -1,0 +1,63 @@
+---
+description: Mandatory 3-tier RBAC multi-tenancy architecture for every SaaS feature (super admin / tenant admin / tenant roles)
+alwaysApply: true
+---
+
+# SaaS Multi-Tenancy & RBAC — Non-Negotiable
+
+Every feature in this product MUST follow this 3-tier model. No exceptions.
+
+## Tier 1 — Platform (`super_admin`)
+- EduVault staff only. Owns tenants, plans, billing, website requests, impersonation.
+- NEVER reads/edits school academic data directly.
+- Impersonation must be audit-logged.
+
+## Tier 2 — Tenant (`school_admin` = Account Owner)
+- Scoped to one `school_id`. Creates sub-admins, invites staff, assigns roles.
+- Cannot see or touch other tenants' data.
+- Same app, invites via email token; onboarding of a new school = tenant creation, not a code change.
+
+## Tier 3 — Tenant Roles (permission-based)
+- Principal, Accountant, Teacher, Front Desk, etc. are DATA, not code branches.
+
+## Data Model (source of truth)
+```
+tenants(schools) → users(school_id, tenant_role) → roles(school_id, is_system)
+permissions(global catalog, code like "fees.collect")
+role_permissions(role_id, permission_code) · user_roles(user_id, role_id)
+```
+- Tenant `school_admin` may create/edit only roles with `is_system = false`.
+- System roles are seeded, read-only, and cannot be deleted.
+
+## Hard Rules — Never Do This
+- ❌ No hardcoded `if role == "teacher"` / `if user.is_admin` business logic.
+- ❌ No hardcoded role strings in components, endpoints, or migrations.
+- ❌ No permission check on the frontend only — always re-check on backend.
+- ❌ No query without tenant filter.
+- ✅ Check permission *codes/policies*, never role names.
+
+## Backend Pattern (FastAPI)
+```python
+# dependency: verify token → tenant → required permission
+@router.post("/fees/{id}/collect", dependencies=[Depends(require("fees.collect"))])
+def collect_fee(id: int, school=Depends(current_school), db=Depends(get_db)):
+    fee = db.query(FeePayment).filter(
+        FeePayment.id == id, FeePayment.school_id == school.id   # tenant guard
+    ).first_or_404()
+    ...
+```
+- Every write: `school_id` stamped server-side from the token, never from the request body.
+- Super-admin routes live under `/admin/*` and require a platform permission.
+
+## Frontend Pattern (React)
+- `usePermission()` / `<Can code="fees.collect">` gates UI only — never the security boundary.
+- Nav items, buttons, and routes derive from the user's permission list returned by `/auth/me`.
+- New module ⇒ add permissions to the catalog + seed system roles; zero component changes for role logic.
+
+## Checklist For Any New Feature
+1. Tenant column + index present? Server-side stamping?
+2. Permissions added to global catalog (e.g. `module.action`)?
+3. Seeded/assigned to system roles, and grantable to custom roles?
+4. Backend enforces; UI merely hides?
+5. Super admin path separated from tenant path?
+6. Audited if sensitive (billing, impersonation, deletion)?

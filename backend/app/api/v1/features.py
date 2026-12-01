@@ -1,0 +1,421 @@
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional
+
+from app.core.auth import (
+    get_school_actor,
+    require_admin_perm,
+)
+from app.db.database import get_db
+from app.models.models import FeatureModule, School, SchoolFeature, SchoolStaffMember
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+router = APIRouter(prefix="/features", tags=["Feature Modules"])
+
+DEFAULT_MODULES: List[Dict[str, Any]] = [
+    {
+        "module_key": "overview",
+        "label": "Overview",
+        "group_label": "Campus",
+        "icon": "LayoutDashboard",
+        "path": "/dashboard",
+        "permission": "",
+        "description": "Campus KPI dashboard with admissions, attendance and fee summary.",
+        "is_core": True,
+        "sort_order": 10,
+    },
+    {
+        "module_key": "admissions",
+        "label": "Admissions",
+        "group_label": "Campus",
+        "icon": "ClipboardList",
+        "path": "/admissions",
+        "permission": "manage_students",
+        "description": "Enquiry pipeline, walk-in admissions and 1-click enrollment.",
+        "is_core": True,
+        "sort_order": 20,
+    },
+    {
+        "module_key": "students",
+        "label": "Students & Notices",
+        "group_label": "Campus",
+        "icon": "Users",
+        "path": "/students",
+        "permission": "manage_students",
+        "description": "Paginated student directory, CSV export and live notices.",
+        "is_core": True,
+        "sort_order": 30,
+    },
+    {
+        "module_key": "attendance",
+        "label": "Attendance",
+        "group_label": "Campus",
+        "icon": "CheckSquare",
+        "path": "/attendance",
+        "permission": "manage_attendance",
+        "description": "Class-wise daily attendance register with bulk marking.",
+        "is_core": True,
+        "sort_order": 40,
+    },
+    {
+        "module_key": "fees",
+        "label": "Fee Management",
+        "group_label": "Finance",
+        "icon": "IndianRupee",
+        "path": "/fees",
+        "permission": "manage_fees",
+        "description": "Fee register, receipts and installment collection.",
+        "is_core": True,
+        "sort_order": 50,
+    },
+    {
+        "module_key": "automation",
+        "label": "Fee Automation",
+        "group_label": "Finance",
+        "icon": "BellRing",
+        "path": "/automation",
+        "permission": "manage_fees",
+        "description": "Automated fee reminders over email and WhatsApp.",
+        "is_core": False,
+        "sort_order": 60,
+    },
+    {
+        "module_key": "website",
+        "label": "School Website",
+        "group_label": "Growth",
+        "icon": "Globe",
+        "path": "/website-setup",
+        "permission": "manage_website",
+        "description": "Managed public school website, themes and AI 1-click build.",
+        "is_core": True,
+        "sort_order": 70,
+    },
+]
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,58}$")
+
+
+class ModuleIn(BaseModel):
+    label: str
+    group_label: Optional[str] = "Campus"
+    icon: Optional[str] = "LayoutGrid"
+    path: Optional[str] = ""
+    permission: Optional[str] = ""
+    description: Optional[str] = ""
+    is_active: bool = True
+    default_enabled: bool = True
+    sort_order: Optional[int] = 100
+    module_key: Optional[str] = ""
+
+
+class ModuleUpdateIn(ModuleIn):
+    # Partial updates: only the fields actually provided are applied.
+    label: Optional[str] = None
+    is_active: Optional[bool] = None
+    default_enabled: Optional[bool] = None
+
+
+class SchoolFeatureSetIn(BaseModel):
+    enabled_keys: List[str] = []
+
+
+def seed_feature_modules(db: Session) -> None:
+    """Ensure every built-in client module exists in the registry."""
+    existing = {m.module_key for m in db.query(FeatureModule).all()}
+    changed = False
+    for row in DEFAULT_MODULES:
+        if row["module_key"] in existing:
+            continue
+        db.add(FeatureModule(**row))
+        changed = True
+    if changed:
+        db.commit()
+
+
+def _module_out(m: FeatureModule, enabled: Optional[bool] = None) -> dict:
+    out = {
+        "id": m.id,
+        "module_key": m.module_key,
+        "label": m.label,
+        "group_label": m.group_label or "Campus",
+        "icon": m.icon or "LayoutGrid",
+        "path": m.path or f"/module/{m.module_key}",
+        "permission": m.permission or "",
+        "description": m.description or "",
+        "is_active": bool(m.is_active),
+        "is_core": bool(m.is_core),
+        "default_enabled": bool(m.default_enabled),
+        "sort_order": int(m.sort_order or 100),
+    }
+    if enabled is not None:
+        out["enabled"] = bool(enabled)
+    return out
+
+
+def _school_feature_map(db: Session, school_id: int) -> Dict[str, bool]:
+    rows = db.query(SchoolFeature).filter(SchoolFeature.school_id == school_id).all()
+    return {r.module_key: bool(r.is_enabled) for r in rows}
+
+
+# ============================ CLIENT SIDEBAR ============================
+
+@router.get("/my")
+def my_feature_modules(
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_school_actor),
+):
+    """Sidebar modules available to the signed-in school / staff member."""
+    school: School = actor["school"]
+    if school.role == "super_admin":
+        active = db.query(FeatureModule).filter(FeatureModule.is_active.is_(True)).order_by(
+            FeatureModule.sort_order.asc(), FeatureModule.id.asc()
+        ).all()
+        return {"modules": [_module_out(m, True) for m in active]}
+
+    seed_feature_modules(db)
+    overrides = _school_feature_map(db, school.id)
+    perms = actor.get("permissions") or {}
+    is_owner = actor["kind"] == "school"
+
+    modules = (
+        db.query(FeatureModule)
+        .filter(FeatureModule.is_active.is_(True))
+        .order_by(FeatureModule.sort_order.asc(), FeatureModule.id.asc())
+        .all()
+    )
+    out = []
+    for m in modules:
+        enabled = overrides.get(m.module_key, bool(m.default_enabled))
+        if not enabled:
+            continue
+        if m.permission and not is_owner and not perms.get(m.permission):
+            continue
+        out.append(_module_out(m, True))
+    return {"modules": out}
+
+
+# ========================= SUPER ADMIN CONTROL =========================
+
+@router.get("/admin/modules")
+def admin_list_modules(
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    seed_feature_modules(db)
+    modules = db.query(FeatureModule).order_by(
+        FeatureModule.sort_order.asc(), FeatureModule.id.asc()
+    ).all()
+    return {
+        "modules": [_module_out(m) for m in modules],
+        "groups": sorted({(m.group_label or "Campus") for m in modules}),
+    }
+
+
+@router.post("/admin/modules")
+def admin_create_module(
+    body: ModuleIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    label = (body.label or "").strip()
+    if not label:
+        raise HTTPException(status_code=400, detail="Module label is required.")
+
+    raw_key = (body.module_key or label).strip().lower()
+    key = re.sub(r"[^a-z0-9]+", "-", raw_key).strip("-")[:58]
+    if not SLUG_RE.match(key):
+        raise HTTPException(status_code=400, detail="Module key must be 2-60 characters (a-z, 0-9, -).")
+    if db.query(FeatureModule).filter(FeatureModule.module_key == key).first():
+        raise HTTPException(status_code=409, detail=f"Module key '{key}' already exists.")
+
+    module = FeatureModule(
+        module_key=key,
+        label=label[:80],
+        group_label=(body.group_label or "Campus").strip()[:60],
+        icon=(body.icon or "LayoutGrid").strip()[:60],
+        path=(body.path or "").strip()[:160] or f"/module/{key}",
+        permission=(body.permission or "").strip()[:60],
+        description=(body.description or "").strip()[:240],
+        is_active=bool(body.is_active),
+        default_enabled=bool(body.default_enabled),
+        is_core=False,
+        sort_order=int(body.sort_order or 100),
+    )
+    db.add(module)
+    db.commit()
+    db.refresh(module)
+    return {"module": _module_out(module), "message": f"Module '{label}' added to client dashboards."}
+
+
+@router.put("/admin/modules/{module_id}")
+def admin_update_module(
+    module_id: int,
+    body: ModuleUpdateIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    module = db.query(FeatureModule).filter(FeatureModule.id == module_id).first()
+    if not module:
+        raise HTTPException(status_code=404, detail="Module not found.")
+
+    if (body.label or "").strip():
+        module.label = body.label.strip()[:80]
+    if body.group_label is not None:
+        module.group_label = (body.group_label or "Campus").strip()[:60]
+    if body.icon is not None:
+        module.icon = (body.icon or "LayoutGrid").strip()[:60]
+    if body.path is not None and body.path.strip():
+        module.path = body.path.strip()[:160]
+    if body.permission is not None:
+        module.permission = (body.permission or "").strip()[:60]
+    if body.description is not None:
+        module.description = (body.description or "").strip()[:240]
+    if body.is_active is not None:
+        module.is_active = bool(body.is_active)
+    if body.default_enabled is not None:
+        module.default_enabled = bool(body.default_enabled)
+    if body.sort_order is not None:
+        module.sort_order = int(body.sort_order)
+
+    db.commit()
+    db.refresh(module)
+    return {"module": _module_out(module), "message": "Module updated."}
+
+
+@router.delete("/admin/modules/{module_id}")
+def admin_delete_module(
+    module_id: int,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    module = db.query(FeatureModule).filter(FeatureModule.id == module_id).first()
+    if not module:
+        raise HTTPException(status_code=404, detail="Module not found.")
+    if module.is_core:
+        raise HTTPException(status_code=400, detail="Core modules cannot be deleted — deactivate them instead.")
+
+    db.query(SchoolFeature).filter(SchoolFeature.module_key == module.module_key).delete()
+    db.delete(module)
+    db.commit()
+    return {"message": f"Module '{module.label}' removed."}
+
+
+@router.get("/admin/schools/{school_id}")
+def admin_school_features(
+    school_id: int,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    school = db.query(School).filter(School.id == school_id).first()
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found.")
+    seed_feature_modules(db)
+    overrides = _school_feature_map(db, school_id)
+    modules = db.query(FeatureModule).order_by(
+        FeatureModule.sort_order.asc(), FeatureModule.id.asc()
+    ).all()
+    return {
+        "school": {
+            "id": school.id,
+            "school_name": school.school_name,
+            "board": school.board or "CBSE",
+            "city": school.city or "",
+            "is_active": bool(school.is_active),
+        },
+        "modules": [
+            _module_out(m, overrides.get(m.module_key, bool(m.default_enabled))) for m in modules
+        ],
+    }
+
+
+@router.put("/admin/schools/{school_id}")
+def admin_set_school_features(
+    school_id: int,
+    body: SchoolFeatureSetIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    school = db.query(School).filter(School.id == school_id).first()
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found.")
+
+    valid_keys = {m.module_key for m in db.query(FeatureModule).all()}
+    enabled = {k for k in body.enabled_keys if k in valid_keys}
+
+    existing = {r.module_key: r for r in db.query(SchoolFeature).filter(SchoolFeature.school_id == school_id).all()}
+    for m in db.query(FeatureModule).all():
+        row = existing.get(m.module_key)
+        if row:
+            row.is_enabled = m.module_key in enabled
+        else:
+            db.add(SchoolFeature(school_id=school_id, module_key=m.module_key, is_enabled=m.module_key in enabled))
+    db.commit()
+    return {"message": f"{len(enabled)} modules enabled for {school.school_name}.", "enabled_keys": sorted(enabled)}
+
+
+@router.post("/admin/schools/{school_id}/reset")
+def admin_reset_school_features(
+    school_id: int,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    school = db.query(School).filter(School.id == school_id).first()
+    if not school:
+        raise HTTPException(status_code=404, detail="School not found.")
+    db.query(SchoolFeature).filter(SchoolFeature.school_id == school_id).delete()
+    db.commit()
+    return {"message": f"{school.school_name} reset to default modules."}
+
+
+@router.get("/admin/overview")
+def admin_features_overview(
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    seed_feature_modules(db)
+    modules = db.query(FeatureModule).order_by(
+        FeatureModule.sort_order.asc(), FeatureModule.id.asc()
+    ).all()
+    schools = (
+        db.query(School)
+        .filter(School.role != "super_admin")
+        .order_by(School.school_name.asc())
+        .all()
+    )
+    all_overrides = db.query(SchoolFeature).all()
+    by_school: Dict[int, Dict[str, bool]] = {}
+    for row in all_overrides:
+        by_school.setdefault(row.school_id, {})[row.module_key] = bool(row.is_enabled)
+
+    staff_counts = {}
+    for staff in db.query(SchoolStaffMember).all():
+        staff_counts[staff.school_id] = staff_counts.get(staff.school_id, 0) + 1
+
+    return {
+        "modules": [_module_out(m) for m in modules],
+        "schools": [
+            {
+                "id": s.id,
+                "school_name": s.school_name,
+                "board": s.board or "CBSE",
+                "city": s.city or "",
+                "is_active": bool(s.is_active),
+                "staff_count": staff_counts.get(s.id, 0),
+                "enabled_keys": [
+                    m.module_key
+                    for m in modules
+                    if by_school.get(s.id, {}).get(m.module_key, bool(m.default_enabled))
+                ],
+            }
+            for s in schools
+        ],
+        "stats": {
+            "total_modules": len(modules),
+            "active_modules": sum(1 for m in modules if m.is_active),
+            "custom_modules": sum(1 for m in modules if not m.is_core),
+            "total_schools": len(schools),
+        },
+    }

@@ -1,0 +1,33 @@
+---
+description: EduVault AI (School-Management) complete project context, architecture, routes, accounts, and features
+alwaysApply: true
+---
+
+# EduVault AI — School Management, Online Admissions & Managed School Website SaaS
+
+## Runtime & Environment
+- Root: `D:\School-Management` (`backend/` FastAPI + SQLAlchemy, `frontend/` Vite + React + Tailwind v3).
+- Backend: `python run.py` in `D:\School-Management\backend` -> `http://127.0.0.1:8020` (SQLite `school_erp.db`; SMTP/DB configurable via `.env`).
+- Frontend: `npm run dev` in `D:\School-Management\frontend` -> `http://localhost:5176` (proxies `/api` & `/uploads` to `8020`).
+- Demo accounts:
+  - School A (CBSE): `dpia@eduvault.in` / `demo123` (Delhi Public International Academy, `slug = delhi-public-international-academy`)
+  - School B (ICSE): `xaviers@eduvault.in` / `demo123` (St. Xavier's Global School)
+  - School C (IB/Cambridge): `greenwood@eduvault.in` / `demo123` (Greenwood International Academy)
+  - Super Admin: `admin@eduvault.in` / `admin123` (`role = "super_admin"`)
+
+## Backend (`backend/app/`)
+- `models/models.py`: Multi-tenant `School`, `SchoolWebsite`, `AdmissionApplication`, `Student`, `SchoolNotice`, `AttendanceRecord`, `FeePayment`.
+- `api/v1/auth.py`: PBKDF2 + signed HMAC bearer auth (`/auth/login`, `/auth/register`, `/auth/me`).
+- `api/v1/academics.py`: Campus overview (`/dashboard/summary`), Daily Attendance (`/attendance`, `POST /attendance/bulk`), Fee Register & Receipts (`/fees`, `POST /fees`, `POST /fees/{id}/collect`).
+- `api/v1/admissions.py`: Admissions pipeline (`/admissions`, walk-in inquiries, `POST /admissions/{id}/enroll` 1-click Enroll).
+- `api/v1/students.py`: Paginated student directory (`/students`, CSV export `/students/export/csv`) + Live Notices (`/notices` synced to public school website).
+- `api/v1/media.py`: `POST /media/school-logo` -> `{"url": "/uploads/school_logos/..."}`.
+- `api/v1/website.py`: Request-only client workflow (`/website/me`, `/website/request`), Super Admin control (`/website/admin/all`, `PUT /website/admin/{school_id}`, `/send-link`), and Public School Website (`/public/school/{slug}` + `/admission` + `/inquiry`).
+
+## Frontend (`frontend/src/`)
+- `lib/brandTheme.js`: Institutional theme engine (`royal` Oxford Navy `#1e3a8a`, `emerald` Cambridge Forest `#0f5132`, `crimson` Harvard Burgundy `#881337`, `indigo` Modern STEM Slate `#312e81`, or custom `#RRGGBB`) driving `--brand-50..950`.
+- `components/Layout.jsx` + `components/OnboardingTour.jsx`: Executive sidebar (`Overview`, `Admissions`, `Students & Notices`, `Attendance`, `Fee Register`, `Request Website` / `School Websites & Domains`) + interactive spotlight `Quick Tour`.
+- `pages/LandingPage.jsx` (`/`): Executive EdTech landing page with interactive live 4-theme preview, ERP modules, sample school gallery, and 1-click multi-school & Super Admin portal logins.
+- `pages/DashboardPage.jsx` (`/dashboard`), `AdmissionsPage.jsx` (`/admissions`), `StudentsPage.jsx` (`/students`), `AttendancePage.jsx` (`/attendance`), `FeesPage.jsx` (`/fees`).
+- `pages/WebsiteSetupPage.jsx` (`/website-setup`): 2-tab request flow (`1. Website Pages` + `2. Sample Website & Color` with 4 screenshots in `public/samples/` + custom hex picker + live dashboard theme sync).
+- `pages/AdminWebsitesPage.jsx` (`/admin/websites`) & `PublicSchoolWebsitePage.jsx` (`/school/:slug`).
