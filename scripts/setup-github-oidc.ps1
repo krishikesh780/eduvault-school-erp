@@ -26,14 +26,28 @@ $ErrorActionPreference = "Stop"
 
 function Invoke-Gcloud {
     param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Args)
-    & gcloud @Args
-    if ($LASTEXITCODE -ne 0) { throw "gcloud $($Args -join ' ') failed (exit $LASTEXITCODE)" }
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & gcloud @Args 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    $output | ForEach-Object { Write-Host $_ }
+    if ($code -ne 0) { throw "gcloud $($Args -join ' ') failed (exit $code)" }
 }
 
 function Test-Gcloud {
     param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Args)
-    & gcloud @Args *> $null
-    return ($LASTEXITCODE -eq 0)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & gcloud @Args 2>&1 | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } finally {
+        $ErrorActionPreference = $prev
+    }
 }
 
 Write-Host "==> Project $Project (repo $Repo)" -ForegroundColor Cyan
