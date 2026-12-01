@@ -1,0 +1,44 @@
+# Stop Both Servers (Ports 8020 & 5176)
+@(8020, 5176) | ForEach-Object { Get-NetTCPConnection -LocalPort $_ -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Stop-Process -Id $_ -Force } }
+
+# Restart & Run Backend + Frontend Together (Single PowerShell Command)
+@(8020, 5176) | ForEach-Object { Get-NetTCPConnection -LocalPort $_ -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Stop-Process -Id $_ -Force } }; Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd D:\School-Management\backend; python run.py"; Start-Process powershell -ArgumentList "-NoExit", "-Command", "cd D:\School-Management\frontend; npm run dev"
+
+# Terminal 1 - Backend (http://127.0.0.1:8020)
+cd D:\School-Management\backend
+python run.py
+
+# Terminal 2 - Frontend (http://localhost:5176)
+cd D:\School-Management\frontend
+npm run dev
+
+# ---------------------------------------------------------------------------
+# PRODUCTION (GCP + Supabase) — see deploy-cloudrun.ps1 for full script
+# ---------------------------------------------------------------------------
+# Login steps, credentials, roles, routes:  see documentation.txt
+# Live app (frontend + API, single origin, Mumbai)
+#   https://eduvault-api-<project-number>.asia-south1.run.app
+# Health
+#   https://eduvault-api-<project-number>.asia-south1.run.app/health
+# GCP project: eduvault-school-erp (billing <billing-account-id>)
+# Supabase project: <your-supabase-project> -> <your-supabase-project> (ap-south-1 Mumbai)
+
+# Deploy (builds frontend, copies to backend/static, deploys Cloud Run)
+cd D:\School-Management
+.\deploy-cloudrun.ps1
+
+# Verify production
+cd D:\School-Management\backend
+$env:SMOKE_BASE="https://eduvault-api-<project-number>.asia-south1.run.app"; python scripts\smoke_test_supabase.py
+$env:SMOKE_BASE="https://eduvault-api-<project-number>.asia-south1.run.app"; python scripts\smoke_test_upload.py
+
+# Logs
+gcloud run services logs read eduvault-api --project=eduvault-school-erp --region=asia-south1 --limit=50
+
+# Manual backup now
+gcloud run jobs execute eduvault-backup --project=eduvault-school-erp --region=asia-south1 --wait
+gcloud storage ls gs://eduvault-uploads/backups/
+
+# Sync local SQLite -> Supabase (only when local DB changed)
+cd D:\School-Management\backend
+python scripts\copy_sqlite_to_postgres.py

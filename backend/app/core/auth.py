@@ -1,0 +1,553 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from app.core.config import get_settings
+from app.db.database import get_db
+from app.models.auth_models import AuthUser, RefreshSession, Role, RolePermission, UserRole
+from app.models.models import AdminTeamMember, School, SchoolStaffMember
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+security = HTTPBearer(auto_error=False)
+
+
+def _access_ttl() -> int:
+    return int(getattr(get_settings(), "ACCESS_TOKEN_TTL", 900) or 900)
+
+
+ALL_ADMIN_PERMS = (
+    "manage_saas_website",
+    "manage_schools",
+    "manage_domains",
+    "manage_leads",
+    "manage_team",
+    "manage_db",
+)
+
+ROLE_PERM_PRESETS = {
+    "manager": {
+        "manage_saas_website": True,
+        "manage_schools": True,
+        "manage_domains": True,
+        "manage_leads": True,
+        "manage_team": False,
+        "manage_db": False,
+    },
+    "editor": {
+        "manage_saas_website": True,
+        "manage_schools": False,
+        "manage_domains": False,
+        "manage_leads": True,
+        "manage_team": False,
+        "manage_db": False,
+    },
+    "support": {
+        "manage_saas_website": False,
+        "manage_schools": True,
+        "manage_domains": False,
+        "manage_leads": True,
+        "manage_team": False,
+        "manage_db": False,
+    },
+    "viewer": {
+        "manage_saas_website": False,
+        "manage_schools": True,
+        "manage_domains": False,
+        "manage_leads": False,
+        "manage_team": False,
+        "manage_db": False,
+    },
+}
+
+
+def full_admin_perms() -> dict:
+    return {k: True for k in ALL_ADMIN_PERMS}
+
+
+# ── Client (school) dashboard roles ─────────────────────────────────────────
+ALL_SCHOOL_PERMS = (
+    "manage_students",
+    "manage_fees",
+    "manage_materials",
+    "manage_diary",
+    "manage_attendance",
+    "manage_staff",
+    "manage_website",
+)
+
+SCHOOL_ROLE_PRESETS = {
+    "school_admin": {
+        "manage_students": True,
+        "manage_fees": True,
+        "manage_materials": True,
+        "manage_diary": True,
+        "manage_attendance": True,
+        "manage_staff": True,
+        "manage_website": True,
+    },
+    "teacher": {
+        "manage_students": False,
+        "manage_fees": False,
+        "manage_materials": True,
+        "manage_diary": True,
+        "manage_attendance": True,
+        "manage_staff": False,
+        "manage_website": False,
+    },
+    "coordinator": {
+        "manage_students": True,
+        "manage_fees": False,
+        "manage_materials": True,
+        "manage_diary": True,
+        "manage_attendance": True,
+        "manage_staff": False,
+        "manage_website": False,
+    },
+    "accountant": {
+        "manage_students": True,
+        "manage_fees": True,
+        "manage_materials": False,
+        "manage_diary": False,
+        "manage_attendance": False,
+        "manage_staff": False,
+        "manage_website": False,
+    },
+    "viewer": {
+        "manage_students": True,
+        "manage_fees": False,
+        "manage_materials": False,
+        "manage_diary": False,
+        "manage_attendance": False,
+        "manage_staff": False,
+        "manage_website": False,
+    },
+}
+
+
+def parse_school_permissions(raw: Optional[str], role_label: str = "teacher") -> dict:
+    base = dict(SCHOOL_ROLE_PRESETS.get(role_label, SCHOOL_ROLE_PRESETS["teacher"]))
+    if not raw:
+        return base
+    try:
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            for k in ALL_SCHOOL_PERMS:
+                if k in data:
+                    base[k] = bool(data[k])
+    except Exception:
+        pass
+    return base
+
+
+def parse_permissions(raw: Optional[str], role_label: str = "manager") -> dict:
+    base = dict(ROLE_PERM_PRESETS.get(role_label, ROLE_PERM_PRESETS["manager"]))
+    if not raw:
+        return base
+    try:
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            for k in ALL_ADMIN_PERMS:
+                if k in data:
+                    base[k] = bool(data[k])
+    except Exception:
+        pass
+    return base
+
+
+# ── Passwords: Argon2id for new writes, PBKDF2 accepted for existing hashes ──
+try:  # pragma: no cover - optional dependency
+    from argon2 import PasswordHasher
+    from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+
+    _hasher: Optional["PasswordHasher"] = PasswordHasher()
+except Exception:  # pragma: no cover
+    _hasher = None
+
+
+def hash_password(password: str) -> str:
+    if _hasher is not None:
+        return _hasher.hash(password)
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+    return f"pbkdf2${salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    stored = stored or ""
+    if stored.startswith("$argon2"):
+        if _hasher is None:
+            return False
+        try:
+            return _hasher.verify(stored, password)
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            return False
+        except Exception:
+            return False
+    try:
+        _, salt, digest = stored.split("$", 2)
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+        return hmac.compare_digest(dk.hex(), digest)
+    except Exception:
+        return False
+
+
+# ── Access tokens (HMAC, same wire format as before) ────────────────────────
+def create_access_token(
+    user_id: int,
+    role: str,
+    kind: str = "school",
+    *,
+    uid: Optional[str] = None,
+    school_id: Optional[int] = None,
+    perms_version: Optional[int] = None,
+) -> str:
+    cfg = get_settings()
+    payload = {
+        "sub": user_id,
+        "role": role,
+        "kind": kind,
+        "exp": int(time.time()) + _access_ttl(),
+    }
+    if perms_version is not None:
+        # v2 token: sub = auth_users.id (identity), authorization resolved per request.
+        payload.update({"v": 2, "uid": uid or "", "school_id": school_id, "pv": int(perms_version)})
+    raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+    sig = hmac.new(cfg.SECRET_KEY.encode(), raw.encode(), hashlib.sha256).hexdigest()
+    return f"{raw}.{sig}"
+
+
+def decode_access_token(token: str) -> Optional[dict]:
+    cfg = get_settings()
+    try:
+        raw, sig = token.split(".", 1)
+        expected = hmac.new(cfg.SECRET_KEY.encode(), raw.encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, expected):
+            return None
+        padded = raw + "=" * (-len(raw) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode()).decode())
+        if payload.get("exp", 0) < int(time.time()):
+            return None
+        return payload
+    except Exception:
+        return None
+
+
+# ── Refresh sessions (rotating, hashed at rest) ─────────────────────────────
+def _hash_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _aware(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def create_refresh_session(db: Session, user_id: int, device: str = "", ip: str = "") -> str:
+    raw = secrets.token_urlsafe(48)
+    ttl = int(getattr(get_settings(), "REFRESH_TOKEN_TTL", 2592000) or 2592000)
+    db.add(
+        RefreshSession(
+            user_id=user_id,
+            token_hash=_hash_token(raw),
+            device=(device or "")[:150],
+            ip=(ip or "")[:60],
+            expires_at=datetime.now(timezone.utc) + timedelta(seconds=ttl),
+        )
+    )
+    db.commit()
+    return raw
+
+
+def find_refresh_session(db: Session, raw: str) -> Optional[RefreshSession]:
+    if not raw:
+        return None
+    sess = db.query(RefreshSession).filter(RefreshSession.token_hash == _hash_token(raw)).first()
+    if not sess or sess.revoked_at is not None:
+        return None
+    if (_aware(sess.expires_at) or datetime.now(timezone.utc)) < datetime.now(timezone.utc):
+        return None
+    return sess
+
+
+def rotate_refresh_session(db: Session, raw: str, device: str = "", ip: str = "") -> Optional[tuple[str, RefreshSession]]:
+    sess = find_refresh_session(db, raw)
+    if not sess:
+        return None
+    sess.revoked_at = datetime.now(timezone.utc)
+    db.commit()
+    new_raw = create_refresh_session(db, sess.user_id, device=sess.device or device, ip=ip or sess.ip)
+    return new_raw, sess
+
+
+def revoke_refresh_session(db: Session, raw: str) -> bool:
+    sess = find_refresh_session(db, raw)
+    if not sess:
+        return False
+    sess.revoked_at = datetime.now(timezone.utc)
+    db.commit()
+    return True
+
+
+def revoke_all_sessions(db: Session, user_id: int) -> int:
+    rows = (
+        db.query(RefreshSession)
+        .filter(RefreshSession.user_id == user_id, RefreshSession.revoked_at.is_(None))
+        .all()
+    )
+    now = datetime.now(timezone.utc)
+    for row in rows:
+        row.revoked_at = now
+    db.commit()
+    return len(rows)
+
+
+# ── Authorization: permission codes derived from RBAC tables + legacy presets ─
+LEGACY_PERM_TO_CODES = {
+    "manage_students": ("students.read", "students.write"),
+    "manage_fees": ("fees.read", "fees.write", "fees.collect"),
+    "manage_materials": ("materials.read", "materials.write"),
+    "manage_diary": ("diary.read", "diary.write"),
+    "manage_attendance": ("attendance.read", "attendance.write"),
+    "manage_staff": ("staff.read", "staff.write"),
+    "manage_website": ("website.read", "website.request"),
+    "manage_saas_website": ("platform.websites.manage",),
+    "manage_schools": ("platform.tenants.manage",),
+    "manage_domains": ("platform.domains.manage",),
+    "manage_leads": ("platform.leads.manage",),
+    "manage_team": ("platform.team.manage",),
+    "manage_db": ("platform.db.manage",),
+}
+
+
+def codes_from_legacy(perms: dict) -> set[str]:
+    codes: set[str] = set()
+    for key, enabled in (perms or {}).items():
+        if enabled:
+            codes.update(LEGACY_PERM_TO_CODES.get(key, ()))
+    return codes
+
+
+def role_slugs(db: Session, user_id: int) -> list[str]:
+    rows = (
+        db.query(Role.slug)
+        .join(UserRole, UserRole.role_id == Role.id)
+        .filter(UserRole.user_id == user_id)
+        .all()
+    )
+    return [r[0] for r in rows]
+
+
+def permission_codes(db: Session, user_id: int) -> set[str]:
+    rows = (
+        db.query(RolePermission.permission_code)
+        .join(UserRole, UserRole.role_id == RolePermission.role_id)
+        .filter(UserRole.user_id == user_id)
+        .all()
+    )
+    return {r[0] for r in rows}
+
+
+def actor_permission_codes(db: Session, user: AuthUser, legacy_perms: dict) -> set[str]:
+    return codes_from_legacy(legacy_perms) | permission_codes(db, user.id)
+
+
+# ── Actor resolution ───────────────────────────────────────────────────────
+def _actor_from_auth_user(db: Session, user: AuthUser) -> dict:
+    if user.team_member_id:
+        member = db.query(AdminTeamMember).filter(AdminTeamMember.id == user.team_member_id).first()
+        if member and member.is_active:
+            perms = parse_permissions(member.permissions_json, member.role_label)
+            actor = {
+                "kind": "team",
+                "member": member,
+                "staff": None,
+                "school": None,
+                "permissions": perms,
+            }
+            actor["user"] = user
+            actor["perms"] = actor_permission_codes(db, user, perms)
+            actor["roles"] = role_slugs(db, user.id)
+            return actor
+
+    if user.staff_member_id:
+        staff = db.query(SchoolStaffMember).filter(SchoolStaffMember.id == user.staff_member_id).first()
+        if staff and staff.is_active:
+            school = db.query(School).filter(School.id == staff.school_id).first()
+            if school and school.is_active:
+                perms = parse_school_permissions(staff.permissions_json, staff.role_label)
+                actor = {
+                    "kind": "staff",
+                    "staff": staff,
+                    "member": None,
+                    "school": school,
+                    "permissions": perms,
+                }
+                actor["user"] = user
+                actor["perms"] = actor_permission_codes(db, user, perms)
+                actor["roles"] = role_slugs(db, user.id)
+                return actor
+
+    school = db.query(School).filter(School.id == user.school_id).first() if user.school_id else None
+    if not school or not school.is_active:
+        raise HTTPException(status_code=401, detail="School account is inactive or not found.")
+    perms = full_admin_perms() if school.role == "super_admin" or user.team_member_id else {}
+    actor = {
+        "kind": "school",
+        "staff": None,
+        "school": school,
+        "member": db.query(AdminTeamMember).filter(AdminTeamMember.id == user.team_member_id).first()
+        if user.team_member_id
+        else None,
+        "permissions": perms,
+    }
+    actor["user"] = user
+    actor["perms"] = actor_permission_codes(db, user, perms)
+    actor["roles"] = role_slugs(db, user.id)
+    return actor
+
+
+def get_current_actor(
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not creds or not creds.credentials:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    payload = decode_access_token(creds.credentials)
+    if not payload or not payload.get("sub"):
+        raise HTTPException(status_code=401, detail="Invalid or expired session token.")
+
+    if payload.get("v") == 2:
+        user = db.query(AuthUser).filter(AuthUser.id == int(payload["sub"])).first()
+        if not user or not user.is_active:
+            raise HTTPException(status_code=401, detail="User account is inactive or not found.")
+        return _actor_from_auth_user(db, user)
+
+    kind = payload.get("kind") or "school"
+    if kind == "team":
+        member = db.query(AdminTeamMember).filter(AdminTeamMember.id == int(payload["sub"])).first()
+        if not member or not member.is_active:
+            raise HTTPException(status_code=401, detail="Team account is inactive or not found.")
+        perms = parse_permissions(member.permissions_json, member.role_label)
+        return {
+            "kind": "team",
+            "member": member,
+            "school": None,
+            "permissions": perms,
+            "perms": codes_from_legacy(perms),
+            "roles": [],
+            "user": None,
+        }
+    if kind == "staff":
+        staff = db.query(SchoolStaffMember).filter(SchoolStaffMember.id == int(payload["sub"])).first()
+        if not staff or not staff.is_active:
+            raise HTTPException(status_code=401, detail="Staff account is inactive or not found.")
+        school = db.query(School).filter(School.id == staff.school_id).first()
+        if not school or not school.is_active:
+            raise HTTPException(status_code=401, detail="School account is inactive.")
+        perms = parse_school_permissions(staff.permissions_json, staff.role_label)
+        return {
+            "kind": "staff",
+            "staff": staff,
+            "member": None,
+            "school": school,
+            "permissions": perms,
+            "perms": codes_from_legacy(perms),
+            "roles": [],
+            "user": None,
+        }
+    school = db.query(School).filter(School.id == int(payload["sub"])).first()
+    if not school or not school.is_active:
+        raise HTTPException(status_code=401, detail="School account is inactive or not found.")
+    perms = full_admin_perms() if school.role == "super_admin" else {}
+    return {
+        "kind": "school",
+        "staff": None,
+        "school": school,
+        "member": None,
+        "permissions": perms,
+        "perms": codes_from_legacy(perms),
+        "roles": [],
+        "user": None,
+    }
+
+
+def get_current_school(
+    actor: dict = Depends(get_current_actor),
+) -> School:
+    if actor["kind"] not in ("school", "staff") or not actor["school"]:
+        raise HTTPException(status_code=403, detail="School account required.")
+    return actor["school"]
+
+
+def get_school_actor(actor: dict = Depends(get_current_actor)) -> dict:
+    if actor["kind"] not in ("school", "staff") or not actor["school"]:
+        raise HTTPException(status_code=403, detail="School account required.")
+    return actor
+
+
+def require_school_perm(perm: str):
+    def _dep(actor: dict = Depends(get_school_actor)) -> dict:
+        if actor["kind"] == "school":
+            return actor
+        if (actor.get("permissions") or {}).get(perm):
+            return actor
+        raise HTTPException(status_code=403, detail=f"Permission '{perm}' required.")
+
+    return _dep
+
+
+def require_school_perm_school(perm: str):
+    """Same as require_school_perm but returns the School object."""
+    def _dep(actor: dict = Depends(get_school_actor)) -> School:
+        if actor["kind"] == "school":
+            return actor["school"]
+        if (actor.get("permissions") or {}).get(perm):
+            return actor["school"]
+        raise HTTPException(status_code=403, detail=f"Permission '{perm}' required.")
+
+    return _dep
+
+
+def require_super_admin(actor: dict = Depends(get_current_actor)) -> dict:
+    if actor["kind"] == "school" and actor["school"] and actor["school"].role == "super_admin":
+        return actor
+    if actor["kind"] == "team" and actor["member"] and actor["member"].is_active:
+        return actor
+    raise HTTPException(status_code=403, detail="Super Admin access required.")
+
+
+def require_admin_perm(perm: str):
+    def _dep(actor: dict = Depends(require_super_admin)) -> dict:
+        if actor["kind"] == "school" and actor["school"].role == "super_admin":
+            return actor
+        if actor["permissions"].get(perm):
+            return actor
+        raise HTTPException(status_code=403, detail=f"Permission '{perm}' required.")
+
+    return _dep
+
+
+def require_permission(code: str):
+    """Enforce a permission *code* (e.g. "fees.collect") — never a role name."""
+
+    def _dep(actor: dict = Depends(get_current_actor)) -> dict:
+        if code in (actor.get("perms") or set()):
+            return actor
+        raise HTTPException(status_code=403, detail=f"Permission '{code}' required.")
+
+    return _dep
+
+
+def build_actor(db: Session, user: AuthUser) -> dict:
+    """Public wrapper: resolve an auth_users row into the actor dict used by guards."""
+    return _actor_from_auth_user(db, user)
