@@ -71,6 +71,7 @@ $roles = @(
     "roles/run.developer",
     "roles/iam.serviceAccountUser",
     "roles/artifactregistry.writer",
+    "roles/artifactregistry.admin",
     "roles/artifactregistry.reader",
     "roles/cloudbuild.builds.editor",
     "roles/secretmanager.secretAccessor",
