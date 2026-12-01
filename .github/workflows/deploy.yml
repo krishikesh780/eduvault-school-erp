@@ -59,6 +59,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Preflight (OIDC + variables configured)
+        run: |
+          set -euo pipefail
+          missing=0
+          if [ -z "$WIF" ]; then
+            echo "::error::Missing secret GCP_WORKLOAD_IDENTITY_PROVIDER. Run scripts/setup-github-oidc.ps1 and add it under Settings -> Secrets and variables -> Actions."
+            missing=1
+          fi
+          if [ -z "$SA" ]; then
+            echo "::error::Missing secret GCP_SERVICE_ACCOUNT."
+            missing=1
+          fi
+          if [ -z "$GCP_PROJECT" ] || [ -z "$GCP_REGION" ] || [ -z "$SERVICE_NAME" ]; then
+            echo "::error::Missing repository variables GCP_PROJECT / GCP_REGION / SERVICE_NAME."
+            missing=1
+          fi
+          exit $missing
+        env:
+          WIF: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SA: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}

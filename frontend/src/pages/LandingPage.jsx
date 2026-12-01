@@ -118,7 +118,7 @@ const NAV_LINKS = [
   { id: 'top', label: 'Home' },
   { id: 'features', label: 'Features' },
   { id: 'ai-builder', label: 'AI Website Builder' },
-  { id: 'websites', label: 'Websites' },
+  { id: 'websites', label: 'Design Portfolio' },
   { id: 'faq', label: 'FAQ' },
   { id: 'contact', label: 'Contact' },
 ];
@@ -1587,7 +1587,7 @@ export default function LandingPage() {
               </li>
               <li>
                 <a href="#websites" className="hover:text-white transition">
-                  School Websites
+                  Design Portfolio
                 </a>
               </li>
             </ul>
@@ -1618,7 +1618,7 @@ export default function LandingPage() {
               </li>
               <li>
                 <a href="#websites" className="hover:text-white transition">
-                  Website Samples
+                  Design Portfolio
                 </a>
               </li>
               <li>
