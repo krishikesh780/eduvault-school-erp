@@ -1,6 +1,7 @@
 import GalleryShowcase from '../GalleryShowcase';
 import { onMediaError } from '../../lib/mediaFallback';
-import { getThemeControls, plainGallery, sectionOn, sectionTitle, themeNav, txt, visibleGallery } from '../../lib/themeControls';
+import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
+import { siteNav } from '../../lib/siteNav';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -96,17 +97,9 @@ export default function OrchidsThemeView({
     }
   }
 
-  const navLinks = [
-    { id: 'admissions', label: 'Admission', to: `/school/${slug}/admissions${qs}` },
-    { id: 'academics', label: 'Curriculum', to: `/school/${slug}/academics${qs}` },
-    { id: 'gallery', label: 'Campus Life', to: `/school/${slug}/gallery${qs}` },
-    { id: 'about', label: 'About Us', to: `/school/${slug}/about${qs}` },
-    { id: 'contact', label: 'Contact', to: `/school/${slug}/contact${qs}` },
-  ];
-
   // Super Admin → Client Control → Content
   const controls = getThemeControls(w);
-  const nav = themeNav(controls, navLinks, Object.fromEntries(navLinks.map((l) => [l.id, l.to])));
+  const nav = siteNav(controls, slug, qs);
   const isPlainGallery = plainGallery(controls);
 
   const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
@@ -224,44 +217,60 @@ export default function OrchidsThemeView({
       </div>
       )}
 
-      {/* 2. Clean White Sticky Sub-Navbar */}
-      <header className="sticky top-0 z-40 bg-white border-b border-neutral-200 shadow-sm">
+      {/* 2. Clean White Sticky Navbar */}
+      <header className="sticky top-0 z-50 bg-white/95 backdrop-blur border-b border-neutral-200 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-5 overflow-x-auto">
-            <Link
-              to={`/school/${slug}${qs}`}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold text-white shrink-0"
-              style={{ backgroundColor: pal.s600 }}
-            >
-              {txt(controls, 'badge_label', 'Day & K-12 Campus')}
-            </Link>
-            <nav className="hidden md:flex items-center gap-6">
-              {nav.map((l) => {
-                const active = activePage === l.id;
-                return (
-                  <Link
-                    key={l.id}
-                    to={l.to}
-                    className="text-xs font-semibold whitespace-nowrap transition"
-                    style={active ? { color: pal.s600, fontWeight: 700 } : { color: '#374151' }}
-                  >
-                    {l.label}
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
-          {w.city && (
-            <span className="hidden sm:inline-block text-[11px] font-semibold" style={{ color: pal.s600 }}>
-              {w.city} Campus
+          <Link to={`/school/${slug}${qs}`} className="flex items-center gap-2.5 min-w-0 shrink-0">
+            {w.logo_url ? (
+              <img
+                src={resolveMediaUrl(w.logo_url)}
+                alt={w.brand_name}
+                className="w-8 h-8 rounded-full object-contain"
+              />
+            ) : (
+              <span
+                className="w-8 h-8 rounded-full flex items-center justify-center text-white text-[10px] font-black shrink-0"
+                style={{ backgroundColor: pal.s600 }}
+              >
+                {initials(w.brand_name)}
+              </span>
+            )}
+            <span className="font-black text-xs sm:text-sm uppercase tracking-wide truncate max-w-[170px] sm:max-w-[260px]" style={{ color: pal.s700 }}>
+              {w.brand_name}
             </span>
-          )}
+          </Link>
+
+          <nav className="hidden md:flex items-center gap-6">
+            {nav.map((l) => {
+              const active = activePage === l.id;
+              return (
+                <Link
+                  key={l.id}
+                  to={l.to}
+                  className="text-xs font-semibold whitespace-nowrap transition"
+                  style={active ? { color: pal.s600, fontWeight: 700 } : { color: '#374151' }}
+                >
+                  {l.label}
+                </Link>
+              );
+            })}
+          </nav>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenu(true)}
+            className="md:hidden p-2 -mr-1 shrink-0"
+            style={{ color: pal.s600 }}
+            aria-label="Open menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
         </div>
       </header>
 
       {/* Mobile Drawer */}
       {mobileMenu && (
-        <div className="fixed inset-0 z-50 md:hidden bg-black/50 flex justify-end">
+        <div className="fixed inset-0 z-[60] md:hidden bg-black/50 flex justify-end">
           <div className="w-72 bg-white h-full p-5 flex flex-col justify-between shadow-2xl">
             <div className="space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-neutral-100">
@@ -271,15 +280,17 @@ export default function OrchidsThemeView({
                 </button>
               </div>
               <div className="flex flex-col space-y-1">
-                <Link to={`/school/${slug}${qs}`} onClick={() => setMobileMenu(false)} className="px-3 py-2 text-sm font-semibold text-neutral-800">{nav.find((x) => x.id === 'home')?.label || 'Home'}</Link>
                 {nav.map((l) => (
-                  <Link key={l.id} to={l.to} onClick={() => setMobileMenu(false)} className="px-3 py-2 text-sm font-semibold text-neutral-700">
+                  <Link
+                    key={l.id}
+                    to={l.to}
+                    onClick={() => setMobileMenu(false)}
+                    className="px-3 py-2 text-sm font-semibold text-neutral-700"
+                    style={activePage === l.id ? { color: pal.s600 } : undefined}
+                  >
                     {l.label}
                   </Link>
                 ))}
-                {!isSample && (
-                  <Link to="/login" onClick={() => setMobileMenu(false)} className="px-3 py-2 text-sm font-semibold text-neutral-700">{txt(controls, 'btn_portal_login', 'Portal Login')}</Link>
-                )}
               </div>
             </div>
             <Link
@@ -288,7 +299,7 @@ export default function OrchidsThemeView({
               className="w-full py-2.5 rounded-lg text-center text-white text-xs font-bold"
               style={{ backgroundColor: pal.s600 }}
             >
-              Admissions {w.admission_session}
+              {txt(controls, 'btn_admission', 'Admissions')} {w.admission_session}
             </Link>
           </div>
         </div>

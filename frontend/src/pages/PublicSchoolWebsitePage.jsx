@@ -19,10 +19,11 @@ import { toast } from 'sonner';
 import GalleryShowcase from '../components/GalleryShowcase';
 import { resolveMediaUrl } from '../api/client';
 import { onMediaError } from '../lib/mediaFallback';
-import { appLoginUrl } from '../lib/tenantHost';
 import { buildThemePalette } from '../lib/brandTheme';
 import { getThemeImages } from '../lib/themeImages';
 import { mapEmbedUrl } from '../lib/mapEmbed';
+import { getThemeControls } from '../lib/themeControls';
+import { siteNav } from '../lib/siteNav';
 import OrchidsThemeView from '../components/themes/OrchidsThemeView';
 import DisEdgeThemeView from '../components/themes/DisEdgeThemeView';
 import GoenkaThemeView from '../components/themes/GoenkaThemeView';
@@ -316,14 +317,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
     ? `?preview_theme=${encodeURIComponent(previewTheme)}${ownPreview ? '&own=1' : ''}`
     : '';
 
-  const navLinks = [
-    { id: 'home', label: 'HOME', to: `/school/${slug}${qs}` },
-    { id: 'about', label: 'ABOUT US', to: `/school/${slug}/about${qs}` },
-    { id: 'academics', label: 'ACADEMICS', to: `/school/${slug}/academics${qs}` },
-    { id: 'admissions', label: 'ADMISSIONS', to: `/school/${slug}/admissions${qs}` },
-    { id: 'gallery', label: 'GALLERY', to: `/school/${slug}/gallery${qs}` },
-    { id: 'contact', label: 'CONTACT US', to: `/school/${slug}/contact${qs}` },
-  ];
+  const navLinks = siteNav(getThemeControls(w), slug, qs);
 
   const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
     student_name: p.caption || `School Photo ${i + 1}`,
@@ -489,7 +483,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
       </div>
 
       {/* 2. Clean White Institutional Header */}
-      <header className="sticky top-0 z-40 bg-white border-b border-neutral-200/80">
+      <header className="sticky top-0 z-50 bg-white/95 backdrop-blur border-b border-neutral-200/80 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between gap-4">
           <Link to={`/school/${slug}${qs}`} className="flex items-center gap-3 min-w-0">
             <div
@@ -513,11 +507,6 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
               >
                 {w.brand_name}
               </span>
-              {w.city && (
-                <span className="block text-[10px] font-bold uppercase tracking-widest text-neutral-500 mt-0.5 truncate">
-                  {w.city}
-                </span>
-              )}
             </div>
           </Link>
 
@@ -539,15 +528,6 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                 </Link>
               );
             })}
-            {!previewTheme && (
-              <a
-                href={appLoginUrl()}
-                className="py-2 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap border-b-2 border-transparent hover:opacity-75"
-                style={{ color: pal.s700 }}
-              >
-                LOGIN
-              </a>
-            )}
           </nav>
 
           <button
@@ -589,11 +569,6 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                     {l.label}
                   </Link>
                 ))}
-                {!previewTheme && (
-                  <a href={appLoginUrl()} className="px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-neutral-600">
-                    LOGIN
-                  </a>
-                )}
               </div>
             </div>
             <Link
