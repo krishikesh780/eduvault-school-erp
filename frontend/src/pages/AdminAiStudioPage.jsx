@@ -589,6 +589,7 @@ export default function AdminAiStudioPage() {
                   <th className="py-2 pr-3 font-bold">School</th>
                   <th className="py-2 px-3 font-bold">Used / Limit</th>
                   <th className="py-2 px-3 font-bold">Status</th>
+                  <th className="py-2 px-3 font-bold">Quality</th>
                   <th className="py-2 px-3 font-bold">Lock</th>
                   <th className="py-2 pl-3 font-bold text-right">Actions</th>
                 </tr>
@@ -614,6 +615,12 @@ export default function AdminAiStudioPage() {
                       >
                         {s.status}
                       </span>
+                    </td>
+                    <td className="py-2.5 px-3 text-gray-600">
+                      <div className="font-bold text-[#1D2B4F]">{s.completeness ?? 0}% complete</div>
+                      <div className="text-[10px] text-gray-500">
+                        {s.rewrites_used ?? 0} rewrites · {s.language || 'English'} / {s.tone || 'warm'}
+                      </div>
                     </td>
                     <td className="py-2.5 px-3">
                       {s.is_locked ? (

@@ -10,6 +10,7 @@ from typing import List, Optional
 from app.core.auth import get_current_school, require_school_perm_school
 from app.core.config import get_settings
 from app.db.database import get_db
+from app.api.v1.features import require_feature
 from app.models.models import (
     AdmissionApplication,
     AttendanceRecord,
@@ -309,7 +310,7 @@ class AttendanceBulkIn(BaseModel):
     entries: List[AttendanceEntryIn]
 
 
-@router.get("/attendance")
+@router.get("/attendance", dependencies=[Depends(require_feature("attendance"))])
 def get_attendance(
     att_date: Optional[str] = Query(default=None, alias="date"),
     class_name: Optional[str] = Query(default=None),
@@ -382,7 +383,7 @@ def get_attendance(
     }
 
 
-@router.post("/attendance/bulk")
+@router.post("/attendance/bulk", dependencies=[Depends(require_feature("attendance"))])
 def save_attendance_bulk(
     payload: AttendanceBulkIn,
     school: School = Depends(require_school_perm_school("manage_attendance")),
@@ -556,7 +557,7 @@ class FeeCollectIn(BaseModel):
 
 
 # ── Fee Configuration (Class-Wise Fee Setup + Instalment Breakdown) ──────────
-@router.get("/fees/config")
+@router.get("/fees/config", dependencies=[Depends(require_feature("fees"))])
 def get_fee_config(
     school: School = Depends(require_school_perm_school("manage_fees")),
     db: Session = Depends(get_db),
@@ -590,7 +591,7 @@ def get_fee_config(
     }
 
 
-@router.put("/fees/config")
+@router.put("/fees/config", dependencies=[Depends(require_feature("fees"))])
 def upsert_fee_config(
     payload: FeeConfigIn,
     school: School = Depends(require_school_perm_school("manage_fees")),
@@ -643,7 +644,7 @@ def upsert_fee_config(
     return _fee_config_out(row)
 
 
-@router.delete("/fees/config/{class_name}")
+@router.delete("/fees/config/{class_name}", dependencies=[Depends(require_feature("fees"))])
 def delete_fee_config(
     class_name: str,
     school: School = Depends(require_school_perm_school("manage_fees")),
@@ -661,7 +662,7 @@ def delete_fee_config(
     return {"deleted": True, "class_name": class_name.strip()}
 
 
-@router.get("/fees")
+@router.get("/fees", dependencies=[Depends(require_feature("fees"))])
 def list_fees(
     class_name: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
@@ -787,7 +788,7 @@ def list_fees(
     }
 
 
-@router.get("/fees/export/csv")
+@router.get("/fees/export/csv", dependencies=[Depends(require_feature("fees"))])
 def export_fees_csv(
     class_name: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
@@ -826,7 +827,7 @@ def export_fees_csv(
     )
 
 
-@router.post("/fees")
+@router.post("/fees", dependencies=[Depends(require_feature("fees"))])
 def create_fee_invoice(
     payload: FeeCreateIn,
     school: School = Depends(require_school_perm_school("manage_fees")),
@@ -864,7 +865,7 @@ def create_fee_invoice(
     return {"id": fee.id, "status": fee.status, "receipt_no": fee.receipt_no}
 
 
-@router.post("/fees/bulk-class")
+@router.post("/fees/bulk-class", dependencies=[Depends(require_feature("fees"))])
 def bulk_assign_class_fee(
     payload: FeeBulkClassIn,
     school: School = Depends(require_school_perm_school("manage_fees")),
@@ -912,7 +913,7 @@ def bulk_assign_class_fee(
     return {"created": created, "skipped": skipped, "class_name": payload.class_name}
 
 
-@router.put("/fees/{fee_id}")
+@router.put("/fees/{fee_id}", dependencies=[Depends(require_feature("fees"))])
 def update_fee_invoice(
     fee_id: int,
     payload: FeeUpdateIn,
@@ -965,7 +966,7 @@ def update_fee_invoice(
     }
 
 
-@router.delete("/fees/{fee_id}")
+@router.delete("/fees/{fee_id}", dependencies=[Depends(require_feature("fees"))])
 def delete_fee_invoice(
     fee_id: int,
     school: School = Depends(require_school_perm_school("manage_fees")),
@@ -986,7 +987,7 @@ def delete_fee_invoice(
     return {"deleted": True, "id": fee_id}
 
 
-@router.post("/fees/{fee_id}/collect")
+@router.post("/fees/{fee_id}/collect", dependencies=[Depends(require_feature("fees"))])
 def collect_fee_payment(
     fee_id: int,
     payload: FeeCollectIn,

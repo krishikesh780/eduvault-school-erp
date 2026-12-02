@@ -246,6 +246,11 @@ class AiWebsiteBuild(Base):
     is_locked = Column(Boolean, default=False)
     locked_by = Column(String(30), default="")  # system | super_admin
     locked_at = Column(DateTime(timezone=True), nullable=True)
+    rewrites_used = Column(Integer, default=0)
+    rewrite_date = Column(String(10), default="")
+    completeness = Column(Integer, default=0)
+    language = Column(String(20), default="English")
+    tone = Column(String(20), default="warm")
     submitted_at = Column(DateTime(timezone=True), nullable=True)
     last_generated_at = Column(DateTime(timezone=True), nullable=True)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)

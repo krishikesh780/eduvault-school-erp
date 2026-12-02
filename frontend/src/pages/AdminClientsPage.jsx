@@ -1060,6 +1060,12 @@ export default function AdminClientsPage() {
                     <p className="text-[10px] text-gray-500">
                       Choose which modules this client sees in its dashboard sidebar. Changes apply on the client&apos;s next page load.
                     </p>
+                    <a
+                      href="/admin/clients?tab=modules"
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#EE6330] hover:underline"
+                    >
+                      Assign to entire clients or individual clients →
+                    </a>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {modules.map((m) => {
                         const on = featDraft.includes(m.module_key);

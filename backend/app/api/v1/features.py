@@ -122,6 +122,14 @@ class SchoolFeatureSetIn(BaseModel):
     enabled_keys: List[str] = []
 
 
+class ModuleAssignIn(BaseModel):
+    scope: str = "all"  # "all" | "selected"
+    school_ids: List[int] = []
+    enabled: bool = True
+    clear_overrides: bool = False
+    set_default: bool = False
+
+
 def seed_feature_modules(db: Session) -> None:
     """Ensure every built-in client module exists in the registry."""
     existing = {m.module_key for m in db.query(FeatureModule).all()}
@@ -158,6 +166,37 @@ def _module_out(m: FeatureModule, enabled: Optional[bool] = None) -> dict:
 def _school_feature_map(db: Session, school_id: int) -> Dict[str, bool]:
     rows = db.query(SchoolFeature).filter(SchoolFeature.school_id == school_id).all()
     return {r.module_key: bool(r.is_enabled) for r in rows}
+
+
+def module_enabled_for_school(db: Session, school: School, module_key: str) -> bool:
+    """Single source of truth: global kill-switch + per-school override + default."""
+    if not school or getattr(school, "role", "") == "super_admin":
+        return True
+    module = db.query(FeatureModule).filter(FeatureModule.module_key == module_key).first()
+    if not module or not module.is_active:
+        return False
+    row = (
+        db.query(SchoolFeature)
+        .filter(SchoolFeature.school_id == school.id, SchoolFeature.module_key == module_key)
+        .first()
+    )
+    if row is not None:
+        return bool(row.is_enabled)
+    return bool(module.default_enabled)
+
+
+def require_feature(module_key: str):
+    """Server-side feature gate — the UI hiding a module is never the security boundary."""
+
+    def _dep(db: Session = Depends(get_db), actor: dict = Depends(get_school_actor)) -> bool:
+        if not module_enabled_for_school(db, actor.get("school"), module_key):
+            raise HTTPException(
+                status_code=403,
+                detail=f"The '{module_key}' module is disabled for this school. Contact your administrator.",
+            )
+        return True
+
+    return _dep
 
 
 # ============================ CLIENT SIDEBAR ============================
@@ -356,6 +395,59 @@ def admin_set_school_features(
     return {"message": f"{len(enabled)} modules enabled for {school.school_name}.", "enabled_keys": sorted(enabled)}
 
 
+@router.post("/admin/modules/{module_id}/assign")
+def admin_assign_module(
+    module_id: int,
+    body: ModuleAssignIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    """Assign / unassign a module to every client or to individually picked clients."""
+    module = db.query(FeatureModule).filter(FeatureModule.id == module_id).first()
+    if not module:
+        raise HTTPException(status_code=404, detail="Module not found.")
+
+    q = db.query(School).filter(School.role != "super_admin")
+    if body.scope == "selected":
+        if not body.school_ids:
+            raise HTTPException(status_code=400, detail="Pick at least one client school.")
+        q = q.filter(School.id.in_(body.school_ids))
+    schools = q.all()
+
+    for school in schools:
+        row = (
+            db.query(SchoolFeature)
+            .filter(SchoolFeature.school_id == school.id, SchoolFeature.module_key == module.module_key)
+            .first()
+        )
+        if body.clear_overrides:
+            if row:
+                db.delete(row)
+            continue
+        if row:
+            row.is_enabled = bool(body.enabled)
+        else:
+            db.add(
+                SchoolFeature(
+                    school_id=school.id,
+                    module_key=module.module_key,
+                    is_enabled=bool(body.enabled),
+                )
+            )
+
+    if body.set_default and body.scope == "all" and not body.clear_overrides:
+        module.default_enabled = bool(body.enabled)
+
+    db.commit()
+    verb = "cleared overrides for" if body.clear_overrides else ("enabled for" if body.enabled else "disabled for")
+    return {
+        "message": f"Module '{module.label}' {verb} {len(schools)} client school(s).",
+        "module_key": module.module_key,
+        "schools": len(schools),
+        "enabled": bool(body.enabled) and not body.clear_overrides,
+    }
+
+
 @router.post("/admin/schools/{school_id}/reset")
 def admin_reset_school_features(
     school_id: int,
@@ -394,24 +486,35 @@ def admin_features_overview(
     for staff in db.query(SchoolStaffMember).all():
         staff_counts[staff.school_id] = staff_counts.get(staff.school_id, 0) + 1
 
+    school_rows = [
+        {
+            "id": s.id,
+            "school_name": s.school_name,
+            "board": s.board or "CBSE",
+            "city": s.city or "",
+            "is_active": bool(s.is_active),
+            "staff_count": staff_counts.get(s.id, 0),
+            "enabled_keys": [
+                m.module_key
+                for m in modules
+                if by_school.get(s.id, {}).get(m.module_key, bool(m.default_enabled))
+            ],
+        }
+        for s in schools
+    ]
+
+    module_rows = []
+    for m in modules:
+        out = _module_out(m)
+        out["enabled_count"] = sum(
+            1 for s in schools
+            if by_school.get(s.id, {}).get(m.module_key, bool(m.default_enabled))
+        )
+        module_rows.append(out)
+
     return {
-        "modules": [_module_out(m) for m in modules],
-        "schools": [
-            {
-                "id": s.id,
-                "school_name": s.school_name,
-                "board": s.board or "CBSE",
-                "city": s.city or "",
-                "is_active": bool(s.is_active),
-                "staff_count": staff_counts.get(s.id, 0),
-                "enabled_keys": [
-                    m.module_key
-                    for m in modules
-                    if by_school.get(s.id, {}).get(m.module_key, bool(m.default_enabled))
-                ],
-            }
-            for s in schools
-        ],
+        "modules": module_rows,
+        "schools": school_rows,
         "stats": {
             "total_modules": len(modules),
             "active_modules": sum(1 for m in modules if m.is_active),
