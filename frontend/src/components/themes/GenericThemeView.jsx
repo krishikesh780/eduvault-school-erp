@@ -1,4 +1,5 @@
 import GalleryShowcase from '../GalleryShowcase';
+import { onMediaError } from '../../lib/mediaFallback';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
@@ -296,6 +297,7 @@ export default function GenericThemeView({
               <div className="grid grid-cols-2 gap-3">
                 <img
                   src={imgs.stats_banner}
+                  onError={onMediaError('stats_banner')}
                   alt={`${brand} campus`}
                   loading="lazy"
                   className="col-span-2 w-full h-36 sm:h-44 object-cover"

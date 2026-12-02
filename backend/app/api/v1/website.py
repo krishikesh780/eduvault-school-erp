@@ -36,6 +36,7 @@ from app.core.auth import (
     require_super_admin,
 )
 from app.core.config import get_settings
+from app.core.storage import repair_media_list, repair_media_url
 from app.db.database import DEFAULT_GALLERY, DEFAULT_PROGRAMS, engine, get_db
 from app.models.auth_models import AuthUser
 from app.models.models import (
@@ -716,7 +717,7 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
     theme = _theme_by_key(db, site.theme_color) if db is not None else None
     theme_key = theme.theme_key if theme else _normalize_theme(site.theme_color, db)
     layout = (theme.layout if theme else "") or (theme_key if theme_key in THEME_LAYOUTS else "emerald")
-    return {
+    data = {
         "exists": True,
         "id": site.id,
         "school_id": site.school_id,
@@ -788,6 +789,17 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
         "root_domain": _root_domain(),
         "updated_at": site.updated_at.isoformat() if site.updated_at else None,
     }
+    # Never emit dead media URLs: production may not hold every uploaded object.
+    # Missing files are blanked so the SPA falls back to its bundled images.
+    data["logo_url"] = repair_media_url(data.get("logo_url"))
+    data["theme_images"] = {
+        key: fixed
+        for key, fixed in ((k, repair_media_url(v)) for k, v in (data.get("theme_images") or {}).items())
+        if fixed
+    }
+    data["gallery"] = repair_media_list(data.get("gallery"), "photo_url")
+    data["photos"] = repair_media_list(data.get("photos"), "url")
+    return data
 
 
 class ProgramItemIn(BaseModel):

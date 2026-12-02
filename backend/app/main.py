@@ -52,12 +52,28 @@ if getattr(cfg, "GCS_BUCKET", ""):
     @app.get("/uploads/{rel_path:path}", include_in_schema=False)
     def uploads_from_gcs(rel_path: str):
         from fastapi import Response
+        from fastapi.responses import JSONResponse, RedirectResponse
 
         from app.core.storage import read_bytes
 
         data = read_bytes(rel_path)
         if data is None:
-            raise HTTPException(status_code=404, detail="File not found.")
+            # Never break a page over a missing upload: website/gallery images
+            # fall back to the bundled campus photo instead of a hard 404.
+            rel_low = rel_path.lower()
+            if rel_low.startswith(("website_images/", "gallery_photos/")):
+                return RedirectResponse(
+                    url="/images/hero-campus.jpg",
+                    status_code=302,
+                    headers={"Cache-Control": "no-store"},
+                )
+            # no-store keeps the CDN from pinning this miss for minutes after the
+            # object is uploaded (Firebase Hosting caches 404s by default).
+            return JSONResponse(
+                {"detail": "File not found."},
+                status_code=404,
+                headers={"Cache-Control": "no-store"},
+            )
         suffix = rel_path.rsplit(".", 1)[-1].lower()
         media = {
             "webp": "image/webp",
