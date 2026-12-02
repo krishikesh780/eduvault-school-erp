@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     SAAS_ROOT_DOMAIN: str = "selectionm.com"
     SAAS_PUBLIC_SCHEME: str = "https"
     GCS_BUCKET: str = ""
+    # CDN/edge base for public media, e.g. https://cdn.example.com (no trailing slash).
+    GCS_PUBLIC_BASE: str = ""
 
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587

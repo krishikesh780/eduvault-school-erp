@@ -37,5 +37,5 @@ print("uploaded:", url)
 
 fetched = urllib.request.urlopen(BASE + url, timeout=60).read()
 print("served bytes:", len(fetched), "non-empty:", len(fetched) > 0)
-assert url.startswith("/uploads/") and len(fetched) > 0
+assert (url.startswith("/uploads/") or url.startswith("http")) and len(fetched) > 0
 print("UPLOAD TEST PASSED")
