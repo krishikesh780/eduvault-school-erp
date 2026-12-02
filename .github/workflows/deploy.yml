@@ -293,3 +293,25 @@ jobs:
           set -euo pipefail
           npm i -g firebase-tools@13
           firebase deploy --only hosting --project "$GCP_PROJECT" --non-interactive
+
+  # 6. Release marker (audit trail for what is live) --------------------------
+  tag-release:
+    name: tag release
+    needs: deploy
+    if: ${{ github.event_name == 'push' && needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag the deployed commit
+        run: |
+          set -euo pipefail
+          TAG="deploy-$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA:0:7}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Deployed to production from ${GITHUB_SHA}"
+          git push origin "$TAG"
+          echo "Tagged $TAG"
