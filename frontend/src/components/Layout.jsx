@@ -15,7 +15,7 @@ import {
   Settings,
   Sparkles,
 } from 'lucide-react';
-import { apiFetch } from '../api/client';
+import { fetchMyFeatures } from '../lib/featureAccess';
 import { useAuth } from '../context/AuthContext';
 import {
   applyDashboardTheme,
@@ -73,15 +73,16 @@ export default function Layout({ children }) {
       return undefined;
     }
     let alive = true;
-    apiFetch('/features/my')
-      .then((res) => {
-        if (alive) setFeatureModules(Array.isArray(res?.modules) ? res.modules : []);
-      })
-      .catch(() => {
-        if (alive) setFeatureModules(null);
+    const sync = () => {
+      fetchMyFeatures(true).then((mods) => {
+        if (alive) setFeatureModules(mods);
       });
+    };
+    sync();
+    window.addEventListener('focus', sync);
     return () => {
       alive = false;
+      window.removeEventListener('focus', sync);
     };
   }, [school?.id, isAdmin]);
 
@@ -90,7 +91,7 @@ export default function Layout({ children }) {
     { to: '/admissions', label: 'Admissions', icon: ClipboardList, perm: 'manage_students', tour: 'nav-admissions' },
     { to: '/fees', label: 'Fee Management', icon: IndianRupee, perm: 'manage_fees', tour: 'nav-fees' },
     { to: '/automation', label: 'Fee Automation', icon: BellRing, perm: 'manage_fees', tour: 'nav-automation' },
-    { to: '/website-setup', label: 'School Website', icon: Globe, perm: 'manage_website', tour: 'nav-website' },
+    { to: '/ai-website-builder', label: 'School Website', icon: Globe, perm: 'manage_website', tour: 'nav-website' },
   ];
 
   const schoolNav = (featureModules && featureModules.length
@@ -113,11 +114,10 @@ export default function Layout({ children }) {
         { to: '/admin/settings', label: 'Team & Settings', icon: Settings },
       ]
     : [
-        ...(isOwner || canSee('manage_website')
-          ? [{ to: '/ai-website-builder', label: 'Build Website with AI', icon: Sparkles, tour: 'nav-ai-builder' }]
-          : []),
         ...schoolNav,
       ];
+
+  const showAiPill = isAdmin || !featureModules || featureModules.some((m) => m.module_key === 'website');
 
   function handleLogout() {
     logout();
@@ -266,9 +266,10 @@ export default function Layout({ children }) {
             </div>
           </div>
 
+          {showAiPill && (
           <NavLink
             to={isAdmin ? '/admin/ai-studio' : '/ai-website-builder'}
-            title={isAdmin ? 'AI website builder control' : 'Build your school website with AI in 1 click'}
+            title={isAdmin ? 'AI website builder control' : 'Build and manage your school website'}
             className={({ isActive }) =>
               `group relative inline-flex items-center gap-1.5 pl-3 pr-3.5 py-2 rounded-full text-[11px] sm:text-xs font-black text-white shadow-md transition-transform hover:-translate-y-0.5 shrink-0 ${
                 isActive
@@ -287,6 +288,7 @@ export default function Layout({ children }) {
               AI
             </span>
           </NavLink>
+          )}
         </div>
         {children}
       </main>

@@ -1,22 +1,28 @@
 from __future__ import annotations
 
 import copy
+import base64
+import hashlib
+import hmac
 import json
 import os
 import re
 import smtplib
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 from app.core.ai_site import (
+    PRESETS,
     PROVIDER_DEFAULTS,
     PROVIDER_LABELS,
+    build_quick_prompt,
     default_endpoint,
     generate_site_content,
+    rewrite_section,
 )
 from app.core.auth import (
     ALL_ADMIN_PERMS,
@@ -29,6 +35,7 @@ from app.core.auth import (
 )
 from app.core.config import get_settings
 from app.db.database import DEFAULT_GALLERY, DEFAULT_PROGRAMS, engine, get_db
+from app.api.v1.features import require_feature
 from app.models.models import (
     AdminTeamMember,
     AdmissionApplication,
@@ -385,7 +392,7 @@ class PublicContactIn(BaseModel):
 
 # ================= CLIENT SCHOOL ENDPOINTS (REQUEST ONLY) =================
 
-@router.get("/website/me")
+@router.get("/website/me", dependencies=[Depends(require_feature("website"))])
 def get_my_school_website(
     db: Session = Depends(get_db),
     current: School = Depends(get_current_school),
@@ -396,7 +403,7 @@ def get_my_school_website(
     return _site_out(site, current)
 
 
-@router.post("/website/request")
+@router.post("/website/request", dependencies=[Depends(require_feature("website"))])
 def submit_school_website_request(
     body: SchoolWebsiteRequestIn,
     db: Session = Depends(get_db),
@@ -488,11 +495,89 @@ def submit_school_website_request(
     return _site_out(site, current)
 
 
+class MyWebsiteContentIn(BaseModel):
+    brand_name: Optional[str] = None
+    tagline: Optional[str] = None
+    logo_url: Optional[str] = None
+    board: Optional[str] = None
+    hero_title: Optional[str] = None
+    hero_subtitle: Optional[str] = None
+    about_title: Optional[str] = None
+    about_description: Optional[str] = None
+    principal_message: Optional[str] = None
+    admission_notice: Optional[str] = None
+    classes_offered: Optional[str] = None
+    admission_fee_note: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+    city: Optional[str] = None
+    school_hours: Optional[str] = None
+    theme_color: Optional[str] = None
+
+
+@router.put("/website/me/content", dependencies=[Depends(require_feature("website"))])
+def update_my_school_website_content(
+    body: MyWebsiteContentIn,
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+):
+    """Manage tab: client edits their own website data (no AI, no quota)."""
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
+    if not site:
+        brand = (body.brand_name or current.school_name or "").strip()
+        if not brand:
+            raise HTTPException(status_code=400, detail="School name is required.")
+        site = SchoolWebsite(
+            school_id=current.id,
+            slug=_unique_slug(db, brand, current.id),
+            brand_name=brand,
+            theme_color=_normalize_theme(body.theme_color or "royal"),
+            request_status="requested",
+        )
+        db.add(site)
+        db.flush()
+
+    if (body.brand_name or "").strip():
+        site.brand_name = body.brand_name.strip()[:180]
+    for field in (
+        "tagline",
+        "logo_url",
+        "board",
+        "hero_title",
+        "hero_subtitle",
+        "about_title",
+        "about_description",
+        "principal_message",
+        "admission_notice",
+        "classes_offered",
+        "admission_fee_note",
+        "phone",
+        "email",
+        "address",
+        "city",
+        "school_hours",
+    ):
+        val = getattr(body, field, None)
+        if isinstance(val, str) and val.strip():
+            setattr(site, field, val.strip()[:600])
+    if (body.phone or "").strip():
+        site.whatsapp = body.phone.strip()[:40]
+    if (body.theme_color or "").strip().lower() in AI_THEME_IDS:
+        site.theme_color = body.theme_color.strip().lower()
+    if not site.is_published:
+        site.request_status = "requested"
+
+    db.commit()
+    db.refresh(site)
+    return {"message": "Website details updated.", "website": _site_out(site, current)}
+
+
 class ThemeImagesUpdateIn(BaseModel):
     theme_images: Dict[str, str] = {}
 
 
-@router.put("/website/me/images")
+@router.put("/website/me/images", dependencies=[Depends(require_feature("website"))])
 def update_my_school_theme_images(
     body: ThemeImagesUpdateIn,
     db: Session = Depends(get_db),
@@ -612,6 +697,23 @@ def _brief_from_school(school: School, site: Optional[SchoolWebsite]) -> Dict[st
         "theme": _normalize_theme(site.theme_color if site else "royal"),
         "language": "English",
         "extra_notes": "",
+    }
+
+
+def _account_prefill(school: School, site: Optional[SchoolWebsite]) -> Dict[str, str]:
+    """Registration data a client already entered — reused to prefill the AI builder."""
+    return {
+        "school_name": ((site.brand_name if site and site.brand_name else school.school_name) or "").strip(),
+        "principal_name": (school.principal_name or "").strip(),
+        "email": ((site.email if site and site.email else school.email) or "").strip(),
+        "phone": ((site.phone if site and site.phone else school.phone) or "").strip(),
+        "city": ((site.city if site and site.city else school.city) or "").strip(),
+        "board": ((site.board if site and site.board else school.board) or "CBSE").strip(),
+        "logo_url": ((site.logo_url if site else "") or "").strip(),
+        "tagline": ((site.tagline if site else "") or "").strip(),
+        "address": ((site.address if site else "") or "").strip(),
+        "classes": ((site.classes_offered if site else "") or "").strip(),
+        "theme": _normalize_theme(site.theme_color if site else "royal"),
     }
 
 
@@ -802,7 +904,14 @@ def _builder_enabled(conf: Optional[AiProviderConfig]) -> bool:
 def _get_build_row(db: Session, school_id: int, create: bool = True) -> Optional[AiWebsiteBuild]:
     build = db.query(AiWebsiteBuild).filter(AiWebsiteBuild.school_id == school_id).first()
     if not build and create:
-        build = AiWebsiteBuild(school_id=school_id, status="idle", usage_date=_utc_day())
+        build = AiWebsiteBuild(
+            school_id=school_id,
+            status="idle",
+            usage_date=_utc_day(),
+            rewrite_date=_utc_day(),
+            language="English",
+            tone="warm",
+        )
         db.add(build)
         db.flush()
     return build
@@ -813,6 +922,164 @@ def _roll_quota(build: AiWebsiteBuild) -> None:
     if (build.usage_date or "") != today:
         build.usage_date = today
         build.generations_used = 0
+    if (build.rewrite_date or "") != today:
+        build.rewrite_date = today
+        build.rewrites_used = 0
+
+
+AI_REWRITE_DAILY_LIMIT = 20
+PREVIEW_TOKEN_TTL = 900
+
+
+def _guard_generation(db: Session, current: School, conf: Optional[AiProviderConfig]) -> AiWebsiteBuild:
+    """Shared lock + daily-quota guard for every AI generation route."""
+    if not _builder_enabled(conf):
+        raise HTTPException(
+            status_code=400,
+            detail="AI website builder is not available right now. Please contact your EduVault account manager.",
+        )
+    build = _get_build_row(db, current.id)
+    _roll_quota(build)
+    if build.is_locked:
+        raise HTTPException(
+            status_code=403,
+            detail="Your AI website is locked after final submission. Request an unlock from EduVault support to rebuild it.",
+        )
+    limit = _builder_limit(conf)
+    if int(build.generations_used or 0) >= limit:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily AI limit reached ({limit} generation(s) per day). Try again tomorrow or request a quota reset.",
+        )
+    return build
+
+
+def _completeness(preview: Dict[str, Any], has_logo: bool = False) -> tuple[int, list[str]]:
+    score = 0
+    missing: list[str] = []
+    about = preview.get("about") or {}
+    academics = preview.get("academics") or {}
+    admissions = preview.get("admissions") or {}
+    contact = preview.get("contact") or {}
+    theme = str(preview.get("theme") or "").strip().lower()
+
+    if str(preview.get("brand_name") or "").strip() and str(preview.get("hero_title") or "").strip():
+        score += 20
+    else:
+        missing.append("Add a school name and hero headline")
+
+    if str(about.get("description") or "").strip():
+        score += 15
+    else:
+        missing.append("Write an About Us description")
+
+    programs = academics.get("programs") or []
+    if isinstance(programs, list) and len(programs) >= 2:
+        score += 15
+    else:
+        missing.append("Add at least 2 academic programmes")
+
+    if str(admissions.get("admission_notice") or "").strip():
+        score += 10
+    else:
+        missing.append("Add an admissions announcement")
+
+    gallery = preview.get("gallery") or []
+    if isinstance(gallery, list) and len(gallery) >= 2:
+        score += 10
+    else:
+        missing.append("Add 2+ student gallery cards")
+
+    faqs = preview.get("faqs") or []
+    if isinstance(faqs, list) and len(faqs) >= 2:
+        score += 10
+    else:
+        missing.append("Add 2+ parent FAQs")
+
+    if str(contact.get("phone") or "").strip() and str(contact.get("email") or "").strip():
+        score += 10
+    else:
+        missing.append("Add a phone number and email")
+
+    if has_logo:
+        score += 5
+    else:
+        missing.append("Upload your school logo")
+
+    if theme in AI_THEME_IDS:
+        score += 5
+    else:
+        missing.append("Pick a colour theme")
+
+    return min(score, 100), missing
+
+
+def _preview_secret() -> bytes:
+    return (get_settings().SECRET_KEY or "eduvault-dev-preview-secret").encode()
+
+
+def _make_preview_token(school_id: int) -> str:
+    exp = int(time.time()) + PREVIEW_TOKEN_TTL
+    body = f"{school_id}.{exp}"
+    sig = hmac.new(_preview_secret(), body.encode(), hashlib.sha256).hexdigest()[:32]
+    return base64.urlsafe_b64encode(f"{body}.{sig}".encode()).decode().rstrip("=")
+
+
+def _verify_preview_token(token: str) -> Optional[int]:
+    if not token:
+        return None
+    try:
+        pad = "=" * (-len(token) % 4)
+        raw = base64.urlsafe_b64decode(token + pad).decode()
+        school_id_s, exp_s, sig = raw.split(".")
+        body = f"{school_id_s}.{exp_s}"
+        expected = hmac.new(_preview_secret(), body.encode(), hashlib.sha256).hexdigest()[:32]
+        if not hmac.compare_digest(sig, expected):
+            return None
+        if int(exp_s) < int(time.time()):
+            return None
+        return int(school_id_s)
+    except Exception:
+        return None
+
+
+def _overlay_preview(site_payload: Dict[str, Any], preview: Dict[str, Any]) -> Dict[str, Any]:
+    """Overlay a draft preview onto the public site payload (read-only)."""
+    out = dict(site_payload)
+    about = preview.get("about") or {}
+    academics = preview.get("academics") or {}
+    admissions = preview.get("admissions") or {}
+    contact = preview.get("contact") or {}
+
+    out["brand_name"] = preview.get("brand_name") or out.get("brand_name")
+    out["tagline"] = preview.get("tagline") or out.get("tagline")
+    out["hero_title"] = preview.get("hero_title") or out.get("hero_title")
+    out["hero_subtitle"] = preview.get("hero_subtitle") or out.get("hero_subtitle")
+    out["board"] = preview.get("board") or out.get("board")
+    out["theme_color"] = preview.get("theme") or out.get("theme_color")
+    out["about_title"] = about.get("title") or out.get("about_title")
+    out["about_description"] = about.get("description") or out.get("about_description")
+    out["principal_message"] = about.get("principal_message") or out.get("principal_message")
+    out["years_excellence"] = about.get("years_excellence") or out.get("years_excellence")
+    out["classes_offered"] = academics.get("classes_offered") or out.get("classes_offered")
+    if academics.get("programs"):
+        out["programs"] = academics["programs"]
+    out["admission_notice"] = admissions.get("admission_notice") or out.get("admission_notice")
+    out["admission_fee_note"] = admissions.get("admission_fee_note") or out.get("admission_fee_note")
+    out["admission_session"] = admissions.get("session") or out.get("admission_session")
+    if preview.get("gallery"):
+        out["gallery"] = preview["gallery"]
+    if preview.get("faqs"):
+        out["faqs"] = preview["faqs"]
+    out["phone"] = contact.get("phone") or out.get("phone")
+    out["whatsapp"] = contact.get("phone") or out.get("whatsapp")
+    out["email"] = contact.get("email") or out.get("email")
+    out["address"] = contact.get("address") or out.get("address")
+    out["city"] = contact.get("city") or out.get("city")
+    out["school_hours"] = contact.get("school_hours") or out.get("school_hours")
+    out["transport_note"] = contact.get("transport_note") or out.get("transport_note")
+    out["is_draft_preview"] = True
+    return out
 
 
 def _builder_preview(
@@ -906,6 +1173,11 @@ def _builder_state(
     used = int(build.generations_used or 0) if build else 0
     locked = bool(build.is_locked) if build else False
     enabled = _builder_enabled(conf)
+    preview = _builder_preview(build, site, school)
+    has_logo = bool((site.logo_url if site else "") or (build and _dict_from_json(build.brief_json).get("logo_url")))
+    completeness, missing = _completeness(preview, has_logo=has_logo)
+    rewrites_left = max(0, AI_REWRITE_DAILY_LIMIT - (int(build.rewrites_used or 0) if build else 0))
+    has_draft = bool((build.status if build else "") == "draft" and (build.generated_json or "{}").strip() not in ("", "{}"))
     return {
         "enabled": enabled,
         "configured": bool(conf and conf.api_key),
@@ -917,10 +1189,19 @@ def _builder_state(
         "locked_by": (build.locked_by if build else "") or "",
         "status": (build.status if build else "idle") or "idle",
         "can_generate": enabled and not locked and used < limit,
+        "completeness": completeness,
+        "missing": missing,
+        "can_rewrite": enabled and not locked and has_draft,
+        "rewrites_left": rewrites_left,
+        "rewrite_limit": AI_REWRITE_DAILY_LIMIT,
+        "language": (build.language if build else "") or "English",
+        "tone": (build.tone if build else "") or "warm",
+        "presets": [{"id": pid, "label": data["label"]} for pid, data in PRESETS.items()],
+        "prefill": _account_prefill(school, site),
         "last_generated_at": build.last_generated_at.isoformat() if build and build.last_generated_at else None,
         "submitted_at": build.submitted_at.isoformat() if build and build.submitted_at else None,
         "brief": _dict_from_json(build.brief_json) if build else {},
-        "preview": _builder_preview(build, site, school),
+        "preview": preview,
         "site_path": f"/school/{site.slug}" if site and site.slug else "",
         "is_published": bool(site.is_published) if site else False,
         "request_status": (site.request_status if site else "not_requested") or "not_requested",
@@ -941,9 +1222,10 @@ class AiBuilderSubmitIn(BaseModel):
     city: Optional[str] = None
     school_hours: Optional[str] = None
     theme: Optional[str] = None
+    publish: bool = True
 
 
-@router.get("/website/ai/builder")
+@router.get("/website/ai/builder", dependencies=[Depends(require_feature("website"))])
 def client_ai_builder_state(
     db: Session = Depends(get_db),
     current: School = Depends(get_current_school),
@@ -956,33 +1238,15 @@ def client_ai_builder_state(
     return _builder_state(build, conf, site, current)
 
 
-@router.post("/website/ai/builder/generate")
+@router.post("/website/ai/builder/generate", dependencies=[Depends(require_feature("website"))])
 async def client_ai_builder_generate(
     body: AiBriefIn,
     db: Session = Depends(get_db),
     current: School = Depends(get_current_school),
 ):
     conf = _get_ai_config(db)
-    if not _builder_enabled(conf):
-        raise HTTPException(
-            status_code=400,
-            detail="AI website builder is not available right now. Please contact your EduVault account manager.",
-        )
+    build = _guard_generation(db, current, conf)
     api_key, base_url, model = _resolve_ai_call(conf)
-
-    build = _get_build_row(db, current.id)
-    _roll_quota(build)
-    if build.is_locked:
-        raise HTTPException(
-            status_code=403,
-            detail="Your AI website is locked after final submission. Request an unlock from EduVault support to rebuild it.",
-        )
-    limit = _builder_limit(conf)
-    if int(build.generations_used or 0) >= limit:
-        raise HTTPException(
-            status_code=429,
-            detail=f"Daily AI limit reached ({limit} generation(s) per day). Try again tomorrow or request a quota reset.",
-        )
 
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
     brief = _brief_from_school(current, site)
@@ -1006,6 +1270,9 @@ async def client_ai_builder_generate(
     build.status = "draft"
     build.last_generated_at = now
     build.submitted_at = None
+    preview = _builder_preview(build, site, current)
+    has_logo = bool(brief.get("logo_url") or (site.logo_url if site else ""))
+    build.completeness, _missing = _completeness(preview, has_logo=has_logo)
     db.commit()
     db.refresh(build)
 
@@ -1016,7 +1283,254 @@ async def client_ai_builder_generate(
     }
 
 
-@router.post("/website/ai/builder/submit")
+class AiBuilderQuickIn(BaseModel):
+    one_liner: Optional[str] = ""
+    preset: Optional[str] = ""
+    logo_url: Optional[str] = ""
+    theme: Optional[str] = ""
+    language: Optional[str] = "English"
+    tone: Optional[str] = "warm"
+    school_name: Optional[str] = ""
+    city: Optional[str] = ""
+    phone: Optional[str] = ""
+    email: Optional[str] = ""
+    address: Optional[str] = ""
+    board: Optional[str] = ""
+    classes: Optional[str] = ""
+    subjects: Optional[str] = ""
+    principal_name: Optional[str] = ""
+
+
+class AiBuilderRewriteIn(BaseModel):
+    section: str
+    text: str
+    tone: Optional[str] = ""
+
+
+class AiBuilderDraftIn(BaseModel):
+    brief: Optional[Dict[str, Any]] = None
+    generated: Optional[Dict[str, Any]] = None
+
+
+@router.post("/website/ai/builder/quick-generate", dependencies=[Depends(require_feature("website"))])
+async def client_ai_builder_quick_generate(
+    body: AiBuilderQuickIn,
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+):
+    conf = _get_ai_config(db)
+    build = _guard_generation(db, current, conf)
+    api_key, base_url, model = _resolve_ai_call(conf)
+
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
+    if not site:
+        brand = str(body.school_name or current.school_name or "").strip() or f"school-{current.id}"
+        site = SchoolWebsite(
+            school_id=current.id,
+            slug=_unique_slug(db, brand, current.id),
+            brand_name=brand,
+            theme_color=_normalize_theme(body.theme or "royal"),
+            request_status="in_progress",
+        )
+        db.add(site)
+        db.flush()
+    brief = _brief_from_school(current, site)
+    incoming = body.model_dump()
+    for key in (
+        "school_name",
+        "logo_url",
+        "theme",
+        "address",
+        "city",
+        "phone",
+        "email",
+        "board",
+        "classes",
+        "subjects",
+        "principal_name",
+    ):
+        val = incoming.get(key)
+        if isinstance(val, str) and val.strip():
+            brief[key] = val.strip()
+
+    brief = build_quick_prompt(body.one_liner or "", body.preset or "", brief)
+    brief["language"] = (body.language or "English").strip() or "English"
+    if not (brief.get("school_name") or "").strip():
+        brief["school_name"] = current.school_name
+
+    try:
+        data = await generate_site_content(api_key, base_url, model, brief)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(exc)[:400])
+
+    now = datetime.now(timezone.utc)
+    build.brief_json = json.dumps(brief, ensure_ascii=False)
+    build.generated_json = json.dumps(data, ensure_ascii=False)
+    build.generations_used = int(build.generations_used or 0) + 1
+    build.total_generations = int(build.total_generations or 0) + 1
+    build.usage_date = _utc_day()
+    build.status = "draft"
+    build.language = str(brief.get("language") or "English")[:20]
+    build.tone = (body.tone or "warm").strip()[:20] or "warm"
+    build.last_generated_at = now
+    build.submitted_at = None
+    preview = _builder_preview(build, site, current)
+    has_logo = bool(brief.get("logo_url") or (site.logo_url if site else ""))
+    build.completeness, _missing = _completeness(preview, has_logo=has_logo)
+    db.commit()
+    db.refresh(build)
+
+    return {
+        "message": "Your website draft is ready. Review, tweak a section, then publish.",
+        "state": _builder_state(build, _get_ai_config(db), site, current),
+        "generated": data,
+    }
+
+
+@router.post("/website/ai/builder/rewrite-section", dependencies=[Depends(require_feature("website"))])
+async def client_ai_builder_rewrite_section(
+    body: AiBuilderRewriteIn,
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+):
+    conf = _get_ai_config(db)
+    if not _builder_enabled(conf):
+        raise HTTPException(status_code=400, detail="AI website builder is not available right now.")
+    build = _get_build_row(db, current.id)
+    _roll_quota(build)
+    if build.is_locked:
+        raise HTTPException(status_code=403, detail="This website is locked. Request an unlock to make changes.")
+    draft = _dict_from_json(build.generated_json)
+    if not draft:
+        raise HTTPException(status_code=400, detail="Generate the website with AI before rewriting a section.")
+    if int(build.rewrites_used or 0) >= AI_REWRITE_DAILY_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily rewrite limit reached ({AI_REWRITE_DAILY_LIMIT} per day). Try again tomorrow.",
+        )
+
+    section = (body.section or "").strip()
+    allowed = {
+        "tagline",
+        "hero_title",
+        "hero_subtitle",
+        "about_title",
+        "about_description",
+        "principal_message",
+        "admission_notice",
+        "footer_note",
+    }
+    if section not in allowed:
+        raise HTTPException(status_code=400, detail="This section cannot be rewritten.")
+
+    current_text = (body.text or "").strip() or str(draft.get(section, "") or "").strip()
+    if not current_text:
+        raise HTTPException(status_code=400, detail="Nothing to rewrite in this section yet.")
+
+    api_key, base_url, model = _resolve_ai_call(conf)
+    brief = _dict_from_json(build.brief_json)
+    try:
+        rewritten = await rewrite_section(
+            api_key, base_url, model, section, current_text, body.tone or build.tone or "warm", brief
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(exc)[:400])
+    if not rewritten:
+        raise HTTPException(status_code=502, detail="AI returned an empty rewrite. Try again.")
+
+    draft[section] = rewritten
+    build.generated_json = json.dumps(draft, ensure_ascii=False)
+    build.rewrites_used = int(build.rewrites_used or 0) + 1
+    build.rewrite_date = _utc_day()
+
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
+    preview = _builder_preview(build, site, current)
+    has_logo = bool(brief.get("logo_url") or (site.logo_url if site else ""))
+    build.completeness, _missing = _completeness(preview, has_logo=has_logo)
+    db.commit()
+    db.refresh(build)
+
+    return {
+        "message": "Section rewritten.",
+        "section": section,
+        "value": rewritten,
+        "state": _builder_state(build, conf, site, current),
+    }
+
+
+@router.post("/website/ai/builder/draft", dependencies=[Depends(require_feature("website"))])
+def client_ai_builder_autosave(
+    body: AiBuilderDraftIn,
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+):
+    build = _get_build_row(db, current.id)
+    if build.is_locked:
+        raise HTTPException(status_code=403, detail="This website is locked. Request an unlock to make changes.")
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
+
+    if isinstance(body.brief, dict):
+        build.brief_json = json.dumps(body.brief, ensure_ascii=False)
+    generated = body.generated
+    if isinstance(generated, dict):
+        # Accept the nested builder preview shape and flatten the editable keys back to draft.
+        draft = _dict_from_json(build.generated_json)
+        brief = _dict_from_json(build.brief_json)
+        flat_map = {
+            "tagline": generated.get("tagline"),
+            "hero_title": generated.get("hero_title"),
+            "hero_subtitle": generated.get("hero_subtitle"),
+            "brand_name": generated.get("brand_name"),
+            "theme": generated.get("theme"),
+        }
+        nested_map = {
+            "about_title": (generated.get("about") or {}).get("title"),
+            "about_description": (generated.get("about") or {}).get("description"),
+            "principal_message": (generated.get("about") or {}).get("principal_message"),
+            "years_excellence": (generated.get("about") or {}).get("years_excellence"),
+            "classes_offered": (generated.get("academics") or {}).get("classes_offered"),
+            "admission_notice": (generated.get("admissions") or {}).get("admission_notice"),
+            "admission_fee_note": (generated.get("admissions") or {}).get("admission_fee_note"),
+            "footer_note": (generated.get("footer") or {}).get("note"),
+        }
+        for key, val in {**flat_map, **nested_map}.items():
+            if isinstance(val, str) and val.strip():
+                draft[key] = val.strip()
+        if (generated.get("about") or {}).get("title") and not brief.get("school_name"):
+            brief["school_name"] = generated["about"]["title"].replace("About ", "").strip()
+        build.generated_json = json.dumps(draft, ensure_ascii=False)
+        build.brief_json = json.dumps(brief, ensure_ascii=False)
+        build.status = "draft" if draft else build.status
+
+    preview = _builder_preview(build, site, current)
+    has_logo = bool((site.logo_url if site else "") or _dict_from_json(build.brief_json).get("logo_url"))
+    build.completeness, _missing = _completeness(preview, has_logo=has_logo)
+    db.commit()
+    db.refresh(build)
+    return {
+        "message": "Draft saved.",
+        "state": _builder_state(build, _get_ai_config(db), site, current),
+    }
+
+
+@router.get("/website/ai/builder/preview-token", dependencies=[Depends(require_feature("website"))])
+def client_ai_builder_preview_token(
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+):
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
+    if not site or not site.slug:
+        raise HTTPException(status_code=400, detail="Generate a draft before opening the preview.")
+    token = _make_preview_token(current.id)
+    return {
+        "token": token,
+        "expires_in": PREVIEW_TOKEN_TTL,
+        "preview_path": f"/school/{site.slug}",
+        "preview_url": f"/school/{site.slug}?preview_token={token}",
+    }
+
+
+@router.post("/website/ai/builder/submit", dependencies=[Depends(require_feature("website"))])
 def client_ai_builder_submit(
     body: Optional[AiBuilderSubmitIn] = None,
     db: Session = Depends(get_db),
@@ -1060,7 +1574,10 @@ def client_ai_builder_submit(
     if brief.get("email"):
         site.email = str(brief["email"])[:160]
 
-    if not site.is_published:
+    if body.publish:
+        site.is_published = True
+        site.request_status = "published"
+    elif not site.is_published:
         site.request_status = "requested"
 
     now = datetime.now(timezone.utc)
@@ -1073,8 +1590,13 @@ def client_ai_builder_submit(
     db.refresh(site)
     db.refresh(build)
 
+    message = (
+        "Your website is published and locked. Request an unlock from EduVault support to make changes."
+        if body.publish
+        else "Website is ready. It is now locked — EduVault will review and publish it."
+    )
     return {
-        "message": "Website is ready. It is now locked — EduVault will review and publish it.",
+        "message": message,
         "site": _site_out(site, current),
         "state": _builder_state(build, conf, site, current),
     }
@@ -1116,6 +1638,10 @@ def admin_ai_builder_overview(
                 "remaining": max(0, limit - int(build.generations_used or 0)),
                 "is_locked": bool(build.is_locked),
                 "locked_by": build.locked_by or "",
+                "completeness": int(build.completeness or 0),
+                "rewrites_used": int(build.rewrites_used or 0),
+                "language": (build.language or "English"),
+                "tone": (build.tone or "warm"),
                 "last_generated_at": build.last_generated_at.isoformat() if build.last_generated_at else None,
                 "submitted_at": build.submitted_at.isoformat() if build.submitted_at else None,
                 "site_published": bool(site.is_published) if site else False,
@@ -1217,6 +1743,9 @@ def admin_ai_builder_reset(
     build.brief_json = "{}"
     build.generated_json = "{}"
     build.generations_used = 0
+    build.rewrites_used = 0
+    build.rewrite_date = _utc_day()
+    build.completeness = 0
     build.usage_date = _utc_day()
     build.submitted_at = None
     db.commit()
@@ -2955,10 +3484,20 @@ def admin_send_school_website_link(
 def get_public_school_website(
     slug: str,
     preview_theme: Optional[str] = Query(None),
+    preview_token: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     site = db.query(SchoolWebsite).filter(SchoolWebsite.slug == slug.strip().lower()).first()
-    if not site or not site.is_published:
+
+    preview_school_id: Optional[int] = None
+    if preview_token:
+        preview_school_id = _verify_preview_token(preview_token)
+        if not preview_school_id:
+            raise HTTPException(status_code=403, detail="Preview link is invalid or has expired.")
+        if not site or site.school_id != preview_school_id:
+            raise HTTPException(status_code=403, detail="Preview link does not match this school.")
+
+    if not site or (not site.is_published and preview_school_id is None):
         raise HTTPException(status_code=404, detail="School website not found or not published yet.")
 
     school = db.query(School).filter(School.id == site.school_id).first()
@@ -2974,6 +3513,10 @@ def get_public_school_website(
     site_payload = _site_out(site, school)
     if preview_theme:
         site_payload["theme_color"] = _normalize_theme(preview_theme)
+    if preview_school_id:
+        build = db.query(AiWebsiteBuild).filter(AiWebsiteBuild.school_id == preview_school_id).first()
+        if build and (build.status or "") == "draft":
+            site_payload = _overlay_preview(site_payload, _builder_preview(build, site, school))
 
     return {
         "website": site_payload,

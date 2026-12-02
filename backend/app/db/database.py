@@ -294,6 +294,28 @@ def _seed_erp_extras(db, hash_password):
 logger = logging.getLogger("eduvault.db")
 
 
+def _sqlite_ai_builder_columns() -> None:
+    """Dev-only additive migration for new AI builder columns.
+
+    Production schema is owned by Alembic; this keeps local SQLite databases
+    (created before the columns existed) working without a manual upgrade.
+    """
+    if not IS_SQLITE:
+        return
+    wanted = {
+        "rewrites_used": "INTEGER DEFAULT 0",
+        "rewrite_date": "VARCHAR(10) DEFAULT ''",
+        "completeness": "INTEGER DEFAULT 0",
+        "language": "VARCHAR(20) DEFAULT 'English'",
+        "tone": "VARCHAR(20) DEFAULT 'warm'",
+    }
+    with engine.begin() as conn:
+        existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(ai_website_builds)")}
+        for column, ddl in wanted.items():
+            if column not in existing:
+                conn.exec_driver_sql(f"ALTER TABLE ai_website_builds ADD COLUMN {column} {ddl}")
+
+
 def init_db():
     """Boot-time DB initialisation.
 
@@ -307,6 +329,7 @@ def init_db():
     seed_enabled = os.getenv("RUN_DB_SEED", "1" if IS_SQLITE else "0") == "1"
     if IS_SQLITE or seed_enabled:
         Base.metadata.create_all(bind=engine)
+    _sqlite_ai_builder_columns()
 
     db = SessionLocal()
     try:

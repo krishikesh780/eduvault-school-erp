@@ -12,6 +12,7 @@ import {
   Save,
   Search,
   Settings2,
+  Share2,
   Sparkles,
   Trash2,
   X,
@@ -75,6 +76,9 @@ export default function AdminFeaturesPage({ embedded = false }) {
   const [target, setTarget] = useState(null); // school row
   const [draft, setDraft] = useState([]);
   const [savingSchool, setSavingSchool] = useState(false);
+  const [assigning, setAssigning] = useState(null); // module being assigned
+  const [assignForm, setAssignForm] = useState({ scope: 'all', school_ids: [], enabled: true, set_default: false });
+  const [assignSaving, setAssignSaving] = useState(false);
 
   async function load() {
     setLoading(true);
@@ -241,6 +245,47 @@ export default function AdminFeaturesPage({ embedded = false }) {
     }
   }
 
+  function openAssign(mod) {
+    setAssigning(mod);
+    setAssignForm({ scope: 'all', school_ids: [], enabled: true, set_default: false });
+  }
+
+  function toggleAssignSchool(id) {
+    setAssignForm((prev) => ({
+      ...prev,
+      school_ids: prev.school_ids.includes(id)
+        ? prev.school_ids.filter((x) => x !== id)
+        : [...prev.school_ids, id],
+    }));
+  }
+
+  async function saveAssign() {
+    if (!assigning) return;
+    if (assignForm.scope === 'selected' && assignForm.school_ids.length === 0) {
+      toast.error('Pick at least one client school');
+      return;
+    }
+    setAssignSaving(true);
+    try {
+      const res = await apiFetch(`/features/admin/modules/${assigning.id}/assign`, {
+        method: 'POST',
+        body: JSON.stringify({
+          scope: assignForm.scope,
+          school_ids: assignForm.school_ids,
+          enabled: assignForm.enabled,
+          set_default: assignForm.set_default,
+        }),
+      });
+      toast.success(res.message || 'Assignment saved');
+      setAssigning(null);
+      load();
+    } catch (err) {
+      toast.error(err.message || 'Assignment failed');
+    } finally {
+      setAssignSaving(false);
+    }
+  }
+
   if (school?.role !== 'super_admin') {
     return <div className="p-6 text-sm text-gray-500">Super Admin access required.</div>;
   }
@@ -361,6 +406,9 @@ export default function AdminFeaturesPage({ embedded = false }) {
                         )}
                       </div>
                       <div className="text-[10px] text-gray-500 truncate">{mod.description || mod.module_key}</div>
+                      <div className="text-[10px] font-semibold text-emerald-700 mt-0.5">
+                        {mod.enabled_count ?? 0}/{schools.length} clients
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -376,7 +424,16 @@ export default function AdminFeaturesPage({ embedded = false }) {
                 <div className="md:col-span-1 flex items-center justify-end gap-1">
                   <button
                     type="button"
+                    onClick={() => openAssign(mod)}
+                    title="Assign to all clients or selected clients"
+                    className="p-1.5 rounded-lg text-[#EE6330] hover:bg-[#FFF7ED]"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => toggleModule(mod)}
+                    title="Global kill switch: turn this module off for every client"
                     className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
                       mod.is_active
                         ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
@@ -463,7 +520,8 @@ export default function AdminFeaturesPage({ embedded = false }) {
                   {editing === 'new' ? 'Add New Client Feature' : `Edit ${editing.label}`}
                 </h3>
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  New features appear in the client sidebar instantly once saved and enabled.
+                  New features appear in the client sidebar instantly once saved and enabled. Use the ⇄ Assign action to
+                  roll it out to entire clients or only hand-picked schools.
                 </p>
               </div>
               <button
@@ -573,7 +631,7 @@ export default function AdminFeaturesPage({ embedded = false }) {
                     onChange={(e) => setForm((p) => ({ ...p, default_enabled: e.target.checked }))}
                     className="w-4 h-4 accent-[#EE6330]"
                   />
-                  <span className="text-xs font-semibold text-[#1D2B4F]">Enabled by default</span>
+                  <span className="text-xs font-semibold text-[#1D2B4F]">Assign to entire clients</span>
                 </label>
               </div>
             </div>
@@ -594,6 +652,122 @@ export default function AdminFeaturesPage({ embedded = false }) {
               >
                 {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                 Save Feature
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ASSIGN FEATURE MODAL */}
+      {assigning && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="w-full max-w-xl bg-white rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 p-5 border-b border-gray-100">
+              <div>
+                <h3 className="text-sm font-bold text-[#1D2B4F] flex items-center gap-2">
+                  <Share2 className="w-4 h-4 text-[#EE6330]" /> Assign “{assigning.label}”
+                </h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Enable it for every client school at once, or hand-pick individual clients.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAssigning(null)}
+                className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { id: 'all', label: 'Entire clients', hint: `All ${schools.length} schools` },
+                  { id: 'selected', label: 'Individual clients', hint: 'Pick specific schools' },
+                ].map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setAssignForm((p) => ({ ...p, scope: s.id }))}
+                    className={`px-3 py-2.5 rounded-xl border text-left ${
+                      assignForm.scope === s.id
+                        ? 'border-[#EE6330] bg-[#FFF7ED]'
+                        : 'border-gray-200 hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-[#1D2B4F]">{s.label}</div>
+                    <div className="text-[10px] text-gray-500">{s.hint}</div>
+                  </button>
+                ))}
+              </div>
+
+              {assignForm.scope === 'selected' && (
+                <div className="max-h-52 overflow-y-auto border border-gray-100 rounded-xl divide-y divide-gray-50">
+                  {schools.length === 0 ? (
+                    <div className="p-4 text-[11px] text-gray-500">No client schools yet.</div>
+                  ) : (
+                    schools.map((s) => {
+                      const on = assignForm.school_ids.includes(s.id);
+                      return (
+                        <label key={s.id} className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-gray-50">
+                          <input
+                            type="checkbox"
+                            checked={on}
+                            onChange={() => toggleAssignSchool(s.id)}
+                            className="accent-[#EE6330]"
+                          />
+                          <span className="text-[11px] font-semibold text-[#1D2B4F] truncate">
+                            {s.school_name}
+                          </span>
+                          <span className="ml-auto text-[10px] text-gray-400">{s.board}</span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1D2B4F]">
+                  <input
+                    type="checkbox"
+                    checked={assignForm.enabled}
+                    onChange={(e) => setAssignForm((p) => ({ ...p, enabled: e.target.checked }))}
+                    className="accent-[#EE6330]"
+                  />
+                  Enable for these clients
+                </label>
+                {assignForm.scope === 'all' && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1D2B4F]">
+                    <input
+                      type="checkbox"
+                      checked={assignForm.set_default}
+                      onChange={(e) => setAssignForm((p) => ({ ...p, set_default: e.target.checked }))}
+                      className="accent-[#EE6330]"
+                    />
+                    Also default for new clients
+                  </label>
+                )}
+              </div>
+            </div>
+
+            <div className="px-5 py-4 border-t border-gray-100 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAssigning(null)}
+                className="px-3.5 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={saveAssign}
+                disabled={assignSaving}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-xs font-bold disabled:opacity-60"
+              >
+                {assignSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                {assignForm.enabled ? 'Assign Feature' : 'Remove Feature'}
               </button>
             </div>
           </div>

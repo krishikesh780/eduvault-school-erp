@@ -78,6 +78,7 @@ export default function PublicSchoolWebsitePage() {
   const { slug, section } = useParams();
   const [searchParams] = useSearchParams();
   const previewTheme = searchParams.get('preview_theme') || '';
+  const previewToken = searchParams.get('preview_token') || '';
   const activePage = ['admissions', 'academics', 'gallery', 'about', 'contact'].includes(section) ? section : 'home';
 
   const [data, setData] = useState(null);
@@ -117,6 +118,7 @@ export default function PublicSchoolWebsitePage() {
     let alive = true;
     const params = new URLSearchParams();
     if (previewTheme) params.set('preview_theme', previewTheme);
+    if (previewToken) params.set('preview_token', previewToken);
     const qs = params.toString() ? `?${params.toString()}` : '';
     fetch(`/api/v1/public/school/${slug}${qs}`)
       .then((res) => (res.ok ? res.json() : Promise.reject()))
@@ -133,7 +135,7 @@ export default function PublicSchoolWebsitePage() {
         if (alive) setLoading(false);
       });
     return () => { alive = false; };
-  }, [slug, previewTheme]);
+  }, [slug, previewTheme, previewToken]);
 
   async function handleAdmissionSubmit(e) {
     e.preventDefault();

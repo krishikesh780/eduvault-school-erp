@@ -10,6 +10,7 @@ from urllib.parse import quote
 from app.core.auth import get_current_school
 from app.core.config import get_settings
 from app.db.database import get_db
+from app.api.v1.features import require_feature
 from app.models.models import (
     FeePayment,
     FeeReminderLog,
@@ -24,7 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-router = APIRouter(tags=["Fee Reminder Automation"])
+router = APIRouter(tags=["Fee Reminder Automation"], dependencies=[Depends(require_feature("automation"))])
 
 CHANNEL_ORDER = ["email", "whatsapp", "sms"]
 CHANNEL_LABELS = {"email": "Email", "whatsapp": "WhatsApp", "sms": "Text SMS"}

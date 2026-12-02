@@ -7,13 +7,14 @@ from typing import Optional
 
 from app.core.auth import get_current_school
 from app.db.database import get_db
+from app.api.v1.features import require_feature
 from app.models.models import School, SchoolNotice, Student
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-router = APIRouter(tags=["Students & Notices"])
+router = APIRouter(tags=["Students & Notices"], dependencies=[Depends(require_feature("students"))])
 
 
 class StudentIn(BaseModel):

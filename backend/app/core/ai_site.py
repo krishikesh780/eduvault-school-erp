@@ -44,6 +44,8 @@ SCHEMA_HINT = """{
   "school_hours": "e.g. Mon – Sat · 8:00 AM – 2:30 PM",
   "footer_note": "1 short publish-ready line used in the website footer",
   "theme": "one of royal | emerald | crimson | indigo",
+  "seo": {"title": "SEO page title (max 60 chars)", "description": "meta description (max 155 chars)"},
+  "highlights": ["4 to 6 short trust highlights, max 8 words each"],
   "programs": [{"title": "Programme name", "description": "1 sentence"}],
   "gallery": [{"student_name": "First name only", "class_or_batch": "Class X · 2025", "achievement": "short achievement", "category": "Board Topper | Olympiad | Sports | Arts", "quote": "student quote"}],
   "faqs": [{"question": "parent question", "answer": "1-2 sentence answer"}]
@@ -120,6 +122,7 @@ async def call_ai(
     model: str,
     prompt: str,
     timeout: float = 90.0,
+    max_tokens: int = 2200,
 ) -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     headers = {
@@ -131,7 +134,7 @@ async def call_ai(
     payload = {
         "model": model,
         "temperature": 0.7,
-        "max_tokens": 2200,
+        "max_tokens": max_tokens,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -158,6 +161,11 @@ async def call_ai(
         content = "".join(
             part.get("text", "") for part in content if isinstance(part, dict)
         )
+    if not str(content or "").strip():
+        # Reasoning models may return the answer in a side channel.
+        alt = message.get("reasoning_content") or message.get("reasoning")
+        if isinstance(alt, str) and alt.strip():
+            content = alt
     return str(content or "")
 
 
@@ -170,8 +178,121 @@ async def generate_site_content(
     if not api_key:
         raise RuntimeError("AI API key is not configured.")
     resolved_model = (model or "").strip() or "gpt-4o-mini"
-    raw = await call_ai(api_key, base_url or "https://api.openai.com/v1", resolved_model, build_prompt(brief))
+    raw = await call_ai(
+        api_key,
+        base_url or "https://api.openai.com/v1",
+        resolved_model,
+        build_prompt(brief),
+        timeout=150.0,
+        max_tokens=8000,
+    )
     data = _extract_json(raw)
     if not data:
-        raise RuntimeError("AI response could not be parsed as JSON. Try another model.")
+        raise RuntimeError(
+            f"AI response could not be parsed as JSON. Try another model. (chars={len(raw)})"
+        )
     return data
+
+
+# ================= 1-CLICK QUICK GENERATE · SECTION REWRITE =================
+
+PRESETS: Dict[str, Dict[str, str]] = {
+    "cbse": {
+        "label": "CBSE K-12 School",
+        "board": "CBSE",
+        "classes": "Nursery to Class XII",
+        "subjects": "Science, Commerce, Humanities",
+        "notes": "CBSE affiliated K-12 school with strong board results, STEM labs, sports and co-curricular excellence.",
+    },
+    "icse": {
+        "label": "ICSE School",
+        "board": "ICSE",
+        "classes": "Nursery to Class X",
+        "subjects": "English medium, Science, Commerce",
+        "notes": "ICSE school known for English-medium academics, balanced arts and sports, and personal mentoring.",
+    },
+    "ib": {
+        "label": "IB / Cambridge School",
+        "board": "IB / Cambridge",
+        "classes": "Pre-Primary to Grade XII",
+        "subjects": "IB PYP, MYP, DP · Cambridge IGCSE",
+        "notes": "International IB and Cambridge school with inquiry-based learning, global curriculum and modern campus.",
+    },
+}
+
+
+def preset_details(preset: str) -> Dict[str, str]:
+    return PRESETS.get((preset or "").strip().lower(), {})
+
+
+def build_quick_prompt(one_liner: str, preset: str, brief: Dict[str, Any]) -> Dict[str, Any]:
+    """Merge a one-line prompt + preset defaults into a normal builder brief."""
+    merged: Dict[str, Any] = dict(brief or {})
+    preset_data = preset_details(preset)
+    for key in ("board", "classes", "subjects"):
+        if preset_data.get(key) and not str(merged.get(key) or "").strip():
+            merged[key] = preset_data[key]
+
+    one_liner = (one_liner or "").strip()
+    notes = [str(merged.get("extra_notes") or "").strip()]
+    if preset_data.get("notes"):
+        notes.append(preset_data["notes"])
+    if one_liner:
+        notes.insert(0, one_liner)
+    merged["extra_notes"] = " ".join(n for n in notes if n)[:600]
+    return merged
+
+
+def rewrite_prompt(section: str, current_text: str, tone: str, brief: Dict[str, Any]) -> str:
+    tone_text = (tone or "warm, professional").strip()
+    school = str(brief.get("school_name") or "the school").strip()
+    return (
+        f"Rewrite this {section} text for {school} in a {tone_text} tone.\n"
+        "Keep the same meaning and facts. Do not invent phone, email or address. "
+        "Return ONLY the rewritten text, no quotes, no labels, no JSON.\n\n"
+        f"Current text:\n{current_text.strip()[:1200]}"
+    )
+
+
+async def rewrite_section(
+    api_key: str,
+    base_url: Optional[str],
+    model: Optional[str],
+    section: str,
+    current_text: str,
+    tone: str,
+    brief: Dict[str, Any],
+) -> str:
+    if not api_key:
+        raise RuntimeError("AI API key is not configured.")
+    resolved_model = (model or "").strip() or "gpt-4o-mini"
+    prompt = rewrite_prompt(section, current_text, tone, brief)
+    raw = await call_ai(
+        api_key,
+        base_url or "https://api.openai.com/v1",
+        resolved_model,
+        prompt,
+        timeout=90.0,
+        max_tokens=2500,
+    )
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
+        text = re.sub(r"```$", "", text).strip()
+
+    # Some models ignore "plain text only" and wrap the rewrite in JSON.
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            for val in parsed.values():
+                if isinstance(val, str) and val.strip():
+                    return val.strip()[:900]
+        elif isinstance(parsed, str) and parsed.strip():
+            return parsed.strip()[:900]
+    except Exception:
+        pass
+    match = re.search(r'"\s*:\s*"([^"]{3,})"', text)
+    if match and text.startswith("{"):
+        return match.group(1).strip()[:900]
+
+    return text.strip().strip('"').strip()[:900]

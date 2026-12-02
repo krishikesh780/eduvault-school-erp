@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
+import FeatureGuard from './components/FeatureGuard';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
@@ -12,8 +13,8 @@ import StudentsPage from './pages/StudentsPage';
 import AttendancePage from './pages/AttendancePage';
 import FeesPage from './pages/FeesPage';
 import AutomationPage from './pages/AutomationPage';
-import WebsiteSetupPage from './pages/WebsiteSetupPage';
 import AiWebsiteBuilderPage from './pages/AiWebsiteBuilderPage';
+import PreviewPage from './pages/PreviewPage';
 import AdminSaasSitePage from './pages/AdminSaasSitePage';
 import AdminSettingsPage from './pages/AdminSettingsPage';
 import AdminAiStudioPage from './pages/AdminAiStudioPage';
@@ -42,13 +43,14 @@ export default function App() {
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/__/auth/action" element={<ResetPasswordPage />} />
           <Route path="/dashboard" element={<Protected><DashboardPage /></Protected>} />
-          <Route path="/admissions" element={<Protected><AdmissionsPage /></Protected>} />
-          <Route path="/students" element={<Protected><StudentsPage /></Protected>} />
-          <Route path="/attendance" element={<Protected><AttendancePage /></Protected>} />
-          <Route path="/fees" element={<Protected><FeesPage /></Protected>} />
-          <Route path="/automation" element={<Protected><AutomationPage /></Protected>} />
-          <Route path="/website-setup" element={<Protected><WebsiteSetupPage /></Protected>} />
-          <Route path="/ai-website-builder" element={<Protected><AiWebsiteBuilderPage /></Protected>} />
+          <Route path="/admissions" element={<Protected><FeatureGuard moduleKey="admissions"><AdmissionsPage /></FeatureGuard></Protected>} />
+          <Route path="/students" element={<Protected><FeatureGuard moduleKey="students"><StudentsPage /></FeatureGuard></Protected>} />
+          <Route path="/attendance" element={<Protected><FeatureGuard moduleKey="attendance"><AttendancePage /></FeatureGuard></Protected>} />
+          <Route path="/fees" element={<Protected><FeatureGuard moduleKey="fees"><FeesPage /></FeatureGuard></Protected>} />
+          <Route path="/automation" element={<Protected><FeatureGuard moduleKey="automation"><AutomationPage /></FeatureGuard></Protected>} />
+          <Route path="/website-setup" element={<Navigate to="/ai-website-builder?tab=manage" replace />} />
+          <Route path="/ai-website-builder" element={<Protected><FeatureGuard moduleKey="website"><AiWebsiteBuilderPage /></FeatureGuard></Protected>} />
+          <Route path="/ai-website-builder/preview" element={<Protected><FeatureGuard moduleKey="website"><PreviewPage /></FeatureGuard></Protected>} />
           <Route path="/admin/saas-website" element={<Protected><AdminSaasSitePage /></Protected>} />
           <Route path="/admin/clients" element={<Protected><AdminClientsPage /></Protected>} />
           <Route path="/admin/websites" element={<Protected><AdminWebsitesPage /></Protected>} />

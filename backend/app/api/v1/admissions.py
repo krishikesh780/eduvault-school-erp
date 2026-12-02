@@ -10,13 +10,14 @@ from typing import List, Optional
 
 from app.core.auth import get_current_school
 from app.db.database import get_db
+from app.api.v1.features import require_feature
 from app.models.models import AdmissionApplication, FeeConfiguration, FeePayment, School, SchoolWebsite, Student
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-router = APIRouter(prefix="/admissions", tags=["Admissions"])
+router = APIRouter(prefix="/admissions", tags=["Admissions"], dependencies=[Depends(require_feature("admissions"))])
 
 ALLOWED_STATUSES = {"new", "reviewed", "test_scheduled", "approved", "enrolled", "rejected"}
 
