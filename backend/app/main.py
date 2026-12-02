@@ -3,7 +3,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1 import (
@@ -51,19 +51,24 @@ if getattr(cfg, "GCS_BUCKET", ""):
 
     @app.get("/uploads/{rel_path:path}", include_in_schema=False)
     def uploads_from_gcs(rel_path: str):
-        from fastapi.responses import RedirectResponse
+        from fastapi import Response
+        from fastapi.responses import JSONResponse, RedirectResponse
 
-        from app.core.storage import local_path, object_exists, public_url
+        from app.core.storage import local_path, read_bytes
 
         rel = rel_path.lstrip("/")
-        if object_exists(rel):
-            # Hand the browser straight to the CDN/GCS edge. The container never
-            # ships image bytes, so pages stay fast and cold starts stop mattering.
-            return RedirectResponse(
-                url=public_url(rel),
-                status_code=301,
-                headers={"Cache-Control": "public, max-age=31536000"},
-            )
+        data = read_bytes(rel)
+        if data is not None:
+            suffix = rel.rsplit(".", 1)[-1].lower()
+            media = {
+                "webp": "image/webp",
+                "png": "image/png",
+                "jpg": "image/jpeg",
+                "jpeg": "image/jpeg",
+                "svg": "image/svg+xml",
+                "gif": "image/gif",
+            }.get(suffix, "application/octet-stream")
+            return Response(content=data, media_type=media, headers={"Cache-Control": "public, max-age=31536000"})
         # Study materials are written to container-local disk, so serve those
         # directly instead of sending the browser to a missing bucket object.
         local_file = local_path(rel)
