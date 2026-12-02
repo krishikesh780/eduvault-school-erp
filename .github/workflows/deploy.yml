@@ -44,19 +44,24 @@ env:
 
 jobs:
   # 1. Quality gate -----------------------------------------------------------
+  # Runs in PARALLEL with the image build. The gate only has to be green before
+  # migrations + traffic shift, not before compiling the image.
   gate:
     name: CI gate
     uses: ./.github/workflows/ci.yml
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_tests) }}
+    with:
+      # deploy builds the SPA inside the image anyway -> no duplicate vite build
+      skip_frontend: true
 
   # 2. Build + push immutable image -------------------------------------------
   build-push:
     name: build and push image
-    needs: gate
-    if: ${{ always() && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.vars.outputs.tag }}
+      image: ${{ steps.digest.outputs.image }}
+      digest: ${{ steps.digest.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
 
@@ -104,11 +109,13 @@ jobs:
           gcloud auth configure-docker "$AR_HOST" --quiet
 
       - name: Build and push
+        id: build
         if: ${{ github.event.inputs.image_tag == '' }}
         uses: docker/build-push-action@v6
         with:
           context: .
           push: true
+          provenance: false
           build-args: GIT_SHA=${{ github.sha }}
           tags: |
             ${{ env.IMAGE }}:${{ steps.vars.outputs.tag }}
@@ -123,10 +130,27 @@ jobs:
           gcloud artifacts docker images describe "$IMAGE:${{ steps.vars.outputs.tag }}" \
             --project="$GCP_PROJECT" >/dev/null
 
+      # Deploy by digest, not tag: the tag can be moved, the digest cannot.
+      - name: Resolve immutable image digest
+        id: digest
+        run: |
+          set -euo pipefail
+          if [ -n "${{ github.event.inputs.image_tag }}" ]; then
+            D=$(gcloud artifacts docker images describe "$IMAGE:${{ steps.vars.outputs.tag }}" \
+                  --project="$GCP_PROJECT" --format='value(image_summary.digest)')
+          else
+            D="${{ steps.build.outputs.digest }}"
+          fi
+          if [ -z "$D" ]; then echo "::error::Could not resolve image digest"; exit 1; fi
+          echo "digest=$D" >> "$GITHUB_OUTPUT"
+          echo "image=$IMAGE@$D" >> "$GITHUB_OUTPUT"
+          echo "Deploying $IMAGE@$D"
+
   # 3. Apply migrations before any traffic moves ------------------------------
   migrate:
     name: database migrations
-    needs: build-push
+    needs: [build-push, gate]
+    if: ${{ always() && needs.build-push.result == 'success' && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: google-github-actions/auth@v2
@@ -139,7 +163,7 @@ jobs:
           set -euo pipefail
           gcloud run jobs deploy "$MIGRATE_JOB" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" \
-            --image="$IMAGE:${{ needs.build-push.outputs.tag }}" \
+            --image="${{ needs.build-push.outputs.image }}" \
             --command=alembic --args=upgrade,head \
             --set-secrets=DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest \
             --set-env-vars=ENVIRONMENT=production,RUN_DB_SEED=0 \
@@ -193,18 +217,24 @@ jobs:
       - name: Deploy revision without traffic
         run: |
           set -euo pipefail
+          # min-instances defaults to 0 (scale to zero = no idle cost). Set the
+          # repo variable CLOUD_RUN_MIN_INSTANCES=1 later if you want a warm
+          # instance and accept the always-on charge.
+          # --min-instances=1 keeps a warm instance so the first request after a
+          # deploy is not a cold start; --cpu-boost shortens startup of the probe.
           gcloud run deploy "$SERVICE_NAME" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" \
-            --image="$IMAGE:$TAG" \
+            --image="${{ needs.build-push.outputs.image }}" \
             --no-traffic --tag="sha-${TAG:0:7}" \
             --allow-unauthenticated \
-            --memory=512Mi --cpu=1 --min-instances=0 --max-instances=5 --timeout=300 \
+            --memory=512Mi --cpu=1 --cpu-boost --min-instances="$MIN_INSTANCES" --max-instances=5 --timeout=300 \
             --set-secrets="$SECRETS_LIST" \
             --set-env-vars="PUBLIC_APP_URL=$PROD_URL,GCS_BUCKET=$GCS_BUCKET,GCS_PUBLIC_BASE=$GCS_PUBLIC_BASE,AUTH_MODE=dual,FIREBASE_PROJECT_ID=$GCP_PROJECT,ENVIRONMENT=production,RUN_DB_SEED=0" \
             --quiet
         env:
           TAG: ${{ needs.build-push.outputs.tag }}
           SECRETS_LIST: ${{ steps.vars.outputs.secrets }}
+          MIN_INSTANCES: ${{ vars.CLOUD_RUN_MIN_INSTANCES || '0' }}
 
       - name: Verify the tagged revision
         run: |
@@ -296,8 +326,8 @@ jobs:
         if: steps.changed.outputs.changed == 'true'
         run: |
           set -euo pipefail
-          npm i -g firebase-tools@13
-          firebase deploy --only hosting --project "$GCP_PROJECT" --non-interactive
+          # npx keeps the CLI pinned and skips a global install step.
+          npx --yes firebase-tools@13 deploy --only hosting --project "$GCP_PROJECT" --non-interactive
 
   # 6. Release marker (audit trail for what is live) --------------------------
   tag-release:

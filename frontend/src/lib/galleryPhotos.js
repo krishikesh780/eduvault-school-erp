@@ -1,5 +1,5 @@
 // School website photo gallery limits + client-side auto resize.
-export const MAX_GALLERY_PHOTOS = 10;
+export const MAX_GALLERY_PHOTOS = 50;
 export const MAX_GALLERY_FILE_MB = 3;
 const MAX_DIMENSION = 1400;
 const TARGET_BYTES = 400 * 1024;

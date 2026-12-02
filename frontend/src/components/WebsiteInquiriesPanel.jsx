@@ -226,9 +226,9 @@ export default function WebsiteInquiriesPanel() {
         ) : items.length === 0 ? (
           <div className="p-10 text-center">
             <Inbox className="w-8 h-8 text-slate-300 mx-auto" />
-            <div className="mt-2 text-sm font-semibold text-slate-700">No website enquiries yet</div>
+            <div className="mt-2 text-sm font-semibold text-slate-700">No admission enquiries yet</div>
             <p className="mt-1 text-xs text-slate-500">
-              Every enquiry submitted on your school website (any theme) will appear here instantly.
+              Every enquiry submitted on your school website — admission page or contact page — appears here instantly.
             </p>
           </div>
         ) : (
@@ -324,7 +324,7 @@ export default function WebsiteInquiriesPanel() {
 
       <p className="text-[11px] text-slate-500">
         Enquiries from your website's Admission page (Name, Phone, Inquiry) land here instantly — call the lead or
-        convert it into an admission application in one click.
+        convert it into an admission application in one click. This inbox is only visible here, not on the Admissions page.
       </p>
 
       {convertRow && (

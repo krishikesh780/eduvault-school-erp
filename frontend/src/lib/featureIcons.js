@@ -8,9 +8,11 @@ import {
   FileText,
   Globe,
   GraduationCap,
+  Inbox,
   IndianRupee,
   LayoutDashboard,
   LayoutGrid,
+  Megaphone,
   MessageSquare,
   Settings,
   Sparkles,
@@ -34,6 +36,8 @@ export const FEATURE_ICONS = {
   FileText,
   LayoutGrid,
   Sparkles,
+  Megaphone,
+  Inbox,
 };
 
 export function resolveFeatureIcon(name) {

@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from app.core.audit import write_audit
 from app.core.auth import (
     get_school_actor,
     require_admin_perm,
+    school_is_approved,
+    tenant_status,
 )
 from app.db.database import get_db
 from app.models.models import FeatureModule, School, SchoolFeature, SchoolStaffMember
@@ -41,7 +45,7 @@ DEFAULT_MODULES: List[Dict[str, Any]] = [
     },
     {
         "module_key": "students",
-        "label": "Students & Notices",
+        "label": "Students",
         "group_label": "Campus",
         "icon": "Users",
         "path": "/students",
@@ -94,9 +98,34 @@ DEFAULT_MODULES: List[Dict[str, Any]] = [
         "is_core": True,
         "sort_order": 70,
     },
+    {
+        "module_key": "notices",
+        "label": "Notice Board",
+        "group_label": "Communication",
+        "icon": "Megaphone",
+        "path": "/notices",
+        "permission": "manage_website",
+        "description": "Publish exam, result, event & circular notices to the school website.",
+        "is_core": False,
+        "sort_order": 80,
+    },
+    {
+        "module_key": "inquiries",
+        "label": "Inquiries",
+        "group_label": "Communication",
+        "icon": "Inbox",
+        "path": "/inquiries",
+        "permission": "manage_website",
+        "description": "Admission enquiry inbox — every lead from the public website, with 1-click convert.",
+        "is_core": False,
+        "sort_order": 90,
+    },
 ]
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,58}$")
+
+# A brand-new client gets only these modules until Super Admin ticks more.
+MINIMUM_MODULE_KEYS = {"overview", "website"}
 
 
 class ModuleIn(BaseModel):
@@ -136,6 +165,10 @@ class ModuleAssignIn(BaseModel):
     set_default: bool = False
 
 
+class ModuleAssignAllIn(BaseModel):
+    enabled_keys: List[str] = []
+
+
 def seed_feature_modules(db: Session) -> None:
     """Ensure every built-in client module exists in the registry."""
     existing = {m.module_key for m in db.query(FeatureModule).all()}
@@ -143,7 +176,14 @@ def seed_feature_modules(db: Session) -> None:
     for row in DEFAULT_MODULES:
         if row["module_key"] in existing:
             continue
-        db.add(FeatureModule(**row))
+        db.add(
+            FeatureModule(
+                **{
+                    **row,
+                    "default_enabled": row["module_key"] in MINIMUM_MODULE_KEYS,
+                }
+            )
+        )
         changed = True
     if changed:
         db.commit()
@@ -190,9 +230,12 @@ def _school_feature_map(db: Session, school_id: int) -> Dict[str, bool]:
 
 
 def module_enabled_for_school(db: Session, school: School, module_key: str) -> bool:
-    """Single source of truth: global kill-switch + per-school override + default."""
+    """Single source of truth: global kill-switch + tenant approval + per-school override + default."""
     if not school or getattr(school, "role", "") == "super_admin":
         return True
+    # Unapproved tenants (self-registered, pending/rejected/suspended) get nothing.
+    if not school_is_approved(school):
+        return False
     module = db.query(FeatureModule).filter(FeatureModule.module_key == module_key).first()
     if not module or not module.is_active:
         return False
@@ -236,6 +279,9 @@ def my_feature_modules(
         return {"modules": [_module_out(m, True) for m in active]}
 
     seed_feature_modules(db)
+    # Pending / rejected / suspended tenants get no modules at all until approved.
+    if not school_is_approved(school):
+        return {"modules": [], "status": tenant_status(school)}
     overrides = _school_feature_map(db, school.id)
     perms = actor.get("permissions") or {}
     is_owner = actor["kind"] == "school"
@@ -514,6 +560,43 @@ def admin_assign_module(
     }
 
 
+@router.post("/admin/schools-apply-all")
+def admin_apply_features_to_all(
+    body: ModuleAssignAllIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    """Apply one checked module list to every client school (tick the 'All clients' box)."""
+    all_modules = db.query(FeatureModule).all()
+    valid = {m.module_key for m in all_modules if m.is_active}
+    enabled = {k for k in (body.enabled_keys or []) if k in valid}
+
+    schools = db.query(School).filter(School.role != "super_admin").all()
+    for school in schools:
+        existing = {
+            r.module_key: r
+            for r in db.query(SchoolFeature).filter(SchoolFeature.school_id == school.id).all()
+        }
+        for m in all_modules:
+            row = existing.get(m.module_key)
+            if row:
+                row.is_enabled = m.module_key in enabled
+            else:
+                db.add(
+                    SchoolFeature(
+                        school_id=school.id,
+                        module_key=m.module_key,
+                        is_enabled=m.module_key in enabled,
+                    )
+                )
+    db.commit()
+    return {
+        "message": f"{len(enabled)} modules applied to all {len(schools)} client school(s).",
+        "enabled_keys": sorted(enabled),
+        "schools": len(schools),
+    }
+
+
 @router.post("/admin/schools/{school_id}/reset")
 def admin_reset_school_features(
     school_id: int,
@@ -526,6 +609,114 @@ def admin_reset_school_features(
     db.query(SchoolFeature).filter(SchoolFeature.school_id == school_id).delete()
     db.commit()
     return {"message": f"{school.school_name} reset to default modules."}
+
+
+# ==================== TENANT APPROVAL (self-registration) ====================
+
+class SchoolApprovalIn(BaseModel):
+    action: str  # approve | reject | suspend | restore
+    note: Optional[str] = ""
+
+
+def _pending_school_out(s: School) -> dict:
+    return {
+        "id": s.id,
+        "school_name": s.school_name,
+        "principal_name": s.principal_name,
+        "email": s.email,
+        "phone": s.phone or "",
+        "city": s.city or "",
+        "board": s.board or "CBSE",
+        "affiliation_no": s.affiliation_no or "",
+        "status": tenant_status(s),
+        "review_note": s.review_note or "",
+        "created_at": s.created_at.isoformat() if s.created_at else None,
+    }
+
+
+@router.get("/admin/pending-schools")
+def admin_pending_schools(
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    """Self-registered tenants waiting for (or denied) platform approval."""
+    rows = (
+        db.query(School)
+        .filter(School.role != "super_admin", School.status != "active")
+        .order_by(School.created_at.asc())
+        .all()
+    )
+    # Legacy rows created before the status column existed.
+    legacy = (
+        db.query(School)
+        .filter(School.role != "super_admin", School.status.is_(None))
+        .all()
+    )
+    return {
+        "pending": [_pending_school_out(s) for s in rows],
+        "legacy_active": len(legacy),
+        "count": len(rows),
+    }
+
+
+@router.put("/admin/schools/{school_id}/approval")
+def admin_set_school_approval(
+    school_id: int,
+    body: SchoolApprovalIn,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(require_admin_perm("manage_schools")),
+):
+    """Approve / reject / suspend a tenant. This is the only way a self-registered
+    school unlocks the ERP, website builder and admissions modules."""
+    school = db.query(School).filter(School.id == school_id, School.role != "super_admin").first()
+    if not school:
+        raise HTTPException(status_code=404, detail="Client school not found.")
+
+    action = (body.action or "").strip().lower()
+    note = (body.note or "").strip()[:500]
+
+    if action == "approve":
+        school.status = "active"
+        school.is_active = True
+        school.approved_at = datetime.now(timezone.utc)
+        school.review_note = note
+        message = f"{school.school_name} approved — full access unlocked."
+    elif action == "reject":
+        school.status = "rejected"
+        school.review_note = note or "Registration did not meet verification requirements."
+        message = f"{school.school_name} rejected."
+    elif action == "suspend":
+        school.status = "suspended"
+        school.is_active = False
+        school.review_note = note
+        message = f"{school.school_name} suspended."
+    elif action == "restore":
+        school.status = "active"
+        school.is_active = True
+        school.approved_at = school.approved_at or datetime.now(timezone.utc)
+        school.review_note = note
+        message = f"{school.school_name} restored to active."
+    else:
+        raise HTTPException(status_code=400, detail="Action must be approve, reject, suspend or restore.")
+
+    db.commit()
+    db.refresh(school)
+
+    member = actor.get("member")
+    actor_id = actor.get("user").id if actor.get("user") else (member.id if member else None)
+    try:
+        write_audit(
+            db,
+            f"admin.school.{action}",
+            actor_user_id=actor_id,
+            school_id=school.id,
+            target=school.email,
+            meta={"status": school.status, "note": school.review_note},
+        )
+    except Exception:  # noqa: BLE001 — audit must never break the action
+        pass
+
+    return {"school": _pending_school_out(school), "message": message}
 
 
 @router.get("/admin/overview")
@@ -559,6 +750,9 @@ def admin_features_overview(
             "board": s.board or "CBSE",
             "city": s.city or "",
             "is_active": bool(s.is_active),
+            "status": tenant_status(s),
+            "review_note": s.review_note or "",
+            "created_at": s.created_at.isoformat() if s.created_at else None,
             "staff_count": staff_counts.get(s.id, 0),
             "enabled_keys": [
                 m.module_key
@@ -586,5 +780,6 @@ def admin_features_overview(
             "active_modules": sum(1 for m in modules if m.is_active),
             "custom_modules": sum(1 for m in modules if not m.is_core),
             "total_schools": len(schools),
+            "pending_schools": sum(1 for s in schools if tenant_status(s) != "active"),
         },
     }

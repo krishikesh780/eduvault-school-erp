@@ -1,3 +1,4 @@
+import { sessionRange } from '../lib/session';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import {
@@ -198,7 +199,7 @@ export default function AdminWebsitesPage({ embedded = false }) {
         hero_subtitle: f.hero_subtitle || '',
         board: f.board || '',
         admissions_open: Boolean(f.admissions_open),
-        admission_session: f.admission_session || '2026–27',
+        admission_session: f.admission_session || sessionRange(),
         admission_notice: f.admission_notice || '',
         classes_offered: f.classes_offered || '',
         admission_fee_note: f.admission_fee_note || '',

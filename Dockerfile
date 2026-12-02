@@ -2,15 +2,25 @@
 # ---------- stage 1: build the React SPA ----------
 FROM node:22-alpine AS web
 WORKDIR /web
+ENV NPM_CONFIG_AUDIT=false \
+    NPM_CONFIG_FUND=false \
+    NPM_CONFIG_PROGRESS=false
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# BuildKit cache mount: reuse the npm cache across builds (not baked in a layer).
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --no-audit --no-fund --prefer-offline
 COPY frontend/ ./
 RUN npm run build
 
 # ---------- stage 2: API + SPA in one image ----------
 FROM python:3.12-slim AS api
+# uv is a static binary: copy it in instead of pip-installing it.
+COPY --from=ghcr.io/astral-sh/uv:0.9.13 /uv /usr/local/bin/uv
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
     PORT=8080
 ARG GIT_SHA=dev
 LABEL org.opencontainers.image.revision=$GIT_SHA \
@@ -22,7 +32,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY backend/requirements.lock.txt ./
-RUN pip install --no-cache-dir -r requirements.lock.txt
+# uv resolves + installs the frozen lock ~5-10x faster than pip, and the cache
+# mount keeps wheels between builds without bloating the final layer.
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system --break-system-packages -r requirements.lock.txt
 
 COPY backend/app ./app
 COPY backend/run.py backend/alembic.ini ./

@@ -99,6 +99,9 @@ export default function AdminClientsPage() {
   const [modules, setModules] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
+  const [approvalBusy, setApprovalBusy] = useState(null);
+  const [rejectFor, setRejectFor] = useState(null);
+  const [rejectNote, setRejectNote] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(null);
@@ -109,6 +112,8 @@ export default function AdminClientsPage() {
   const [site, setSite] = useState({});
   const [dnsCheck, setDnsCheck] = useState(null);
   const [featDraft, setFeatDraft] = useState([]);
+  const [applyAllClients, setApplyAllClients] = useState(false);
+  const [featAllKeys, setFeatAllKeys] = useState([]);
 
   const [newOpen, setNewOpen] = useState(false);
   const [newForm, setNewForm] = useState(EMPTY_NEW);
@@ -162,6 +167,9 @@ export default function AdminClientsPage() {
         return {
           ...s,
           is_active: ac?.school?.is_active ?? s.is_active ?? true,
+          status: s.status || ac?.school?.status || 'active',
+          review_note: s.review_note || ac?.school?.review_note || '',
+          created_at: s.created_at || ac?.school?.created_at || null,
           affiliation_no: ac?.school?.affiliation_no ?? s.affiliation_no ?? '',
           school_code: ac?.school?.school_code ?? s.school_code ?? '',
           website: website || {},
@@ -213,11 +221,13 @@ export default function AdminClientsPage() {
       dns_host: w.dns_host || 'www',
       dns_target: w.dns_target || 'schools.eduvault.in',
       dns_verified_at: w.dns_verified_at || null,
-      gallery_photo_limit: Number(w.gallery_photo_limit) || 10,
-      gallery_video_limit: Number(w.gallery_video_limit) || 12,
+      gallery_photo_limit: Number(w.gallery_photo_limit) || 50,
+      gallery_video_limit: Number(w.gallery_video_limit) || 50,
     });
     setDnsCheck(w.dns_last_check && w.dns_last_check.checked_at ? w.dns_last_check : null);
     setFeatDraft([...(selected.enabled_keys || [])]);
+    setApplyAllClients(false);
+    setFeatAllKeys([]);
     setCreds({ email: selected.email || '', password: '', principal_name: selected.principal_name || '' });
     setSiteMode(selected.website?.is_published ? 'pages' : 'ai');
   }, [selectedId, selected]);
@@ -225,8 +235,8 @@ export default function AdminClientsPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
-      if (statusFilter === 'active' && !r.is_active) return false;
-      if (statusFilter === 'suspended' && r.is_active) return false;
+      if (statusFilter === 'active' && (r.status || 'active') !== 'active') return false;
+      if (statusFilter === 'suspended' && (r.status || 'active') === 'active') return false;
       if (!q) return true;
       return (
         (r.school_name || '').toLowerCase().includes(q) ||
@@ -240,12 +250,32 @@ export default function AdminClientsPage() {
   const kpi = useMemo(
     () => ({
       clients: rows.length,
-      active: rows.filter((r) => r.is_active).length,
+      active: rows.filter((r) => r.is_active && (r.status || 'active') === 'active').length,
       live: rows.filter((r) => r.website?.is_published).length,
       users: rows.reduce((acc, r) => acc + (r.user_count || 0), 0),
     }),
     [rows]
   );
+
+  const pendingRows = useMemo(() => rows.filter((r) => (r.status || 'active') !== 'active'), [rows]);
+
+  async function setApproval(row, action, note = '') {
+    setApprovalBusy(row.id);
+    try {
+      const res = await apiFetch(`/features/admin/schools/${row.id}/approval`, {
+        method: 'PUT',
+        body: JSON.stringify({ action, note }),
+      });
+      toast.success(res?.message || 'Approval updated');
+      setRejectFor(null);
+      setRejectNote('');
+      await load();
+    } catch (err) {
+      toast.error(err.message || 'Could not update approval');
+    } finally {
+      setApprovalBusy(null);
+    }
+  }
 
   function changeTab(id) {
     setTab(id);
@@ -320,8 +350,8 @@ export default function AdminClientsPage() {
           custom_domain: site.custom_domain,
           domain_status: site.domain_status,
           theme_color: site.theme_color,
-          gallery_photo_limit: Number(site.gallery_photo_limit) || 10,
-          gallery_video_limit: Number(site.gallery_video_limit) || 12,
+          gallery_photo_limit: Number(site.gallery_photo_limit) || 50,
+          gallery_video_limit: Number(site.gallery_video_limit) || 50,
         }),
       });
       patchSelected({ website: { ...(selected.website || {}), ...res } });
@@ -375,8 +405,8 @@ export default function AdminClientsPage() {
       const res = await apiFetch(`/website/admin/clients/${selected.id}/website`, {
         method: 'PUT',
         body: JSON.stringify({
-          gallery_photo_limit: Number(site.gallery_photo_limit) || 10,
-          gallery_video_limit: Number(site.gallery_video_limit) || 12,
+          gallery_photo_limit: Number(site.gallery_photo_limit) || 50,
+          gallery_video_limit: Number(site.gallery_video_limit) || 50,
         }),
       });
       setSite((s) => ({
@@ -492,6 +522,43 @@ export default function AdminClientsPage() {
         body: JSON.stringify({ enabled_keys: featDraft }),
       });
       patchSelected({ enabled_keys: [...featDraft] });
+
+      if (applyAllClients) {
+        const bulk = await apiFetch('/features/admin/schools-apply-all', {
+          method: 'POST',
+          body: JSON.stringify({ enabled_keys: featDraft }),
+        });
+        toast.success(bulk.message || 'Applied to all clients');
+        setApplyAllClients(false);
+        setFeatAllKeys([]);
+        await load();
+        return;
+      }
+
+      // Per-feature "All clients" ticks: push only those modules to every client.
+      const bulkKeys = featAllKeys.filter((k) => modules.some((m) => m.module_key === k));
+      if (bulkKeys.length) {
+        for (const key of bulkKeys) {
+          const mod = modules.find((m) => m.module_key === key);
+          if (!mod) continue;
+          await apiFetch(`/features/admin/modules/${mod.id}/assign`, {
+            method: 'POST',
+            body: JSON.stringify({
+              scope: 'all',
+              school_ids: [],
+              enabled: featDraft.includes(key),
+              set_default: false,
+            }),
+          });
+        }
+        toast.success(
+          `${bulkKeys.length} feature(s) ${bulkKeys.length > 1 ? 'applied' : 'applied'} to all clients`
+        );
+        setFeatAllKeys([]);
+        await load();
+        return;
+      }
+
       toast.success(res.message || 'Modules updated');
     } catch (err) {
       toast.error(err.message || 'Module update failed');
@@ -744,6 +811,102 @@ export default function AdminClientsPage() {
         </div>
       </div>
 
+      {tab === 'clients' && pendingRows.length > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
+              <AlertCircle className="w-4 h-4" /> Pending Approvals
+            </span>
+            <span className="rounded-full bg-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+              {pendingRows.length}
+            </span>
+            <span className="text-[11px] text-amber-800/80">
+              Self-registered schools — no ERP, website or admissions access until you approve.
+            </span>
+          </div>
+          <div className="space-y-2">
+            {pendingRows.map((r) => (
+              <div key={r.id} className="rounded-lg border border-amber-200 bg-white px-3 py-2.5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-[#1D2B4F]">{r.school_name}</span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                          r.status === 'rejected'
+                            ? 'border-rose-200 bg-rose-50 text-rose-700'
+                            : r.status === 'suspended'
+                            ? 'border-gray-200 bg-gray-50 text-gray-600'
+                            : 'border-amber-300 bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {r.status === 'rejected' ? 'Rejected' : r.status === 'suspended' ? 'Suspended' : 'Pending review'}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-gray-600">
+                      {r.principal_name} · {r.email}
+                      {r.phone ? ` · ${r.phone}` : ''}
+                      {r.city ? ` · ${r.city}` : ''}
+                      {r.board ? ` · ${r.board}` : ''}
+                    </div>
+                    {r.review_note && (
+                      <div className="mt-0.5 text-[10px] italic text-gray-500">Note: {r.review_note}</div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {r.status !== 'active' && (
+                      <button
+                        type="button"
+                        disabled={approvalBusy === r.id}
+                        onClick={() => setApproval(r, 'approve')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {approvalBusy === r.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                        Approve
+                      </button>
+                    )}
+                    {r.status !== 'rejected' && (
+                      <button
+                        type="button"
+                        onClick={() => { setRejectFor(rejectFor === r.id ? null : r.id); setRejectNote(''); }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
+                      >
+                        <X className="w-3.5 h-3.5" /> Reject
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedId(r.id)}
+                      className="rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-gray-600 hover:bg-gray-50"
+                    >
+                      Open
+                    </button>
+                  </div>
+                </div>
+                {rejectFor === r.id && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-rose-50 p-2">
+                    <input
+                      value={rejectNote}
+                      onChange={(e) => setRejectNote(e.target.value)}
+                      placeholder="Reason (shown to the school)"
+                      className="min-w-[200px] flex-1 rounded-md border border-rose-200 px-2 py-1.5 text-[11px] focus:outline-none focus:border-rose-400"
+                    />
+                    <button
+                      type="button"
+                      disabled={approvalBusy === r.id}
+                      onClick={() => setApproval(r, 'reject', rejectNote)}
+                      className="rounded-md bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                    >
+                      Confirm Reject
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {tab === 'modules' ? (
         <AdminFeaturesPage embedded />
       ) : (
@@ -812,7 +975,11 @@ export default function AdminClientsPage() {
                       </div>
                       <span
                         className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          r.is_active ? 'bg-emerald-500' : 'bg-rose-500'
+                          (r.status || 'active') === 'active' && r.is_active
+                            ? 'bg-emerald-500'
+                            : (r.status || 'active') === 'pending'
+                            ? 'bg-amber-500'
+                            : 'bg-rose-500'
                         }`}
                       />
                     </div>
@@ -1195,7 +1362,7 @@ export default function AdminClientsPage() {
                           type="number"
                           min={1}
                           max={50}
-                          value={site.gallery_photo_limit ?? 10}
+                          value={site.gallery_photo_limit ?? 50}
                           onChange={(e) => setSite((s) => ({ ...s, gallery_photo_limit: e.target.value }))}
                           className="w-14 px-2 py-1 text-[11px] border border-orange-200/80 rounded-md"
                         />
@@ -1206,7 +1373,7 @@ export default function AdminClientsPage() {
                           type="number"
                           min={1}
                           max={50}
-                          value={site.gallery_video_limit ?? 12}
+                          value={site.gallery_video_limit ?? 50}
                           onChange={(e) => setSite((s) => ({ ...s, gallery_video_limit: e.target.value }))}
                           className="w-14 px-2 py-1 text-[11px] border border-orange-200/80 rounded-md"
                         />
@@ -1641,41 +1808,94 @@ export default function AdminClientsPage() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {modules.map((m) => {
                         const on = featDraft.includes(m.module_key);
+                        const allOn = featAllKeys.includes(m.module_key);
                         return (
-                          <button
+                          <div
                             key={m.module_key}
-                            type="button"
-                            onClick={() =>
-                              setFeatDraft((prev) =>
-                                prev.includes(m.module_key)
-                                  ? prev.filter((k) => k !== m.module_key)
-                                  : [...prev, m.module_key]
-                              )
-                            }
-                            className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left ${
+                            className={`px-3 py-2 rounded-lg border ${
                               on ? 'border-emerald-300 bg-emerald-50' : 'border-orange-100 bg-white'
                             }`}
                           >
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-[#1D2B4F] truncate">{m.label}</div>
-                              <div className="text-[9px] text-gray-500 truncate">
-                                {m.group_label} · {m.path}
-                              </div>
-                            </div>
-                            <span
-                              className={`w-8 h-4 rounded-full relative shrink-0 transition ${
-                                on ? 'bg-emerald-500' : 'bg-gray-300'
-                              }`}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFeatDraft((prev) =>
+                                  prev.includes(m.module_key)
+                                    ? prev.filter((k) => k !== m.module_key)
+                                    : [...prev, m.module_key]
+                                )
+                              }
+                              className="w-full flex items-center justify-between gap-2 text-left"
                             >
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-[#1D2B4F] truncate">{m.label}</div>
+                                <div className="text-[9px] text-gray-500 truncate">
+                                  {m.group_label} · {m.path}
+                                </div>
+                              </div>
                               <span
-                                className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition ${
-                                  on ? 'left-4' : 'left-0.5'
+                                className={`w-8 h-4 rounded-full relative shrink-0 transition ${
+                                  on ? 'bg-emerald-500' : 'bg-gray-300'
                                 }`}
+                              >
+                                <span
+                                  className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition ${
+                                    on ? 'left-4' : 'left-0.5'
+                                  }`}
+                                />
+                              </span>
+                            </button>
+                            <label
+                              className="mt-1.5 flex items-center gap-1.5 cursor-pointer border-t border-black/5 pt-1.5"
+                              title="Tick = apply this feature (on/off as shown above) to every client school"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={allOn}
+                                onChange={(e) =>
+                                  setFeatAllKeys((prev) =>
+                                    e.target.checked
+                                      ? [...prev, m.module_key]
+                                      : prev.filter((k) => k !== m.module_key)
+                                  )
+                                }
+                                className="h-3 w-3 rounded border-gray-300 text-[#EE6330] focus:ring-[#F59E0B]"
                               />
-                            </span>
-                          </button>
+                              <span className="text-[9px] font-semibold text-gray-500">
+                                All clients — {on ? 'enable' : 'disable'} this feature for everyone
+                              </span>
+                            </label>
+                          </div>
                         );
                       })}
+                    </div>
+                    {featAllKeys.length > 0 && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] font-semibold text-amber-800">
+                        {featAllKeys.length} feature(s) will be applied to ALL clients on save:{' '}
+                        {featAllKeys
+                          .map((k) => `${modules.find((m) => m.module_key === k)?.label || k} (${featDraft.includes(k) ? 'on' : 'off'})`)
+                          .join(', ')}
+                      </div>
+                    )}
+                    <div className="rounded-lg border border-orange-100 bg-[#FFFDF9] px-3 py-2">
+                      <label className="flex items-start gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={applyAllClients}
+                          onChange={(e) => setApplyAllClients(e.target.checked)}
+                          className="mt-0.5 h-3.5 w-3.5 rounded border-gray-300 text-[#EE6330] focus:ring-[#F59E0B]"
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-[11px] font-semibold text-[#1D2B4F]">
+                            Apply this feature set to ALL clients
+                          </span>
+                          <span className="block text-[9px] text-gray-500">
+                            {applyAllClients
+                              ? `These ${featDraft.length} modules will be enabled/disabled for every client school.`
+                              : `Off = only ${selected?.school_name || 'this client'} is changed.`}
+                          </span>
+                        </span>
+                      </label>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <div className="flex gap-1.5">
@@ -1701,7 +1921,11 @@ export default function AdminClientsPage() {
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1D2B4F] hover:bg-[#2a3d6e] text-white text-[11px] font-semibold disabled:opacity-50"
                       >
                         {busy === 'features' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                        Save Features ({featDraft.length})
+                        {applyAllClients
+                          ? 'Apply to All Clients'
+                          : featAllKeys.length
+                          ? `Save (${featAllKeys.length} for all clients)`
+                          : `Save Features (${featDraft.length})`}
                       </button>
                     </div>
                   </div>

@@ -7,10 +7,14 @@ export const SITE_PAGES = [
   { id: 'about', label: 'ABOUT', path: '/about' },
   { id: 'academics', label: 'ACADEMICS', path: '/academics' },
   { id: 'gallery', label: 'GALLERY', path: '/gallery' },
-  { id: 'notices', label: 'NOTICES', path: '/notices' },
   { id: 'admissions', label: 'ADMISSIONS', path: '/admissions' },
   { id: 'contact', label: 'CONTACT', path: '/contact' },
+  { id: 'notices', label: 'NOTICES', path: '/notices' },
 ];
+
+// Notices always sits last in the navbar and is painted as a highlighted pill
+// on every theme so parents actually notice exam/result updates.
+export const HIGHLIGHTED_NAV_ID = 'notices';
 
 /** Absolute route for one page of a school site (keeps preview query string). */
 export function sitePageHref(slug, path, qs = '') {

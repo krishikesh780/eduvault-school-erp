@@ -1,5 +1,10 @@
 import GalleryShowcase from '../GalleryShowcase';
 import NoticeBoard from './NoticeBoard';
+import SiteFooter from './SiteFooter';
+import SiteTopBar from './SiteTopBar';
+import NavNoticePill from './NavNoticePill';
+import NavLoginButton from './NavLoginButton';
+import { admissionSession } from '../../lib/session';
 import { onMediaError } from '../../lib/mediaFallback';
 import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
 import { siteNav } from '../../lib/siteNav';
@@ -11,7 +16,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  GraduationCap,
   Mail,
   MapPin,
   Menu,
@@ -136,7 +140,7 @@ export default function OrchidsThemeView({
         : 'The campus is monitored 24/7 with CCTV surveillance, verified staff, and dedicated student safety protocols.',
     },
     {
-      q: `What is the admission process for Session ${w.admission_session || '2026–27'}?`,
+      q: `What is the admission process for Session ${admissionSession(w)}?`,
       a: `Submit the online enquiry form on this website. Our admissions counsellor will schedule a campus visit and interaction.`,
     },
     {
@@ -155,67 +159,9 @@ export default function OrchidsThemeView({
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-900 relative">
-      {/* 1. Crimson Brand Top Header Bar (Orchids Style) */}
+      {/* 1. Slim utility strip — phone + email + admission session (same on every theme) */}
       {sectionOn(controls, 'header_bar') && (
-      <div style={{ backgroundColor: pal.s600 }} className="text-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <Link to={`/school/${slug}${qs}`} className="flex items-center gap-2.5 min-w-0">
-            <div className="w-10 h-10 rounded-lg bg-white flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
-              {w.logo_url ? (
-                <img src={resolveMediaUrl(w.logo_url)} alt={w.brand_name} className="w-full h-full object-contain p-1" />
-              ) : (
-                <GraduationCap className="w-5 h-5" style={{ color: pal.s600 }} />
-              )}
-            </div>
-            <div className="min-w-0 leading-tight">
-              <span className="block font-black text-sm sm:text-base tracking-wide uppercase truncate max-w-[220px] sm:max-w-[300px]">
-                {w.brand_name}
-              </span>
-              <span className="block text-[10px] text-white/80 truncate">
-                {w.board || 'International School'}
-              </span>
-            </div>
-          </Link>
-
-          <div className="hidden lg:flex items-center gap-5 text-xs">
-            {w.phone && (
-              <a href={`tel:${w.phone}`} className="inline-flex items-center gap-1.5 font-semibold hover:opacity-85">
-                <Phone className="w-3.5 h-3.5" />
-                {w.phone}
-              </a>
-            )}
-            {w.email && (
-              <a href={`mailto:${w.email}`} className="inline-flex items-center gap-1.5 font-medium hover:opacity-85">
-                <Mail className="w-3.5 h-3.5" />
-                {w.email}
-              </a>
-            )}
-            <Link
-              to={`/school/${slug}/admissions${qs}`}
-              className="px-4 py-2 rounded-lg bg-neutral-950 text-white text-xs font-bold hover:bg-neutral-800 transition"
-            >
-              Admissions {w.admission_session || '2026–27'}
-            </Link>
-            {!isSample && (
-              <Link
-                to="/login"
-                className="px-4 py-2 rounded-lg bg-black/35 border border-white/20 text-white text-xs font-bold hover:bg-black/55 transition"
-              >
-                Portal Login
-              </Link>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setMobileMenu(true)}
-            className="md:hidden p-2 rounded-lg bg-white/15 text-white"
-            aria-label="Open menu"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-        </div>
-      </div>
+        <SiteTopBar w={w} slug={slug} qs={qs} pal={pal} />
       )}
 
       {/* 2. Clean White Sticky Navbar */}
@@ -244,7 +190,9 @@ export default function OrchidsThemeView({
           <nav className="hidden md:flex items-center gap-6">
             {nav.map((l) => {
               const active = activePage === l.id;
-              return (
+              return l.id === 'notices' ? (
+                <NavNoticePill key={l.id} to={l.to} id={l.id} label={l.label} active={active} color={pal.s600} />
+              ) : (
                 <Link
                   key={l.id}
                   to={l.to}
@@ -257,15 +205,23 @@ export default function OrchidsThemeView({
             })}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => setMobileMenu(true)}
-            className="md:hidden p-2 -mr-1 shrink-0"
-            style={{ color: pal.s600 }}
-            aria-label="Open menu"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <NavLoginButton
+              to="/login"
+              color={pal.s600}
+              size="sm"
+              className="hidden sm:inline-flex"
+            />
+            <button
+              type="button"
+              onClick={() => setMobileMenu(true)}
+              className="md:hidden p-2 -mr-1 shrink-0"
+              style={{ color: pal.s600 }}
+              aria-label="Open menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -282,6 +238,19 @@ export default function OrchidsThemeView({
               </div>
               <div className="flex flex-col space-y-1">
                 {nav.map((l) => (
+                  l.id === 'notices' ? (
+                    <NavNoticePill
+                      key={l.id}
+                      to={l.to}
+                      id={l.id}
+                      label={l.label}
+                      active={activePage === l.id}
+                      color={pal.s600}
+                      size="sm"
+                      onClick={() => setMobileMenu(false)}
+                      className="self-start mt-1"
+                    />
+                  ) : (
                   <Link
                     key={l.id}
                     to={l.to}
@@ -291,17 +260,26 @@ export default function OrchidsThemeView({
                   >
                     {l.label}
                   </Link>
+                  )
                 ))}
               </div>
             </div>
-            <Link
-              to={`/school/${slug}/admissions${qs}`}
-              onClick={() => setMobileMenu(false)}
-              className="w-full py-2.5 rounded-lg text-center text-white text-xs font-bold"
-              style={{ backgroundColor: pal.s600 }}
-            >
-              {txt(controls, 'btn_admission', 'Admissions')} {w.admission_session}
-            </Link>
+            <div className="space-y-2">
+              <Link
+                to={`/school/${slug}/admissions${qs}`}
+                onClick={() => setMobileMenu(false)}
+                className="block w-full py-2.5 rounded-lg text-center text-white text-xs font-bold"
+                style={{ backgroundColor: pal.s600 }}
+              >
+                {txt(controls, 'btn_admission', 'Admissions')} {admissionSession(w)}
+              </Link>
+              <NavLoginButton
+                to="/login"
+                color={pal.s600}
+                onClick={() => setMobileMenu(false)}
+                className="w-full py-2.5 justify-center"
+              />
+            </div>
           </div>
         </div>
       )}
@@ -370,7 +348,7 @@ export default function OrchidsThemeView({
                         className="px-3 py-0.5 rounded-full bg-white text-xs font-bold border"
                         style={{ color: pal.s600, borderColor: pal.s600 }}
                       >
-                        {w.admission_session || '2026–27'}
+                        {admissionSession(w)}
                       </span>
                     </div>
 
@@ -685,6 +663,22 @@ export default function OrchidsThemeView({
               </div>
             </section>
             )}
+
+            {/* Home gallery + embedded videos — every uploaded item is shown */}
+            {sectionOn(controls, 'site_gallery') && (
+            <section className="max-w-6xl mx-auto px-5 py-12">
+              <GalleryShowcase
+                photos={w.photos}
+                videos={w.videos}
+                pal={pal}
+                accent={pal.s400}
+                brand={w.brand_name}
+                heading="Campus Photo Gallery"
+                videoHeading="Campus Video Gallery"
+                radius={14}
+              />
+            </section>
+            )}
           </>
         )}
 
@@ -693,7 +687,7 @@ export default function OrchidsThemeView({
           <section className="max-w-4xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
               <p className="text-xs font-bold uppercase tracking-wider text-white/80">
-                Session {w.admission_session} · {w.admissions_open ? 'Admissions Open' : 'Closed'}
+                Session {admissionSession(w)} · {w.admissions_open ? 'Admissions Open' : 'Closed'}
               </p>
               <h1 className="text-2xl sm:text-3xl font-black mt-1">{txt(controls, 'online_admission_application', 'Online Admission Application')}</h1>
               {w.classes_offered && <p className="text-xs text-white/85 mt-1">{w.classes_offered}</p>}
@@ -701,7 +695,7 @@ export default function OrchidsThemeView({
 
             {w.admissions_open && sectionOn(controls, 'admission_form') ? (
               <form onSubmit={handleAdmissionInquirySubmit} className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_name', 'Your Name *')}</label>
                     <input
@@ -835,7 +829,7 @@ export default function OrchidsThemeView({
 
         {/* -------- SUBPAGE: NOTICES / UPDATES -------- */}
         {activePage === 'notices' && (
-          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} />
+          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} site={w} />
         )}
 
         {/* -------- SUBPAGE: ABOUT -------- */}
@@ -894,81 +888,9 @@ export default function OrchidsThemeView({
         )}
       </main>
 
-      {/* SLEEK JET-BLACK FOOTER (Orchids Style) */}
+      {/* Footer — same links & labels on every theme */}
       {sectionOn(controls, 'footer') && (
-      <footer className="bg-black text-neutral-300">
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 text-xs">
-          <div className="space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-lg bg-white flex items-center justify-center shrink-0 overflow-hidden">
-                {w.logo_url ? (
-                  <img src={resolveMediaUrl(w.logo_url)} alt={w.brand_name} className="w-full h-full object-contain p-1" />
-                ) : (
-                  <GraduationCap className="w-5 h-5" style={{ color: pal.s600 }} />
-                )}
-              </div>
-              <span className="font-black text-sm text-white uppercase">{w.brand_name}</span>
-            </div>
-            <p className="text-neutral-400 leading-relaxed">{w.tagline || w.board}</p>
-            <div className="space-y-1.5 text-neutral-300">
-              {w.phone && <p className="flex items-center gap-2"><Phone className="w-3.5 h-3.5" /> {w.phone}</p>}
-              {w.email && <p className="flex items-center gap-2"><Mail className="w-3.5 h-3.5" /> {w.email}</p>}
-            </div>
-            <div className="bg-white rounded-xl p-3.5 text-center inline-flex flex-col items-center gap-1 shadow">
-              <Award className="w-5 h-5 text-neutral-900" />
-              <span className="font-black text-xs leading-tight uppercase" style={{ color: pal.s600 }}>
-                {txt(controls, 'footer_badge', 'Award Winning School')}
-              </span>
-            </div>
-          </div>
-
-          <div className="space-y-2.5">
-            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col1_title', 'Quick Links')}</h3>
-            <ul className="space-y-2 text-neutral-400">
-              {nav.map((l) => (
-                <li key={l.id}>
-                  <Link to={l.to} className="hover:text-white">{l.label}</Link>
-                </li>
-              ))}
-              {!isSample && (
-                <li><Link to="/login" className="hover:text-white">{txt(controls, 'footer_login_label', 'Parent & Staff Portal')}</Link></li>
-              )}
-            </ul>
-          </div>
-
-          <div className="space-y-2.5">
-            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col2_title', 'Academic Wings')}</h3>
-            <ul className="space-y-2 text-neutral-400">
-              {(w.programs || []).slice(0, 6).map((p, i) => (
-                <li key={i}>
-                  <Link to={`/school/${slug}/academics${qs}`} className="hover:text-white">
-                    {p.title}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="space-y-3">
-            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col3_title', 'Campus Office')}</h3>
-            {w.address && <p className="text-neutral-400 leading-relaxed">{w.address}</p>}
-            {w.school_hours && <p className="text-neutral-400">{w.school_hours}</p>}
-            {notices.length > 0 && (
-              <div className="pt-2 space-y-1">
-                <p className="font-bold text-white">{txt(controls, 'latest_notice_label', 'Latest Notice')}</p>
-                <p className="text-neutral-400">{notices[0].title}</p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="border-t border-white/15">
-          <div className="max-w-7xl mx-auto px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-neutral-400">
-            <span>© {new Date().getFullYear()} {w.brand_name}. {txt(controls, 'footer_rights', 'All rights reserved.')}</span>
-            <span>{w.board || 'Official School Portal'}</span>
-          </div>
-        </div>
-      </footer>
+        <SiteFooter w={w} slug={slug} qs={qs} pal={pal} waHref={waHref} nav={nav} variant="dark" />
       )}
     </div>
   );

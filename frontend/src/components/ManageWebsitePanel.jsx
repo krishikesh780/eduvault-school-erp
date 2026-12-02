@@ -151,7 +151,18 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
       fd.append('file', file);
       const data = await apiFetch('/media/school-logo', { method: 'POST', body: fd });
       set('logo_url', data.url);
-      toast.success('Logo uploaded');
+      // The logo's dominant colour becomes the website theme automatically.
+      if (data.suggested_theme && data.suggested_theme !== form.theme_color) {
+        set('theme_color', data.suggested_theme);
+        setRefreshKey((k) => k + 1);
+        await apiFetch('/website/me/content', {
+          method: 'PUT',
+          body: JSON.stringify({ theme_color: data.suggested_theme, logo_url: data.url }),
+        });
+        toast.success(`Logo uploaded — theme matched to your brand (${data.suggested_theme}).`);
+      } else {
+        toast.success('Logo uploaded');
+      }
     } catch (err) {
       toast.error(err.message || 'Logo upload failed');
     } finally {

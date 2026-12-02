@@ -2,50 +2,55 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
-  BookOpen,
-  Building2,
   CheckCircle2,
   ChevronLeft,
-  ChevronRight,
   ExternalLink,
   Globe,
   Info,
   Loader2,
   Lock,
   Monitor,
-  Palette,
   Pencil,
-  Phone,
   RefreshCw,
-  RotateCcw,
-  Save,
   Smartphone,
   Sparkles,
   Tablet,
-  Upload,
-  Wand2,
   X,
   Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { apiFetch, resolveMediaUrl } from '../api/client';
+import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import AiWebsitePreviewFrame from '../components/AiWebsitePreviewFrame';
 import BuilderStepBar, { AI_BUILDER_STEPS, MANAGE_STEPS } from '../components/BuilderStepBar';
-import WebsiteGalleryManager from '../components/WebsiteGalleryManager';
-import WebsiteVideoManager from '../components/WebsiteVideoManager';
 import ManageWebsitePanel from '../components/ManageWebsitePanel';
-import { mergeLiveSamples, normalizeSiteTheme, SITE_SAMPLE_THEMES, SITE_THEME_IDS, siteThemeById } from '../lib/siteThemes';
-import { THEME_IMAGE_SLOTS } from '../lib/themeImages';
+import AiChatComposer from '../components/AiChatComposer';
+import { SITE_SAMPLE_THEMES, siteThemeById } from '../lib/siteThemes';
 
-const BOARDS = ['CBSE', 'ICSE', 'IB / Cambridge', 'State Board', 'CBSE + IB'];
+const DEVICES = [
+  { id: 'mobile', icon: Smartphone, label: 'Mobile' },
+  { id: 'tablet', icon: Tablet, label: 'Tablet' },
+  { id: 'desktop', icon: Monitor, label: 'Desktop' },
+];
 
-// Same 4 portfolio samples shown on the Super Admin index page (single source of truth).
-const THEMES = SITE_SAMPLE_THEMES;
+const QUICK_PROMPTS = [
+  'Premium CBSE school with strong board results',
+  'Modern school with STEM, robotics and sports',
+  'Warm, traditional school with 25 years legacy',
+];
+
+const BUILD_STEPS = [
+  { at: 15, label: 'Reading your school details' },
+  { at: 40, label: 'Choosing theme & photos' },
+  { at: 78, label: 'Writing content for every page' },
+  { at: 96, label: 'Checking pages before review' },
+];
+
+const STORAGE_KEY = 'eduvault-ai-builder-v4';
 
 function useIsMobile() {
   const [isMobile, setIsMobile] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches,
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches
   );
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 640px)');
@@ -54,61 +59,6 @@ function useIsMobile() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
   return isMobile;
-}
-
-const TONES = THEMES.map(({ id, label, hex }) => ({ id, label, hex }));
-const VOICE_TONES = ['warm', 'professional', 'premium', 'friendly'];
-const TICKER = [
-  'Header & Navigation',
-  'Hero Section',
-  'About Us',
-  'Academics & Programmes',
-  'Admissions',
-  'Student Gallery',
-  'Parent FAQs',
-  'Contact Details',
-  'Footer',
-];
-const DEVICES = [
-  { id: 'mobile', icon: Smartphone, label: 'Mobile' },
-  { id: 'tablet', icon: Tablet, label: 'Tablet' },
-  { id: 'desktop', icon: Monitor, label: 'Desktop' },
-];
-const STORAGE_KEY = 'eduvault-ai-builder-v3';
-
-const DEFAULT_FORM = {
-  one_liner: '',
-  preset: 'cbse',
-  school_name: '',
-  brand_name: '',
-  principal_name: '',
-  tagline: '',
-  address: '',
-  city: '',
-  board: '',
-  classes: '',
-  subjects: '',
-  phone: '',
-  email: '',
-  logo_url: '',
-  theme: 'emerald',
-  language: 'English',
-  tone: 'warm',
-};
-
-const REWRITE_PATHS = {
-  tagline: 'tagline',
-  hero_title: 'hero_title',
-  hero_subtitle: 'hero_subtitle',
-  about_title: 'about.title',
-  about_description: 'about.description',
-  principal_message: 'about.principal_message',
-  admission_notice: 'admissions.admission_notice',
-  footer_note: 'footer.note',
-};
-
-function readTextAt(draft, path) {
-  return path.split('.').reduce((acc, key) => (acc && acc[key] != null ? acc[key] : ''), draft) || '';
 }
 
 export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
@@ -120,39 +70,37 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
   const [state, setState] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [rewriting, setRewriting] = useState('');
-  const [savingDraft, setSavingDraft] = useState(false);
-  const [step, setStep] = useState('theme'); // 'theme' | 'details' | 1 | 'ready' | 2 | 3
+  const [step, setStep] = useState('chat'); // chat | building | review | done
   const [manageStep, setManageStep] = useState('theme');
   const [progress, setProgress] = useState(0);
   const [draft, setDraft] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [device, setDevice] = useState('desktop');
-  const [tickerIdx, setTickerIdx] = useState(0);
-  const [form, setForm] = useState(DEFAULT_FORM);
-  const [samples, setSamples] = useState(SITE_SAMPLE_THEMES);
-  const [sampleSlug, setSampleSlug] = useState('');
-  const [themeImages, setThemeImages] = useState({});
-  const [website, setWebsite] = useState(null);
-  const [uploadingSlot, setUploadingSlot] = useState('');
+  const [messages, setMessages] = useState([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [requesting, setRequesting] = useState(false);
-  const logoRef = useRef(null);
+  // Logo drives the brand colour: uploaded logo → suggested theme is used for the build.
+  const [logo, setLogo] = useState({ url: '', theme: '' });
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [logoSkipped, setLogoSkipped] = useState(false);
   const restoredRef = useRef(false);
 
-  const set = (key, val) => setForm((prev) => ({ ...prev, [key]: val }));
   const setTab = (next) => setSearchParams({ tab: next }, { replace: true });
 
-  async function loadPreviewToken() {
-    try {
-      const res = await apiFetch('/website/ai/builder/preview-token');
-      if (res?.preview_url) setPreviewUrl(res.preview_url);
-      return res?.preview_url || '';
-    } catch {
-      return '';
-    }
-  }
+  const prefill = state?.prefill || {};
+
+  const knownDetails = useMemo(
+    () =>
+      [
+        { label: 'School', value: prefill.school_name },
+        { label: 'Board', value: (prefill.board || '').replace(/\s*Affiliated$/i, '') },
+        { label: 'City', value: prefill.city },
+        { label: 'Principal', value: prefill.principal_name },
+        { label: 'Phone', value: prefill.phone },
+        { label: 'Email', value: prefill.email },
+      ].filter((k) => k.value),
+    [prefill.board, prefill.city, prefill.email, prefill.phone, prefill.principal_name, prefill.school_name]
+  );
 
   function readSession() {
     if (restoredRef.current) return null;
@@ -167,48 +115,27 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
     }
   }
 
+  async function loadPreviewToken() {
+    try {
+      const res = await apiFetch('/website/ai/builder/preview-token');
+      if (res?.preview_url) setPreviewUrl(res.preview_url);
+      return res?.preview_url || '';
+    } catch {
+      return '';
+    }
+  }
+
   async function load() {
     try {
-      const [res, sampleRes] = await Promise.all([
-        apiFetch('/website/ai/builder'),
-        apiFetch('/public/website-samples').catch(() => null),
-      ]);
-      apiFetch('/website/me')
-        .then((me) => {
-          setWebsite(me || null);
-          setThemeImages(me?.theme_images && typeof me.theme_images === 'object' ? me.theme_images : {});
-        })
-        .catch(() => {});
-      const live = sampleRes?.samples?.length ? mergeLiveSamples(sampleRes.samples) : SITE_SAMPLE_THEMES;
-      if (sampleRes?.samples?.length) setSamples(live);
-      const liveThemeIds = live.map((t) => t.id);
-      if (sampleRes?.preview_slug) setSampleSlug(sampleRes.preview_slug);
+      const res = await apiFetch('/website/ai/builder');
       setState(res);
       const saved = readSession();
-      const p = res?.prefill || {};
-      const preview = res?.preview || {};
-      setForm((prev) => ({
-        ...prev,
-        ...(saved?.form || {}),
-        school_name: p.school_name || saved?.form?.school_name || preview.brand_name || school?.school_name || '',
-        brand_name: p.brand_name || saved?.form?.brand_name || preview.brand_name || '',
-        principal_name: p.principal_name || saved?.form?.principal_name || '',
-        tagline: p.tagline || saved?.form?.tagline || preview.tagline || '',
-        city: p.city || saved?.form?.city || preview.contact?.city || school?.city || '',
-        board: (p.board || saved?.form?.board || preview.board || '').replace(/\s*Affiliated$/i, '').trim(),
-        phone: p.phone || saved?.form?.phone || preview.contact?.phone || school?.phone || '',
-        email: p.email || saved?.form?.email || preview.contact?.email || school?.email || '',
-        address: p.address || saved?.form?.address || preview.contact?.address || '',
-        classes: p.classes || saved?.form?.classes || preview.academics?.classes_offered || '',
-        logo_url: p.logo_url || saved?.form?.logo_url || res?.brief?.logo_url || '',
-        theme: normalizeSiteTheme(p.theme || saved?.form?.theme || preview.theme || '', liveThemeIds),
-      }));
-      if (preview) setDraft((prev) => saved?.draft || prev || preview);
-      if (res?.is_locked) setStep(res?.preview ? 'review' : 'theme');
-      else if (saved?.step === 2 && saved?.draft) setStep('review');
-      else if (res?.status === 'draft' && res?.preview) setStep('review');
-      else if (saved?.step === 'content') setStep('content');
-      if ((res?.status === 'draft' || saved?.draft) && res?.site_path) loadPreviewToken();
+      if (saved?.messages?.length) setMessages(saved.messages);
+      const preview = res?.preview || null;
+      if (preview) setDraft(preview);
+      // Build with AI always opens the chat first — a draft just offers "review".
+      setStep(res?.is_locked ? 'done' : 'chat');
+      if ((res?.status === 'draft' || res?.is_locked) && res?.site_path) loadPreviewToken();
     } catch (err) {
       toast.error(err.message || 'Could not load AI builder');
     } finally {
@@ -217,224 +144,127 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
   }
 
   useEffect(() => {
-    if (school?.role === 'super_admin') return;
+    if (school?.role === 'super_admin') return undefined;
     load();
-  }, [school?.role]);
+  }, [school?.id, school?.role]);
 
   useEffect(() => {
-    if (step !== 1) return undefined;
-    const timer = setInterval(() => setTickerIdx((i) => (i + 1) % TICKER.length), 700);
-    return () => clearInterval(timer);
-  }, [step]);
-
-  useEffect(() => {
-    if (step !== 1) return undefined;
-    setProgress(5);
+    if (!busy) return undefined;
+    setProgress(4);
     const timer = setInterval(() => {
-      setProgress((p) => (p >= 92 ? 92 : Math.min(92, p + Math.max(1, Math.round((92 - p) / 9)))));
-    }, 650);
+      setProgress((p) => (p >= 94 ? 94 : Math.min(94, p + Math.max(1, Math.round((94 - p) / 8)))));
+    }, 550);
     return () => clearInterval(timer);
-  }, [step]);
+  }, [busy]);
 
   useEffect(() => {
-    if (!draft || step !== 'review') return undefined;
-    const timer = setTimeout(() => {
-      apiFetch('/website/ai/builder/draft', {
-        method: 'POST',
-        body: JSON.stringify({ generated: draft, brief: state?.brief }),
-      })
-        .then((res) => res?.state && setState((prev) => ({ ...(prev || {}), ...res.state })))
-        .catch(() => {});
-      try {
-        sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ step, draft, form }));
-      } catch {
-        /* ignore */
-      }
-    }, 1500);
-    return () => clearTimeout(timer);
-  }, [draft, step]);
+    try {
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ messages }));
+    } catch {
+      /* ignore */
+    }
+  }, [messages]);
 
   const remaining = state?.remaining ?? 0;
   const limit = state?.daily_limit ?? 3;
   const blocked = !state?.enabled || state?.is_locked || remaining <= 0;
-  const completeness = state?.completeness ?? 0;
-  const missing = state?.missing || [];
-  const rewritesLeft = state?.rewrites_left ?? 0;
+  // AI always asks for the logo first; its colour decides the website theme.
+  const askLogo = !logoSkipped && !logo.theme;
+  const showLogoCard = !logoSkipped;
 
-  // Themes enabled by Super Admin in the Module Catalog.
-  const allowedThemeIds = useMemo(
-    () =>
-      Array.isArray(state?.themes) && state.themes.length
-        ? state.themes
-        : samples.length
-          ? samples.map((s) => s.id)
-          : SITE_THEME_IDS,
-    [state?.themes, samples]
-  );
-  const visibleSamples = useMemo(
-    () => samples.filter((s) => allowedThemeIds.includes(s.id)),
-    [samples, allowedThemeIds]
-  );
+  async function handleUseExistingLogo() {
+    const url = logo.url || prefill.logo_url;
+    if (!url) return;
+    setLogoBusy(true);
+    try {
+      const data = await apiFetch('/website/logo-theme', {
+        method: 'POST',
+        body: JSON.stringify({ url }),
+      });
+      setLogo({ url: data.logo_url || url, theme: data.theme || '' });
+      toast.success(`Brand colour detected — ${data.theme} theme selected.`);
+    } catch (err) {
+      toast.error(err.message || 'Could not read the logo colours');
+    } finally {
+      setLogoBusy(false);
+    }
+  }
 
-  useEffect(() => {
-    if (!form.theme) return;
-    if (!allowedThemeIds.includes(form.theme)) set('theme', allowedThemeIds[0]);
-  }, [allowedThemeIds.join(','), form.theme]);
-
-  const themeHex = useMemo(() => {
-    const key = draft?.theme || form.theme;
-    return (
-      TONES.find((t) => t.id === key)?.hex ||
-      samples.find((s) => s.id === key)?.hex ||
-      '#1e3a8a'
-    );
-  }, [draft?.theme, form.theme, samples]);
-
-  async function handleLogo(file) {
+  async function handleLogoUpload(file) {
     if (!file) return;
-    setUploading(true);
+    setLogoBusy(true);
     try {
       const fd = new FormData();
       fd.append('file', file);
       const data = await apiFetch('/media/school-logo', { method: 'POST', body: fd });
-      set('logo_url', data.url);
-      toast.success('Logo uploaded');
+      setLogo({ url: data.url, theme: data.suggested_theme || '' });
+      if (data.suggested_theme) {
+        toast.success(`Logo added — your website will use the ${data.suggested_theme} brand theme.`);
+        // Keep the live site colour in sync too (also used by the Manage tab).
+        apiFetch('/website/me/content', {
+          method: 'PUT',
+          body: JSON.stringify({ theme_color: data.suggested_theme, logo_url: data.url }),
+        }).catch(() => {});
+      } else {
+        toast.success('Logo added');
+      }
     } catch (err) {
       toast.error(err.message || 'Logo upload failed');
     } finally {
-      setUploading(false);
+      setLogoBusy(false);
     }
   }
 
-  function payloadFromForm() {
-    const payload = {};
-    Object.entries(form).forEach(([k, v]) => {
-      if (typeof v === 'string' && v.trim()) payload[k] = v.trim();
-    });
-    return payload;
-  }
-
-  async function handleGenerate() {
-    if (!form.school_name.trim()) {
-      toast.error('School name is required');
-      return;
-    }
+  async function handleSend(message) {
+    if (busy || blocked) return;
+    const nextMessages = [...messages, { from: 'user', text: message }];
+    setMessages(nextMessages);
     setBusy(true);
-    setStep(1);
-    setTickerIdx(0);
-    setProgress(5);
     try {
       const res = await apiFetch('/website/ai/builder/quick-generate', {
         method: 'POST',
-        body: JSON.stringify(payloadFromForm()),
+        body: JSON.stringify({
+          one_liner: nextMessages.map((m) => m.text).join(' ').slice(0, 900),
+          // A logo-derived theme is authoritative; otherwise AI picks the theme.
+          auto_theme: !logo.theme,
+          theme: logo.theme || '',
+          tone: state?.tone || 'warm',
+          language: state?.language || 'English',
+          logo_url: logo.url || prefill.logo_url || '',
+          school_name: prefill.school_name || school?.school_name || '',
+          principal_name: prefill.principal_name || '',
+          board: prefill.board || '',
+          city: prefill.city || '',
+          phone: prefill.phone || '',
+          email: prefill.email || '',
+          address: prefill.address || '',
+          classes: prefill.classes || '',
+        }),
       });
       setState(res.state);
       setDraft(res.state?.preview || null);
       setProgress(100);
       await loadPreviewToken();
-      await new Promise((r) => setTimeout(r, 600));
+      setMessages((prev) => [
+        ...prev,
+        { from: 'ai', text: 'Your website is ready. You can review it and finally publish your site.' },
+      ]);
+      await new Promise((r) => setTimeout(r, 500));
       setStep('review');
       toast.success('Website ready — review and publish.');
     } catch (err) {
-      setStep('content');
-      toast.error(err.message || 'AI generation failed');
-      load();
+      setStep('chat');
+      const raw = err.message || '';
+      const friendly =
+        /401|api key/i.test(raw)
+          ? 'The AI provider key is not valid right now. Please contact EduVault support.'
+          : raw.length > 140
+            ? `${raw.slice(0, 140)}…`
+            : raw || 'Please try again.';
+      setMessages((prev) => [...prev, { from: 'ai', text: `I could not finish that build. ${friendly}` }]);
+      toast.error('AI generation failed');
     } finally {
       setBusy(false);
-    }
-  }
-
-  useEffect(() => {
-    if (tab !== 'ai' || loading) return undefined;
-    // Keep theme images + gallery in sync when coming back from My Website.
-    apiFetch('/website/me')
-      .then((me) => {
-        if (!me) return;
-        setWebsite(me);
-        setThemeImages(me.theme_images && typeof me.theme_images === 'object' ? me.theme_images : {});
-      })
-      .catch(() => {});
-    return undefined;
-  }, [tab]);
-
-  async function persistThemeSelection(themeId) {
-    try {
-      await apiFetch('/website/me/content', {
-        method: 'PUT',
-        body: JSON.stringify({ theme_color: themeId }),
-      });
-    } catch {
-      /* theme is also sent with the AI generate payload */
-    }
-  }
-
-  async function handleRequestUnlock() {
-    setRequesting(true);
-    try {
-      const res = await apiFetch('/website/ai/builder/request-unlock', {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-      if (res?.state) setState((prev) => ({ ...(prev || {}), ...res.state }));
-      setNotifOpen(false);
-      toast.success(res?.message || 'Unlock requested');
-    } catch (err) {
-      toast.error(err.message || 'Could not send the request');
-    } finally {
-      setRequesting(false);
-    }
-  }
-
-  async function handleSlotUpload(key, file) {
-    if (!file) return;
-    setUploadingSlot(key);
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const media = await apiFetch('/media/website-image', { method: 'POST', body: fd });
-      const next = { ...themeImages, [key]: media.url };
-      setThemeImages(next);
-      await apiFetch('/website/me/images', {
-        method: 'PUT',
-        body: JSON.stringify({ theme_images: next }),
-      });
-      toast.success('Image updated');
-    } catch (err) {
-      toast.error(err.message || 'Image upload failed');
-    } finally {
-      setUploadingSlot('');
-    }
-  }
-
-  async function handleSlotReset(key) {
-    const next = { ...themeImages };
-    delete next[key];
-    setThemeImages(next);
-    try {
-      await apiFetch('/website/me/images', {
-        method: 'PUT',
-        body: JSON.stringify({ theme_images: next }),
-      });
-      toast.success('Image reset');
-    } catch (err) {
-      toast.error(err.message || 'Could not reset image');
-    }
-  }
-
-  async function saveDraft(silent = false) {
-    if (!draft) return;
-    setSavingDraft(true);
-    try {
-      const res = await apiFetch('/website/ai/builder/draft', {
-        method: 'POST',
-        body: JSON.stringify({ generated: draft, brief: state?.brief }),
-      });
-      if (res?.state) setState((prev) => ({ ...(prev || {}), ...res.state }));
-      if (!silent) toast.success('Draft saved');
-    } catch (err) {
-      if (!silent) toast.error(err.message || 'Could not save draft');
-    } finally {
-      setSavingDraft(false);
     }
   }
 
@@ -463,12 +293,7 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
       });
       setState(res.state);
       setDraft(res.state?.preview || draft);
-      setStep(3);
-      try {
-        sessionStorage.removeItem(STORAGE_KEY);
-      } catch {
-        /* ignore */
-      }
+      setStep('done');
       toast.success('Website published.');
     } catch (err) {
       toast.error(err.message || 'Publish failed');
@@ -477,57 +302,48 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
     }
   }
 
-  async function handleRewrite(section) {
-    if (!draft) return;
-    const path = REWRITE_PATHS[section];
-    const currentText = readTextAt(draft, path);
-    if (!currentText.trim()) {
-      toast.error('Add text first, then let AI polish it.');
-      return;
-    }
-    setRewriting(section);
+  async function handleRequestUnlock() {
+    setRequesting(true);
     try {
-      const res = await apiFetch('/website/ai/builder/rewrite-section', {
+      const res = await apiFetch('/website/ai/builder/request-unlock', {
         method: 'POST',
-        body: JSON.stringify({ section, text: currentText, tone: form.tone }),
+        body: JSON.stringify({}),
       });
-      patch(path, res.value);
-      if (res.state) setState((prev) => ({ ...(prev || {}), ...res.state }));
-      toast.success('Rewritten');
+      if (res?.state) setState((prev) => ({ ...(prev || {}), ...res.state }));
+      setNotifOpen(false);
+      toast.success(res?.message || 'Unlock requested');
     } catch (err) {
-      toast.error(err.message || 'Rewrite failed');
+      toast.error(err.message || 'Could not send the request');
     } finally {
-      setRewriting('');
+      setRequesting(false);
     }
   }
 
   const isMobile = useIsMobile();
+  const themeId = draft?.theme;
+  const tone = useMemo(() => siteThemeById(themeId) || SITE_SAMPLE_THEMES[0], [themeId]);
 
-  const patch = (path, value) =>
-    setDraft((prev) => {
-      if (!prev) return prev;
-      const next = {
-        ...prev,
-        about: { ...prev.about },
-        academics: { ...prev.academics },
-        admissions: { ...prev.admissions },
-        contact: { ...prev.contact },
-        footer: { ...prev.footer },
-      };
-      if (path.includes('.')) {
-        const [a, b] = path.split('.');
-        next[a][b] = value;
-      } else {
-        next[path] = value;
-      }
-      return next;
-    });
+  const stepBarStep =
+    tab === 'manage'
+      ? manageStep
+      : step === 'review' || step === 'done'
+        ? 'review'
+        : busy
+          ? 'content'
+          : 'chat';
 
   if (school?.role === 'super_admin') {
     return (
-      <div className="p-6 text-sm text-slate-600">
-        This builder is for school accounts. Manage limits in{' '}
-        <Link className="text-brand-700 font-semibold" to="/admin/ai-studio">AI Studio</Link>.
+      <div className="p-6 max-w-lg text-sm text-slate-600 space-y-2">
+        <p className="font-semibold text-slate-900">Same AI builder, per school</p>
+        <p>
+          Open a school in{' '}
+          <Link className="text-brand-700 font-semibold" to="/admin/clients">
+            Clients
+          </Link>{' '}
+          and use <span className="font-semibold">Build with AI</span> — it runs the exact same chat flow and API the
+          school sees.
+        </p>
       </div>
     );
   }
@@ -535,14 +351,12 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
   if (loading) return <div className="p-8 text-sm text-slate-500">Loading your website...</div>;
 
   return (
-    <div className="p-3 sm:p-5 max-w-7xl mx-auto space-y-3 pb-24">
+    <div className="p-3 sm:p-5 max-w-6xl mx-auto space-y-3 pb-10">
       <div className="rounded-2xl bg-gradient-to-r from-[#111C3A] via-[#1E3A8A] to-[#7C2D12] text-white p-3 sm:p-4 shadow-lg">
-        {/* Row 1: title · tabs · status */}
         <div className="flex items-center gap-2">
           <h1 className="min-w-0 flex items-center gap-1.5 text-sm sm:text-lg font-black tracking-tight">
             <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-amber-300 shrink-0" />
-            <span className="hidden sm:inline truncate">AI Website Builder</span>
-            <span className="sm:hidden truncate">AI Builder</span>
+            <span className="truncate">AI Website Builder</span>
           </h1>
 
           <div className="ml-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -555,12 +369,7 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
                   key={id}
                   type="button"
                   onClick={() => setTab(id)}
-                  aria-label={label}
-                  title={
-                    id === 'ai'
-                      ? 'AI writes a new website for you (uses an AI build, locks after publishing)'
-                      : 'Edit your existing website yourself (no AI credits, never locks)'
-                  }
+                  title={id === 'ai' ? 'Chat with AI and build a new website' : 'Edit your live website yourself'}
                   className={`inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-bold px-2 sm:px-3 py-1.5 rounded-full transition ${
                     tab === id ? 'bg-white text-[#1E3A8A]' : 'text-white/70 hover:text-white'
                   }`}
@@ -584,12 +393,10 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
                   type="button"
                   onClick={() => setNotifOpen((v) => !v)}
                   aria-label="Website locked"
-                  className="relative inline-flex items-center gap-1 rounded-full bg-amber-400/15 border border-amber-300/40 px-2 py-1.5 text-[10px] font-bold text-amber-200 hover:bg-amber-400/25"
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 border border-amber-300/40 px-2 py-1.5 text-[10px] font-bold text-amber-200 hover:bg-amber-400/25"
                 >
                   <Lock className="w-3 h-3" />
-                  <span className="sm:hidden">{state?.unlock_requested_at ? 'Sent' : 'Lock'}</span>
                   <span className="hidden sm:inline">{state?.unlock_requested_at ? 'Requested' : 'Locked'}</span>
-                  <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-300 animate-pulse" />
                 </button>
 
                 {notifOpen && (
@@ -632,7 +439,10 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
                       )}
                       <button
                         type="button"
-                        onClick={() => { setNotifOpen(false); setTab('manage'); }}
+                        onClick={() => {
+                          setNotifOpen(false);
+                          setTab('manage');
+                        }}
                         className="mt-1.5 w-full text-[10px] font-bold text-slate-500 hover:text-slate-800"
                       >
                         Edit details in My Website
@@ -658,18 +468,15 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
           </div>
         </div>
 
-        {/* Row 2: steps — worded per tab so the two flows stay distinguishable */}
         <BuilderStepBar
-          step={tab === 'ai' ? step : manageStep}
+          step={stepBarStep}
           steps={tab === 'ai' ? AI_BUILDER_STEPS : MANAGE_STEPS}
           lockReview={tab === 'ai' && !draft}
+          allDone={tab === 'ai' && step === 'done'}
           onNavigate={(id) => {
-            if (tab === 'ai') {
-              if (id === 'review' && !draft) return;
-              setStep(id);
-            } else {
-              setManageStep(id);
-            }
+            if (tab === 'manage') return setManageStep(id);
+            if (id === 'chat' && !state?.is_locked) return setStep('chat');
+            if (id === 'review' && draft) return setStep('review');
           }}
         />
       </div>
@@ -682,473 +489,222 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
       )}
 
       {tab === 'manage' ? (
-        <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-[11px] leading-relaxed text-slate-600 flex items-start gap-2">
-          <Pencil className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-500" />
-          <p>
-            <span className="font-black text-slate-900">My Website — you edit it yourself.</span>{' '}
-            Change the design, photos and text of your existing website. Saves instantly, publish
-            whenever you want. No AI credits are used and nothing gets locked.
+        <ManageWebsitePanel step={manageStep} onStepChange={setManageStep} onBuildWithAi={() => setTab('ai')} />
+      ) : step === 'done' ? (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-5 sm:p-6 text-center space-y-3">
+          <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
+          <h2 className="text-lg font-black text-emerald-900">Your website is live</h2>
+          <p className="text-xs text-emerald-800 max-w-md mx-auto">
+            AI has built and published your website. Need changes? Edit anytime in My Website, or ask AI for a fresh
+            version.
           </p>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {state?.site_path && (
+              <a
+                href={state.site_path}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
+              >
+                <ExternalLink className="w-3.5 h-3.5" /> View website
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setTab('manage')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-emerald-300 text-emerald-800 text-xs font-bold"
+            >
+              <Pencil className="w-3.5 h-3.5" /> Edit details
+            </button>
+            {state?.is_locked ? (
+              <button
+                type="button"
+                onClick={handleRequestUnlock}
+                disabled={requesting || Boolean(state?.unlock_requested_at)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1E3A8A] text-white text-xs font-bold hover:bg-[#172f6d] disabled:opacity-60"
+              >
+                {requesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                {state?.unlock_requested_at ? 'Unlock requested' : 'Build again with AI'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setStep('chat')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1E3A8A] text-white text-xs font-bold hover:bg-[#172f6d]"
+              >
+                <Sparkles className="w-3.5 h-3.5" /> Build again with AI
+              </button>
+            )}
+          </div>
+          {state?.is_locked && (
+            <p className="text-[10px] text-emerald-800/80 max-w-sm mx-auto">
+              {state?.unlock_requested_at
+                ? 'Your request is with EduVault support.'
+                : 'The AI builder locks after publishing to protect your live site. Tap “Build again with AI” to ask support to reopen it.'}
+            </p>
+          )}
         </div>
-      ) : (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] leading-relaxed text-amber-900 flex items-start gap-2">
-          <Sparkles className="w-3.5 h-3.5 mt-0.5 shrink-0 text-amber-600" />
-          <p>
-            <span className="font-black">Build with AI — the AI writes a brand-new website.</span>{' '}
-            Pick a theme, give your school details and the AI writes every section and builds a new
-            draft. Uses 1 AI build and the builder locks after you publish; use{' '}
-            <span className="font-bold">My Website</span> for small edits later.
-          </p>
-        </div>
-      )}
-
-      {tab === 'manage' ? (
-        <ManageWebsitePanel
-          step={manageStep}
-          onStepChange={setManageStep}
-          onBuildWithAi={() => setTab('ai')}
-        />
-      ) : step === 'theme' ? (
-        <ThemeStep
-          theme={form.theme}
-          samples={visibleSamples}
-          previewSlug={sampleSlug}
-          compact={isMobile}
-          onTheme={(id) => { set('theme', id); persistThemeSelection(id); }}
-          onNext={() => setStep('images')}
-          onManual={() => setTab('manage')}
-          isLocked={state?.is_locked}
-        />
-      ) : step === 'images' ? (
-        <ImagesStep
-          themeImages={themeImages}
-          onUpload={handleSlotUpload}
-          onReset={handleSlotReset}
-          uploadingSlot={uploadingSlot}
-          website={website}
-          onWebsite={(next) => next && setWebsite(next)}
-          onNext={() => setStep('content')}
-          onBack={() => setStep('theme')}
-        />
-      ) : step === 'content' ? (
-        <ContentStep
-          form={form}
-          set={set}
-          sample={siteThemeById(form.theme, samples)}
-          blocked={blocked}
-          busy={busy}
-          isLocked={state?.is_locked}
-          remaining={remaining}
-          limit={limit}
-          onGenerate={handleGenerate}
-          onBack={() => setStep('images')}
-          onRequestUnlock={handleRequestUnlock}
-          unlockRequested={Boolean(state?.unlock_requested_at)}
-          requesting={requesting}
-        />
-      ) : step === 1 ? (
-        <GeneratingPanel tickerIdx={tickerIdx} progress={progress} theme={form.theme} schoolName={form.school_name} />
-      ) : (
+      ) : step === 'review' ? (
         <ReviewStep
-          draft={draft}
           previewUrl={previewUrl}
           device={device}
           setDevice={setDevice}
           busy={busy}
-          theme={form.theme}
+          tone={tone}
           compact={isMobile}
+          themeLabel={tone?.label}
           onPublish={handlePublish}
-          onBack={() => setStep('content')}
-          onEditContent={() => { setTab('manage'); setManageStep('content'); }}
+          onBack={() => setStep('chat')}
           onRefreshPreview={loadPreviewToken}
+          onEditContent={() => {
+            setTab('manage');
+            setManageStep('content');
+          }}
         />
+      ) : (
+        <div className="space-y-2">
+          {draft && !busy && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <p className="min-w-0 text-[11px] font-semibold text-emerald-900 truncate">
+                {state?.status === 'submitted'
+                  ? 'This website is already published.'
+                  : 'A website draft is ready for you.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setStep('review')}
+                className="ml-auto shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700"
+              >
+                Review &amp; publish <ArrowRight className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+          <AiChatComposer
+            schoolName={prefill.school_name || school?.school_name}
+            known={knownDetails}
+            messages={messages}
+            busy={busy}
+            disabled={blocked || askLogo}
+            disabledNote={
+              askLogo
+                ? 'Upload your logo above (or tap Skip) to continue.'
+                : state?.is_locked
+                  ? 'Website is locked after publishing. Request an unlock to build again with AI.'
+                  : !state?.enabled
+                    ? 'AI builder is not available right now.'
+                    : 'Daily AI limit reached. Try again tomorrow.'
+            }
+            quickPrompts={askLogo ? [] : QUICK_PROMPTS}
+            progress={progress}
+            buildSteps={BUILD_STEPS}
+            askLogo={askLogo}
+            showLogoCard={showLogoCard}
+            logo={{ url: logo.url || prefill.logo_url || '', theme: logo.theme }}
+            logoBusy={logoBusy}
+            onLogoUpload={handleLogoUpload}
+            onUseExistingLogo={handleUseExistingLogo}
+            onSkipLogo={() => setLogoSkipped(true)}
+            onSend={handleSend}
+          />
+        </div>
       )}
     </div>
   );
 }
 
-function GeneratingPanel({ tickerIdx, progress = 0, theme = 'royal', schoolName = '' }) {
-  const tone = THEMES.find((t) => t.id === theme) || THEMES[0];
-  const pct = Math.min(100, Math.max(0, Math.round(progress)));
-  return (
-    <div className="rounded-3xl border border-slate-200 bg-white overflow-hidden">
-      <div
-        className="min-h-[62vh] flex flex-col items-center justify-center text-center px-6 py-14"
-        style={{ background: `linear-gradient(160deg, ${tone.hex}14, #ffffff 55%)` }}
-      >
-        <span
-          className="w-16 h-16 rounded-2xl flex items-center justify-center text-white shadow-lg"
-          style={{ backgroundColor: tone.hex }}
-        >
-          <Sparkles className="w-7 h-7" />
-        </span>
-        <h2 className="mt-5 text-xl sm:text-2xl font-black text-slate-900">
-          Building your website…
-        </h2>
-        <p className="mt-1.5 text-xs text-slate-500 max-w-md">
-          {tone.label} theme · every page is being written and filled with{' '}
-          {schoolName || 'your school'} details. Please keep this tab open — usually 20–40 seconds.
-        </p>
-
-        <div className="mt-7 w-full max-w-md">
-          <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 mb-1.5">
-            <span>Generating all pages</span>
-            <span className="tabular-nums text-slate-900 text-sm font-black">{pct}%</span>
-          </div>
-          <div className="w-full h-2.5 rounded-full bg-slate-200/80 overflow-hidden">
-            <div
-              className="h-full rounded-full transition-all duration-500 ease-out"
-              style={{ width: `${pct}%`, backgroundColor: tone.hex }}
-            />
-          </div>
-          <div className="mt-2 flex justify-between text-[9px] font-semibold text-slate-400 tabular-nums">
-            {[0, 25, 50, 75, 100].map((n) => (
-              <span key={n} className={pct >= n ? 'text-slate-600' : ''}>{n}%</span>
-            ))}
-          </div>
-        </div>
-
-        <p className="mt-4 text-[11px] font-semibold text-slate-500">
-          {TICKER[tickerIdx] || TICKER[TICKER.length - 1]} …
-        </p>
-      </div>
-    </div>
-  );
-}
-
-function ThemeStep({ theme, samples, previewSlug, onTheme, onNext, onManual, isLocked, compact = false }) {
-  const list = samples?.length ? samples : SITE_SAMPLE_THEMES;
-  const idx = Math.max(0, list.findIndex((t) => t.id === theme));
-  const active = list[idx] || list[0];
-  const slug = previewSlug || 'delhi-public-international-academy';
-  const previewSrc = `/school/${slug}?preview_theme=${encodeURIComponent(active.id)}`;
-  const move = (delta) => onTheme(list[(idx + delta + list.length) % list.length].id);
-
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-      <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-3">
-        <h2 className="text-xs sm:text-sm font-black text-slate-900">AI Step 1 · Pick the theme AI starts from</h2>
-        <span className="text-[10px] sm:text-[11px] font-black text-slate-500 tabular-nums">{idx + 1} / {list.length}</span>
-      </div>
-
-      <div className="p-2 sm:p-3">
-        <AiWebsitePreviewFrame
-          src={previewSrc}
-          device={compact ? 'mobile' : 'desktop'}
-          height={compact ? 720 : 640}
-          title={`${active.label} preview`}
-        />
-      </div>
-
-      <div className="px-2 sm:px-3 pb-3 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => move(-1)}
-          aria-label="Previous design"
-          className="w-10 h-10 shrink-0 rounded-full border border-slate-300 bg-white text-slate-700 flex items-center justify-center hover:bg-slate-50 active:scale-95 transition"
-        >
-          <ChevronLeft className="w-4 h-4" />
-        </button>
-        <div className="flex-1 flex items-center justify-center gap-1.5 min-w-0">
-          <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: active.hex }} />
-          <span className="text-xs sm:text-sm font-black text-slate-900 truncate">{active.label}</span>
-          <span className="hidden sm:inline text-[10px] font-bold text-slate-500 truncate">{active.tag}</span>
-        </div>
-        <button
-          type="button"
-          onClick={() => move(1)}
-          aria-label="Next design"
-          className="w-10 h-10 shrink-0 rounded-full border border-slate-300 bg-white text-slate-700 flex items-center justify-center hover:bg-slate-50 active:scale-95 transition"
-        >
-          <ChevronRight className="w-4 h-4" />
-        </button>
-      </div>
-
-      <div className="flex items-center justify-center gap-1.5 pb-3">
-        {list.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => onTheme(t.id)}
-            aria-label={t.label}
-            className={`h-1.5 rounded-full transition-all ${t.id === active.id ? 'w-6 bg-slate-900' : 'w-1.5 bg-slate-300 hover:bg-slate-400'}`}
-          />
-        ))}
-      </div>
-
-      <div className="px-3 sm:px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onManual}
-          className="text-[11px] font-bold text-slate-600 hover:text-slate-900"
-        >
-          Edit manually
-        </button>
-        <button
-          type="button"
-          onClick={onNext}
-          className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black hover:bg-slate-800"
-        >
-          Next <ArrowRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function ImagesStep({ themeImages, onUpload, onReset, uploadingSlot, onNext, onBack, website, onWebsite }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-      <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200">
-        <h2 className="text-xs sm:text-sm font-black text-slate-900">AI Step 2 · Photos the new site will use</h2>
-      </div>
-
-      <div className="p-2 sm:p-3 grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
-        {THEME_IMAGE_SLOTS.map((slot) => {
-          const custom = themeImages[slot.key] || '';
-          const busy = uploadingSlot === slot.key;
-          return (
-            <div key={slot.key} className="rounded-xl border border-slate-200 overflow-hidden">
-              <div className="relative aspect-[16/9] bg-slate-100">
-                <img
-                  src={custom ? resolveMediaUrl(custom) : slot.defaultUrl}
-                  alt={slot.label}
-                  className="w-full h-full object-cover"
-                />
-                {custom && (
-                  <button
-                    type="button"
-                    onClick={() => onReset(slot.key)}
-                    className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-white/95 text-rose-600 text-[10px] font-bold shadow-sm"
-                  >
-                    Reset
-                  </button>
-                )}
-              </div>
-              <div className="p-2 space-y-1.5">
-                <div className="text-[10px] font-bold text-slate-700 truncate">{slot.label}</div>
-                <label className={`inline-flex items-center justify-center gap-1 w-full px-2 py-1.5 rounded-lg bg-brand-600 text-white text-[10px] font-bold cursor-pointer hover:bg-brand-700 ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
-                  {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
-                  {custom ? 'Change' : 'Upload'}
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      onUpload(slot.key, e.target.files?.[0]);
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="px-2 sm:px-3 pb-3">
-        <WebsiteGalleryManager
-          website={website}
-          onChange={(photos, saved) => onWebsite?.(saved)}
-          compact
-        />
-      </div>
-
-      <div className="px-2 sm:px-3 pb-3">
-        <WebsiteVideoManager
-          website={website}
-          onChange={(videos, saved) => onWebsite?.(saved)}
-          compact
-        />
-      </div>
-
-      <div className="px-2 sm:px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100"
-        >
-          <ChevronLeft className="w-3.5 h-3.5" /> Back
-        </button>
-        <button
-          type="button"
-          onClick={onNext}
-          className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black hover:bg-slate-800"
-        >
-          Next <ArrowRight className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function ContentStep({ form, set, sample, blocked, busy, isLocked, remaining, limit, onGenerate, onBack, onRequestUnlock, unlockRequested, requesting }) {
-  const tone = sample || siteThemeById(form.theme);
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-      <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200">
-        <h2 className="text-xs sm:text-sm font-black text-slate-900">AI Step 3 · School details the AI will write from</h2>
-      </div>
-
-      <div className="p-3 sm:p-5">
-        <h3 className="text-sm sm:text-base font-black text-slate-900">Write content about your school</h3>
-
-        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
-          <Field label="School name *">
-            <input className={INP} value={form.school_name} onChange={(e) => set('school_name', e.target.value)} placeholder="Modern Public School" />
-          </Field>
-          <Field label="Principal name">
-            <input className={INP} value={form.principal_name} onChange={(e) => set('principal_name', e.target.value)} placeholder="Dr. Rajesh Verma" />
-          </Field>
-          <Field label="Classes & courses">
-            <input className={INP} value={form.classes} onChange={(e) => set('classes', e.target.value)} placeholder="Nursery–XII · Science, Commerce" />
-          </Field>
-          <Field label="Board">
-            <select className={INP} value={form.board} onChange={(e) => set('board', e.target.value)}>
-              <option value="">Select board</option>
-              {BOARDS.map((b) => (
-                <option key={b} value={b}>{b}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Address" className="sm:col-span-2">
-            <input className={INP} value={form.address} onChange={(e) => set('address', e.target.value)} placeholder="Sector 12, Gurugram" />
-          </Field>
-          <Field label="Contact number">
-            <input className={INP} value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="+91 98765 43210" />
-          </Field>
-          <Field label="Email">
-            <input className={INP} value={form.email} onChange={(e) => set('email', e.target.value)} placeholder="admin@school.edu.in" />
-          </Field>
-        </div>
-      </div>
-
-      <div className="px-3 sm:px-5 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100"
-        >
-          <ChevronLeft className="w-3.5 h-3.5" /> Back
-        </button>
-        <div className="flex items-center gap-2 sm:gap-3">
-          {isLocked ? (
-            <button
-              type="button"
-              onClick={onRequestUnlock}
-              disabled={unlockRequested || requesting}
-              className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-amber-500 text-white text-xs sm:text-sm font-black shadow-md hover:bg-amber-600 disabled:opacity-60"
-            >
-              {requesting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
-              {unlockRequested ? 'Unlock requested' : 'Request unlock'}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onGenerate}
-              disabled={busy || blocked || !form.school_name.trim()}
-              className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#EE6330] to-[#F59E0B] text-white text-xs sm:text-sm font-black shadow-md hover:opacity-95 disabled:opacity-50"
-            >
-              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
-              Start building
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ReviewStep({ previewUrl, device, setDevice, busy, theme, onPublish, onBack, onRefreshPreview, onEditContent, compact = false }) {
-  const tone = siteThemeById(theme);
+function ReviewStep({
+  previewUrl,
+  device,
+  setDevice,
+  busy,
+  tone,
+  themeLabel,
+  onPublish,
+  onBack,
+  onRefreshPreview,
+  onEditContent,
+  compact = false,
+}) {
   const activeDevice = compact ? 'mobile' : device;
+  const hex = tone?.hex || '#1e3a8a';
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-      <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
-        <h2 className="text-xs sm:text-sm font-black text-slate-900">AI Step 4 · Review the new website &amp; publish</h2>
-        <div className="flex items-center gap-1">
+    <div className="space-y-2">
+      {/* Sticky action bar: the review message + Publish stay visible without scrolling. */}
+      <div className="sticky top-2 z-30 rounded-2xl border border-slate-200 bg-white/95 backdrop-blur px-3 sm:px-4 py-2.5 shadow-sm">
+        <div className="flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="text-xs sm:text-sm font-black text-slate-900 truncate">Your website is ready</p>
+            <p className="text-[10px] text-slate-500 truncate">
+              Review it{themeLabel ? ` · ${themeLabel} theme` : ''} and publish when it looks right.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back to chat"
+              title="Back to chat"
+              className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onPublish}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-emerald-600 text-white text-[11px] sm:text-xs font-black hover:bg-emerald-700 disabled:opacity-60"
+              style={{ boxShadow: `0 6px 16px ${hex}30` }}
+            >
+              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
+              Publish
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-1.5 flex items-center gap-1">
+          {DEVICES.map(({ id, icon: Icon, label }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setDevice(id)}
+              title={label}
+              className={`p-1.5 rounded-md border ${
+                compact && id !== 'mobile' ? 'hidden sm:inline-block' : ''
+              } ${activeDevice === id ? 'bg-slate-900 text-white border-slate-900' : 'border-slate-200 text-slate-500'}`}
+            >
+              <Icon className="w-3 h-3" />
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={onRefreshPreview}
+            title="Refresh preview"
+            className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:bg-slate-100"
+          >
+            <RefreshCw className="w-3 h-3" />
+          </button>
           {onEditContent && (
             <button
               type="button"
               onClick={onEditContent}
-              className="text-[10px] font-bold px-2 py-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100"
+              className="ml-auto text-[10px] font-bold px-2 py-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100"
             >
-              Edit content
+              Edit details later
             </button>
           )}
-          {['mobile', 'tablet', 'desktop'].map((d) => (
-            <button
-              key={d}
-              type="button"
-              onClick={() => setDevice(d)}
-              className={`text-[10px] font-bold capitalize px-1.5 sm:px-2 py-1 rounded-md border ${
-                compact && d !== 'mobile' ? 'hidden sm:inline-block' : ''
-              } ${activeDevice === d ? 'bg-slate-900 text-white border-slate-900' : 'border-slate-200 text-slate-600'}`}
-            >
-              {d}
-            </button>
-          ))}
-          <button type="button" onClick={onRefreshPreview} title="Refresh" className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:bg-slate-100">
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
         </div>
       </div>
 
-      <div className="p-2 sm:p-3">
+      <div className="rounded-2xl border border-slate-200 bg-white p-2 sm:p-3">
         <AiWebsitePreviewFrame
           src={previewUrl}
           device={activeDevice}
-          height={compact ? 720 : 640}
+          height={compact ? 660 : 620}
           title="Website review"
         />
       </div>
-
-      <div className="px-3 sm:px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100"
-        >
-          <ChevronLeft className="w-3.5 h-3.5" /> Back
-        </button>
-        <button
-          type="button"
-          onClick={onPublish}
-          disabled={busy}
-          className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-xs sm:text-sm font-black hover:bg-emerald-700 disabled:opacity-60"
-          style={{ boxShadow: `0 6px 16px ${tone.hex}30` }}
-        >
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Globe className="w-4 h-4" />}
-          Publish website
-        </button>
-      </div>
     </div>
   );
 }
-
-const INP =
-  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-200 focus:border-brand-400';
-
-function Field({ label, children, className = '', action }) {
-  return (
-    <label className={`block ${className}`}>
-      <span className="flex items-center justify-between mb-1">
-        <span className="block text-[11px] font-bold text-slate-600">{label}</span>
-        {action}
-      </span>
-      {children}
-    </label>
-  );
-}
-
-function Card({ title, icon: Icon, children }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 space-y-2.5">
-      <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-        <Icon className="w-3.5 h-3.5 text-brand-600" /> {title}
-      </h3>
-      {children}
-    </div>
-  );
-}
-

@@ -18,6 +18,11 @@ import {
 import { resolveMediaUrl } from '../../api/client';
 import { SLOT_KEYS, stockImageSlots } from '../../lib/themeStockImages';
 import NoticeBoard from './NoticeBoard';
+import SiteFooter from './SiteFooter';
+import SiteTopBar from './SiteTopBar';
+import NavNoticePill from './NavNoticePill';
+import NavLoginButton from './NavLoginButton';
+import { admissionSession } from '../../lib/session';
 import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
 import { siteAnchorNav } from '../../lib/siteNav';
 
@@ -133,7 +138,7 @@ export default function GenericThemeView({
   const programmes = Array.isArray(content.programmes) ? content.programmes : (w?.programs || []);
   const highlights = Array.isArray(content.highlights) ? content.highlights : [];
   const faqs = Array.isArray(content.faqs) ? content.faqs : (w?.faqs || []);
-  const gallery = Array.isArray(w?.gallery) ? visibleGallery(controls, w.gallery).slice(0, 6) : [];
+  const gallery = Array.isArray(w?.gallery) ? visibleGallery(controls, w.gallery) : [];
   const titles = content.section_titles || {};
 
   const shellStyle = {
@@ -344,7 +349,7 @@ export default function GenericThemeView({
               <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>{titles.gallery || sectionTitle(controls, 'site_gallery_title', 'Campus life')}</h2>
               {titles.gallery_sub && <p className="mt-2 text-sm opacity-65">{titles.gallery_sub}</p>}
               <div className={`mt-6 grid gap-3 ${isPlainGallery ? 'grid-cols-1' : 'grid-cols-2 md:grid-cols-3'}`}>
-                {photos.slice(0, 6).map((p, i) => (
+                {photos.map((p, i) => (
                   <div key={i} className="overflow-hidden group" style={{ borderRadius: radius }}>
                     <img
                       src={p.src}
@@ -414,14 +419,14 @@ export default function GenericThemeView({
           <section key={id} id="admissions" className={`px-5 sm:px-10 ${pad}`} style={{ background: `${primary}0a` }}>
             <div className="max-w-3xl mx-auto">
               <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>
-                {titles.admissions || `Admissions open ${w?.admission_session || '2026–27'}`}
+                {titles.admissions || `Admissions open ${admissionSession(w)}`}
               </h2>
               <p className="mt-2 text-sm opacity-65">
                 {w?.classes_offered ? `Classes offered: ${w.classes_offered}` : txt(controls, 'adm_intro', 'Share your details and our admissions desk will call you back.')}
               </p>
               <form
                 onSubmit={handleAdmissionInquirySubmit}
-                className="mt-5 bg-white p-5 grid sm:grid-cols-2 gap-3 border"
+                className="mt-5 bg-white p-5 grid grid-cols-1 gap-3 border"
                 style={{ borderRadius: radius, borderColor: `${primary}22` }}
               >
                 <input
@@ -444,17 +449,17 @@ export default function GenericThemeView({
                   value={admInquiry?.message || ''}
                   onChange={(e) => setAdmInquiry?.({ ...admInquiry, message: e.target.value })}
                   placeholder={txt(controls, 'form_inquiry_placeholder', 'Your inquiry — class, session, fees…')}
-                  className="sm:col-span-2 px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                  className="px-3 py-2 text-xs border border-slate-200 rounded-lg"
                 />
                 <button
                   type="submit"
                   disabled={sendingAdmInquiry}
-                  className="sm:col-span-2 py-2.5 text-xs font-bold text-white disabled:opacity-60"
+                  className="py-2.5 text-xs font-bold text-white disabled:opacity-60"
                   style={{ background: primary, borderRadius: radius }}
                 >
                   {sendingAdmInquiry ? txt(controls, 'btn_sending', 'Sending…') : txt(controls, 'btn_submit_inquiry', 'Submit inquiry')}
                 </button>
-                {isSample && <p className="sm:col-span-2 text-[10px] text-slate-400 text-center">{txt(controls, 'demo_form_note', 'Demo preview — form submission is disabled.')}</p>}
+                {isSample && <p className="text-[10px] text-slate-400 text-center">{txt(controls, 'demo_form_note', 'Demo preview — form submission is disabled.')}</p>}
               </form>
             </div>
           </section>
@@ -510,6 +515,7 @@ export default function GenericThemeView({
 
   return (
     <div style={shellStyle}>
+      <SiteTopBar w={w || {}} slug={slug} qs={qs} pal={pal} />
       <header className="sticky top-0 z-50 border-b backdrop-blur shadow-sm" style={{ background: '#ffffffdd', borderColor: `${primary}1f` }}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <a href={`/school/${slug}${qs}`} className="flex items-center gap-2 min-w-0">
@@ -525,9 +531,13 @@ export default function GenericThemeView({
 
           <nav className={`hidden lg:flex items-center gap-5 ${navStyle === 'pill' ? 'px-4 py-1.5 rounded-full' : ''}`} style={navStyle === 'pill' ? { background: `${primary}0f` } : undefined}>
             {pageNav.map((l) => (
-              <a key={l.id} href={l.to} className="text-[11px] font-bold uppercase tracking-wide opacity-70 hover:opacity-100">
-                {l.label}
-              </a>
+              l.id === 'notices' ? (
+                <NavNoticePill key={l.id} to={l.to} id={l.id} label={l.label} active={activePage === l.id} color={primary} />
+              ) : (
+                <a key={l.id} href={l.to} className="text-[11px] font-bold uppercase tracking-wide opacity-70 hover:opacity-100">
+                  {l.label}
+                </a>
+              )
             ))}
           </nav>
 
@@ -535,6 +545,7 @@ export default function GenericThemeView({
             <a href={waHref || `#contact`} className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white" style={{ background: primary, borderRadius: radius }}>
               {primaryCta} <ArrowRight className="w-3.5 h-3.5" />
             </a>
+            <NavLoginButton to="/login" color={primary} size="sm" className="hidden sm:inline-flex" />
             <button type="button" onClick={() => setMenu((v) => !v)} className="lg:hidden p-2 rounded-lg border" style={{ borderColor: `${primary}33`, color: primary }}>
               {menu ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -543,10 +554,31 @@ export default function GenericThemeView({
         {menu && (
           <div className="lg:hidden border-t px-4 py-3 space-y-2" style={{ borderColor: `${primary}1f` }}>
             {pageNav.map((l) => (
-              <a key={l.id} href={l.to} onClick={() => setMenu(false)} className="block text-xs font-bold py-1.5" style={{ color: ink }}>
-                {l.label}
-              </a>
+              l.id === 'notices' ? (
+                <NavNoticePill
+                  key={l.id}
+                  to={l.to}
+                  id={l.id}
+                  label={l.label}
+                  active={activePage === l.id}
+                  color={primary}
+                  size="sm"
+                  onClick={() => setMenu(false)}
+                  className="mt-1"
+                />
+              ) : (
+                <a key={l.id} href={l.to} onClick={() => setMenu(false)} className="block text-xs font-bold py-1.5" style={{ color: ink }}>
+                  {l.label}
+                </a>
+              )
             ))}
+            <NavLoginButton
+              to="/login"
+              color={primary}
+              size="sm"
+              onClick={() => setMenu(false)}
+              className="mt-1"
+            />
           </div>
         )}
       </header>
@@ -558,7 +590,7 @@ export default function GenericThemeView({
       )}
 
       {activePage === 'notices' ? (
-        <NoticeBoard notices={notices} pal={pal} brand={brand} />
+        <NoticeBoard notices={notices} pal={pal} brand={brand} site={w} />
       ) : (() => {
         // Duplicate-capable ids (programmes/specialities/offers) render at most once
         // even if the AI lists more than one. Admissions + contact are the two CORE
@@ -579,12 +611,7 @@ export default function GenericThemeView({
       })()}
 
       {sectionOn(controls, 'footer') && (
-      <footer className="px-5 sm:px-10 py-8 text-white/70" style={{ background: '#0b1220' }}>
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px]">
-          <span>© {new Date().getFullYear()} {brand}</span>
-          <span>{content.footer_note || brand}</span>
-        </div>
-      </footer>
+        <SiteFooter w={w || {}} slug={slug} qs={qs} pal={pal} waHref={waHref} nav={pageNav} variant="minimal" />
       )}
     </div>
   );

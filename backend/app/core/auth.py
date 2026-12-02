@@ -486,6 +486,7 @@ def get_current_school(
 ) -> School:
     if actor["kind"] not in ("school", "staff") or not actor["school"]:
         raise HTTPException(status_code=403, detail="School account required.")
+    ensure_school_approved(actor["school"])
     return actor["school"]
 
 
@@ -495,8 +496,48 @@ def get_school_actor(actor: dict = Depends(get_current_actor)) -> dict:
     return actor
 
 
+def tenant_status(school) -> str:
+    """Canonical lifecycle state for a tenant school."""
+    if school is None:
+        return "active"
+    return (getattr(school, "status", None) or "active").lower()
+
+
+def school_is_approved(school) -> bool:
+    """True only for tenants a platform admin has approved.
+
+    Super-admin/platform accounts are always allowed.
+    """
+    if school is None:
+        return True
+    if getattr(school, "role", "") == "super_admin":
+        return True
+    return tenant_status(school) == "active"
+
+
+def ensure_school_approved(school) -> None:
+    """Raise 403 with a human message when a tenant is not approved yet."""
+    if school_is_approved(school):
+        return
+    status = tenant_status(school)
+    detail = {
+        "pending": "Your school account is awaiting platform approval. You will be notified once it is verified.",
+        "rejected": "Your school registration was not approved. Please contact EduVault support.",
+        "suspended": "This school account is suspended. Please contact EduVault support.",
+    }.get(status, "This school account is not active.")
+    raise HTTPException(status_code=403, detail=detail)
+
+
+def require_active_school(actor: dict = Depends(get_school_actor)) -> School:
+    """Hard gate: a pending/rejected/suspended tenant can sign in but can do nothing."""
+    school = actor.get("school")
+    ensure_school_approved(school)
+    return school
+
+
 def require_school_perm(perm: str):
     def _dep(actor: dict = Depends(get_school_actor)) -> dict:
+        ensure_school_approved(actor.get("school"))
         if actor["kind"] == "school":
             return actor
         if (actor.get("permissions") or {}).get(perm):
@@ -509,6 +550,7 @@ def require_school_perm(perm: str):
 def require_school_perm_school(perm: str):
     """Same as require_school_perm but returns the School object."""
     def _dep(actor: dict = Depends(get_school_actor)) -> School:
+        ensure_school_approved(actor.get("school"))
         if actor["kind"] == "school":
             return actor["school"]
         if (actor.get("permissions") or {}).get(perm):

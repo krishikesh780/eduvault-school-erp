@@ -2,9 +2,10 @@ import React from 'react';
 
 // "Build with AI" generates a brand-new website; "My Website" edits the live one.
 // The chips are worded differently so the two flows are never confused.
+// AI flow is conversational: the client chats, AI picks theme + photos and writes pages.
 export const AI_BUILDER_STEPS = [
-  { id: 'theme', label: 'Theme' },
-  { id: 'images', label: 'Photos' },
+  { id: 'chat', label: 'Tell AI' },
+  { id: 'theme', label: 'Theme & photos' },
   { id: 'content', label: 'AI writes content' },
   { id: 'review', label: 'Review & publish new site' },
 ];
@@ -18,9 +19,9 @@ export const MANAGE_STEPS = [
 ];
 
 export const BUILDER_STEPS = MANAGE_STEPS;
-export default function BuilderStepBar({ step, onNavigate, steps = BUILDER_STEPS, lockReview = false }) {
+export default function BuilderStepBar({ step, onNavigate, steps = BUILDER_STEPS, lockReview = false, allDone = false }) {
   const ids = steps.map((s) => s.id);
-  const activeIdx = Math.max(0, ids.indexOf(step));
+  const activeIdx = allDone ? ids.length : Math.max(0, ids.indexOf(step));
   return (
     <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
       {steps.map((s, i) => {

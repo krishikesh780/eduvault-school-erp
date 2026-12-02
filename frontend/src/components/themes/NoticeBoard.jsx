@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { CalendarDays, Download, FileText, Megaphone, Pin, Search } from 'lucide-react';
+import { CalendarDays, Megaphone, Pin, Search } from 'lucide-react';
 import { resolveMediaUrl } from '../../api/client';
+import { defaultAdmissionNotice } from './AdmissionNoticeBar';
 
 const FALLBACK_NOTICES = [
   {
@@ -36,8 +37,21 @@ function fmtDate(value) {
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+/**
+ * Split a notice body into display lines — every "• bullet" starts a new line
+ * even when the text was saved as one single line.
+ */
+export function noticeBodyLines(body = '') {
+  return String(body || '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .flatMap((line) => line.split(/\s*[•·]\s*/))
+    .map((line) => line.replace(/^[-–—]\s*/, '').trim())
+    .filter(Boolean);
+}
+
 /** Shared public notice board used by every theme (exam / result / activity updates). */
-export default function NoticeBoard({ notices = [], pal = {}, brand = '' }) {
+export default function NoticeBoard({ notices = [], pal = {}, brand = '', site = null }) {
   const accent = pal.s600 || '#1e3a8a';
   const accentSoft = pal.s50 || '#eef2ff';
   const accentDark = pal.s800 || '#1e1b4b';
@@ -47,11 +61,18 @@ export default function NoticeBoard({ notices = [], pal = {}, brand = '' }) {
 
   const rows = useMemo(() => {
     const list = Array.isArray(notices) && notices.length ? notices : FALLBACK_NOTICES;
-    return [...list].sort((a, b) => {
+    // The admission notice is a real, school-editable row now — only inject the
+    // derived one when the client has not customised it yet.
+    const hasOwnAdmission = list.some(
+      (n) => n.is_default || (String(n.category || '').toLowerCase() === 'admission' && n.is_pinned),
+    );
+    const withDefault = site && !hasOwnAdmission ? [defaultAdmissionNotice(site), ...list] : list;
+    return [...withDefault].sort((a, b) => {
+      if (Boolean(a.is_default) !== Boolean(b.is_default)) return a.is_default ? -1 : 1;
       if (Boolean(a.is_pinned) !== Boolean(b.is_pinned)) return a.is_pinned ? -1 : 1;
-      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+      return new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0);
     });
-  }, [notices]);
+  }, [notices, site]);
 
   const categories = useMemo(
     () => ['All', ...Array.from(new Set(rows.map((n) => n.category || 'General')))],
@@ -61,6 +82,8 @@ export default function NoticeBoard({ notices = [], pal = {}, brand = '' }) {
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return rows.filter((n) => {
+      // Default admission notice is ALWAYS pinned on top — never filtered out.
+      if (n.id === 'default-admission-notice') return true;
       const catOk = activeCat === 'All' || (n.category || 'General') === activeCat;
       if (!catOk) return false;
       if (!needle) return true;
@@ -120,8 +143,9 @@ export default function NoticeBoard({ notices = [], pal = {}, brand = '' }) {
         <div className="mt-6 space-y-3">
           {visible.map((n) => {
             const isOpen = openBody[n.id];
-            const body = n.body || '';
-            const long = body.length > 180;
+            const lines = noticeBodyLines(n.body);
+            const long = lines.length > 4 || (n.body || '').length > 220;
+            const shown = isOpen || !long ? lines : lines.slice(0, 3);
             return (
               <article
                 key={n.id}
@@ -151,44 +175,36 @@ export default function NoticeBoard({ notices = [], pal = {}, brand = '' }) {
                         </span>
                       )}
                       {(n.event_date || n.created_at) && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-500">
-                          <CalendarDays className="w-3.5 h-3.5" />
-                          {fmtDate(n.event_date || n.created_at)}
-                        </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-500">
+                        <CalendarDays className="w-3.5 h-3.5" />
+                          {fmtDate(n.event_date || n.updated_at || n.created_at)}
+                      </span>
                       )}
                     </div>
 
                     <h2 className="mt-2 text-base sm:text-lg font-bold text-neutral-900 leading-snug">{n.title}</h2>
 
-                    {body && (
-                      <p className="mt-1.5 text-xs sm:text-sm text-neutral-600 leading-relaxed">
-                        {isOpen || !long ? body : `${body.slice(0, 180).trim()}…`}
+                    {shown.length > 0 && (
+                      <div className="mt-1.5 text-xs sm:text-sm text-neutral-600 leading-relaxed space-y-1">
+                        {shown.map((line, li) => (
+                          <p key={li} className="flex gap-1.5">
+                            <span aria-hidden="true" className="font-black shrink-0" style={{ color: accent }}>•</span>
+                            <span className="min-w-0">{line}</span>
+                          </p>
+                        ))}
                         {long && (
                           <button
                             type="button"
                             onClick={() => setOpenBody((prev) => ({ ...prev, [n.id]: !prev[n.id] }))}
-                            className="ml-1 font-bold hover:underline"
+                            className="font-bold hover:underline"
                             style={{ color: accent }}
                           >
                             {isOpen ? 'Show less' : 'Read more'}
                           </button>
                         )}
-                      </p>
+                      </div>
                     )}
 
-                    {n.attachment_url && (
-                      <a
-                        href={resolveMediaUrl(n.attachment_url)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="mt-3 inline-flex items-center gap-2 px-3 py-2 rounded-lg text-[11px] font-bold border transition hover:shadow-sm"
-                        style={{ borderColor: accent, color: accent }}
-                      >
-                        <FileText className="w-4 h-4" />
-                        <span className="truncate max-w-[220px]">{n.attachment_name || 'Download attachment'}</span>
-                        <Download className="w-3.5 h-3.5" />
-                      </a>
-                    )}
                   </div>
                 </div>
               </article>

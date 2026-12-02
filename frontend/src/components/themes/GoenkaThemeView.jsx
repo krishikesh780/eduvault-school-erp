@@ -1,5 +1,10 @@
 import GalleryShowcase from '../GalleryShowcase';
 import NoticeBoard from './NoticeBoard';
+import SiteFooter from './SiteFooter';
+import SiteTopBar from './SiteTopBar';
+import NavNoticePill from './NavNoticePill';
+import NavLoginButton from './NavLoginButton';
+import { admissionSession } from '../../lib/session';
 import { onMediaError } from '../../lib/mediaFallback';
 import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
 import { siteNav } from '../../lib/siteNav';
@@ -177,7 +182,7 @@ export default function GoenkaThemeView({
     },
     {
       q: `How can parents apply for admission?`,
-      a: `Fill the online enquiry form on this website for Session ${w.admission_session || '2026–27'} to schedule a campus tour.`,
+      a: `Fill the online enquiry form on this website for Session ${admissionSession(w)} to schedule a campus tour.`,
     },
   ];
 
@@ -193,33 +198,9 @@ export default function GoenkaThemeView({
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-800 relative">
-      {/* 1. Deep Prussian Navy Top Info Bar */}
+      {/* 1. Deep Prussian Navy Top Info Bar — same content on every theme */}
       {sectionOn(controls, 'header_bar') && (
-      <div style={{ backgroundColor: pal.s600 }} className="text-white text-[11px] py-2">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-4">
-            {w.email && (
-              <a href={`mailto:${w.email}`} className="inline-flex items-center gap-1.5 hover:underline">
-                <Mail className="w-3.5 h-3.5" />
-                {w.email}
-              </a>
-            )}
-            {w.phone && (
-              <a href={`tel:${w.phone}`} className="inline-flex items-center gap-1.5 hover:underline">
-                <Phone className="w-3.5 h-3.5" />
-                {w.phone}
-              </a>
-            )}
-          </div>
-          <div className="flex items-center gap-4">
-            {waHref && (
-              <a href={waHref} target="_blank" rel="noreferrer" className="hover:opacity-80" aria-label="WhatsApp">
-                <MessageCircle className="w-3.5 h-3.5" />
-              </a>
-            )}
-          </div>
-        </div>
-      </div>
+        <SiteTopBar w={w} slug={slug} qs={qs} pal={pal} />
       )}
 
       {/* 2. White Sticky Navbar with Signature Navy Crest Block */}
@@ -248,7 +229,9 @@ export default function GoenkaThemeView({
           <nav className="hidden lg:flex items-center gap-5">
             {nav.map((l) => {
               const active = activePage === l.id;
-              return (
+              return l.id === 'notices' ? (
+                <NavNoticePill key={l.id} to={l.to} id={l.id} label={l.label} active={active} color={pal.s600} />
+              ) : (
                 <Link
                   key={l.id}
                   to={l.to}
@@ -261,14 +244,22 @@ export default function GoenkaThemeView({
             })}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => setMobileMenu(true)}
-            className="lg:hidden p-2 border border-neutral-200 text-[#0b3c63]"
-            aria-label="Open menu"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <NavLoginButton
+              to="/login"
+              color={pal.s600}
+              size="sm"
+              className="hidden sm:inline-flex"
+            />
+            <button
+              type="button"
+              onClick={() => setMobileMenu(true)}
+              className="lg:hidden p-2 border border-neutral-200 text-[#0b3c63]"
+              aria-label="Open menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -285,20 +276,42 @@ export default function GoenkaThemeView({
               </div>
               <div className="flex flex-col space-y-1">
                 {nav.map((l) => (
+                  l.id === 'notices' ? (
+                    <NavNoticePill
+                      key={l.id}
+                      to={l.to}
+                      id={l.id}
+                      label={l.label}
+                      active={activePage === l.id}
+                      color={pal.s600}
+                      size="sm"
+                      onClick={() => setMobileMenu(false)}
+                      className="self-start mt-1"
+                    />
+                  ) : (
                   <Link key={l.id} to={l.to} onClick={() => setMobileMenu(false)} className="px-3 py-2 text-xs font-bold uppercase text-neutral-700">
                     {l.label}
                   </Link>
+                  )
                 ))}
               </div>
             </div>
-            <Link
-              to={`/school/${slug}/admissions${qs}`}
-              onClick={() => setMobileMenu(false)}
-              className="w-full py-2.5 text-center text-white text-xs font-bold uppercase"
-              style={{ backgroundColor: pal.s600 }}
-            >
-              Enquire Now
-            </Link>
+            <div className="space-y-2">
+              <Link
+                to={`/school/${slug}/admissions${qs}`}
+                onClick={() => setMobileMenu(false)}
+                className="block w-full py-2.5 text-center text-white text-xs font-bold uppercase"
+                style={{ backgroundColor: pal.s600 }}
+              >
+                Enquire Now
+              </Link>
+              <NavLoginButton
+                to="/login"
+                color={pal.s600}
+                onClick={() => setMobileMenu(false)}
+                className="w-full py-2.5 justify-center"
+              />
+            </div>
           </div>
         </div>
       )}
@@ -474,7 +487,7 @@ export default function GoenkaThemeView({
                 <div className="py-5 px-4 text-center text-white font-extrabold uppercase tracking-wide text-sm" style={{ backgroundColor: pal.s600 }}>
                   SESSION
                   <br />
-                  {w.admission_session || '2026–27'}
+                  {admissionSession(w)}
                 </div>
                 <div className="p-5 flex-1 flex flex-col items-center justify-center text-center space-y-2.5">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[#b91c1c]">
@@ -713,6 +726,22 @@ export default function GoenkaThemeView({
               </div>
             </section>
             )}
+
+            {/* Home gallery + embedded videos — every uploaded item is shown */}
+            {sectionOn(controls, 'site_gallery') && (
+            <section className="max-w-6xl mx-auto px-5 py-12">
+              <GalleryShowcase
+                photos={w.photos}
+                videos={w.videos}
+                pal={pal}
+                accent={pal.s400}
+                brand={w.brand_name}
+                heading="Campus Photo Gallery"
+                videoHeading="Campus Video Gallery"
+                radius={14}
+              />
+            </section>
+            )}
           </>
         )}
 
@@ -720,14 +749,14 @@ export default function GoenkaThemeView({
         {activePage === 'admissions' && (
           <section className="max-w-4xl mx-auto px-5 py-12 space-y-6">
             <div className="p-7 text-white" style={{ backgroundColor: pal.s600 }}>
-              <p className="text-xs font-bold uppercase text-[#facc15]">Session {w.admission_session}</p>
+              <p className="text-xs font-bold uppercase text-[#facc15]">Session {admissionSession(w)}</p>
               <h1 className="text-2xl sm:text-3xl font-extrabold mt-1">{txt(controls, 'admissions_page_title', 'Online Admission Form')}</h1>
               {w.classes_offered && <p className="text-xs text-white/80 mt-1">{w.classes_offered}</p>}
             </div>
 
             {w.admissions_open && sectionOn(controls, 'admission_form') ? (
               <form onSubmit={handleAdmissionInquirySubmit} className="bg-white border border-neutral-200 p-6 sm:p-8 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_name', 'Your Name *')}</label>
                     <input
@@ -860,7 +889,7 @@ export default function GoenkaThemeView({
 
         {/* -------- SUBPAGE: NOTICES / UPDATES -------- */}
         {activePage === 'notices' && (
-          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} />
+          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} site={w} />
         )}
 
         {/* -------- SUBPAGE: ABOUT -------- */}
@@ -912,80 +941,12 @@ export default function GoenkaThemeView({
         )}
       </main>
 
-      {/* DEEP PRUSSIAN NAVY FOOTER (GD Goenka Style - Screenshot 10) */}
+      {/* Footer — same links & labels on every theme */}
       {sectionOn(controls, 'footer') && (
-      <footer className="text-slate-300 text-xs" style={{ backgroundColor: pal.s700 }}>
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8">
-          <div className="lg:col-span-4 space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center shrink-0 overflow-hidden">
-                {w.logo_url ? (
-                  <img src={resolveMediaUrl(w.logo_url)} alt={w.brand_name} className="w-full h-full object-contain p-1" />
-                ) : (
-                  <Award className="w-5 h-5 text-[#b91c1c]" />
-                )}
-              </div>
-              <span className="font-black text-sm text-white uppercase">{w.brand_name}</span>
-            </div>
-            <p className="text-slate-300/90 leading-relaxed line-clamp-3">
-              {w.about_description || w.tagline}
-            </p>
-            <div className="flex items-center gap-2 pt-1">
-              {waHref && (
-                <a href={waHref} target="_blank" rel="noreferrer" aria-label="WhatsApp" className="w-8 h-8 rounded-full bg-[#b91c1c] text-white flex items-center justify-center hover:opacity-90">
-                  <MessageCircle className="w-4 h-4" />
-                </a>
-              )}
-              {w.email && (
-                <a href={`mailto:${w.email}`} aria-label="Email" className="w-8 h-8 rounded-full bg-[#b91c1c] text-white flex items-center justify-center hover:opacity-90">
-                  <Mail className="w-4 h-4" />
-                </a>
-              )}
-              {w.phone && (
-                <a href={`tel:${w.phone}`} aria-label="Phone" className="w-8 h-8 rounded-full bg-[#b91c1c] text-white flex items-center justify-center hover:opacity-90">
-                  <Phone className="w-4 h-4" />
-                </a>
-              )}
-            </div>
-          </div>
+        <SiteFooter w={w} slug={slug} qs={qs} pal={pal} waHref={waHref} nav={nav} variant="blocks" />
+      )}
 
-          <div className="lg:col-span-3 space-y-3">
-            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col1_title', 'Feature Links')}</h3>
-            <ul className="grid grid-cols-2 gap-y-2 gap-x-4">
-              {nav.map((l) => (
-                <li key={l.id}>
-                  <Link to={l.to} className="inline-flex items-center gap-1 hover:text-white">
-                    <ChevronRight className="w-3 h-3 text-[#ef4444]" />
-                    {l.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="lg:col-span-2 space-y-3">
-            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col2_title', 'Support')}</h3>
-            <ul className="space-y-2">
-              {!isSample && (
-                <li><Link to="/login" className="inline-flex items-center gap-1 hover:text-white"><ChevronRight className="w-3 h-3 text-[#ef4444]" /> {txt(controls, 'footer_login_label', 'ERP Portal')}</Link></li>
-              )}
-              <li><Link to={`/school/${slug}/admissions${qs}`} className="inline-flex items-center gap-1 hover:text-white"><ChevronRight className="w-3 h-3 text-[#ef4444]" /> {txt(controls, 'footer_admission_label', 'Admissions')}</Link></li>
-              <li><Link to={`/school/${slug}/contact${qs}`} className="inline-flex items-center gap-1 hover:text-white"><ChevronRight className="w-3 h-3 text-[#ef4444]" /> {txt(controls, 'footer_help_label', 'Helpdesk')}</Link></li>
-            </ul>
-          </div>
-
-          <div className="lg:col-span-3 space-y-3">
-            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col3_title', 'Contact Us')}</h3>
-            {w.address && <p className="text-slate-300 leading-relaxed">{w.address}</p>}
-            {w.phone && <p className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 text-white" /> {w.phone}</p>}
-            {w.email && <p className="flex items-center gap-2"><Mail className="w-3.5 h-3.5 text-white" /> <span className="break-all">{w.email}</span></p>}
-          </div>
-        </div>
-
-        <div className="py-4 text-center text-[11px] text-slate-400" style={{ backgroundColor: pal.s900 }}>
-          © {new Date().getFullYear()} {w.brand_name}. {txt(controls, 'footer_rights', 'All rights reserved.')}
-        </div>
-
+      {sectionOn(controls, 'scroll_top') && (
         <button
           type="button"
           aria-label="Scroll to top"
@@ -995,7 +956,6 @@ export default function GoenkaThemeView({
         >
           <ArrowUp className="w-4 h-4" />
         </button>
-      </footer>
       )}
     </div>
   );

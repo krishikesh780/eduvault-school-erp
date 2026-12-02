@@ -3,7 +3,8 @@ from __future__ import annotations
 import io
 import uuid
 
-from app.core.auth import get_current_actor
+from app.core.auth import get_current_actor, school_is_approved, tenant_status
+from app.core.brand_color import brand_from_image
 from app.core.storage import save_bytes
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from PIL import Image
@@ -14,6 +15,11 @@ router = APIRouter(prefix="/media", tags=["Media"])
 def get_media_actor(actor: dict = Depends(get_current_actor)) -> dict:
     """School/staff accounts, plus Super Admin (school owner or team member) for client management."""
     if actor.get("kind") in ("school", "staff") and actor.get("school"):
+        if not school_is_approved(actor["school"]):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Your school account is {tenant_status(actor['school'])} and cannot upload media until it is approved.",
+            )
         return actor
     if actor.get("kind") == "team" and (actor.get("permissions") or {}).get("manage_schools"):
         return actor
@@ -30,10 +36,12 @@ async def upload_school_logo(
         raise HTTPException(status_code=400, detail="Logo must be under 5 MB.")
 
     ct = (file.content_type or "").lower()
+    # Dominant brand colour → website theme (skipped for vector logos).
+    brand = {} if "svg" in ct else brand_from_image(data)
 
     if "svg" in ct or (file.filename or "").lower().endswith(".svg"):
         fname = f"logo_{uuid.uuid4().hex[:14]}.svg"
-        return {"url": save_bytes(f"school_logos/{fname}", data, "image/svg+xml")}
+        return {"url": save_bytes(f"school_logos/{fname}", data, "image/svg+xml"), **brand}
 
     try:
         im = Image.open(io.BytesIO(data)).convert("RGBA")
@@ -44,7 +52,7 @@ async def upload_school_logo(
     buf = io.BytesIO()
     im.save(buf, format="WEBP", quality=90)
     fname = f"logo_{uuid.uuid4().hex[:14]}.webp"
-    return {"url": save_bytes(f"school_logos/{fname}", buf.getvalue(), "image/webp")}
+    return {"url": save_bytes(f"school_logos/{fname}", buf.getvalue(), "image/webp"), **brand}
 
 
 @router.post("/gallery-photo")

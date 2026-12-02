@@ -360,6 +360,16 @@ def init_db():
     if IS_SQLITE or seed_enabled:
         Base.metadata.create_all(bind=engine)
     _sqlite_ai_builder_columns()
+    # Tenant approval workflow: schools self-register as `pending` and stay
+    # locked out of every module until a platform admin approves them.
+    _ensure_column("schools", "status", "VARCHAR(20) DEFAULT 'active'")
+    _ensure_column("schools", "review_note", "TEXT DEFAULT ''")
+    _ensure_column("schools", "approved_at", "TIMESTAMP WITH TIME ZONE")
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("UPDATE schools SET status = 'active' WHERE status IS NULL")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not backfill schools.status: %s", exc)
     # Additive columns (all dialects) for social profiles & video gallery.
     _ensure_column("school_websites", "social_json", "TEXT DEFAULT '{}'")
     _ensure_column("school_websites", "videos_json", "TEXT DEFAULT '[]'")
@@ -378,6 +388,7 @@ def init_db():
     _ensure_column("school_notices", "attachment_name", "VARCHAR(200) DEFAULT ''")
     _ensure_column("school_notices", "is_pinned", "BOOLEAN DEFAULT FALSE")
     _ensure_column("school_notices", "updated_at", "TIMESTAMP")
+    _ensure_column("school_notices", "is_default", "BOOLEAN DEFAULT FALSE")
 
     db = SessionLocal()
     try:

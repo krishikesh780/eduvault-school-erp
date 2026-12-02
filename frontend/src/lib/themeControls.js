@@ -1,3 +1,4 @@
+import { sessionRange } from './session';
 // Per-theme content controls (Super Admin → Client Control → Content).
 // Stored on the school website as `theme_controls` and merged into every theme view.
 
@@ -55,7 +56,7 @@ export const TEXT_CATALOG = [
     fields: [
       { key: 'badge_label', label: 'Top badge', def: 'Day & K-12 Campus' },
       { key: 'hero_kicker', label: 'Hero kicker', def: 'The School of Champions' },
-      { key: 'hero_cta_primary', label: 'Primary button', def: 'Apply for 2026–27' },
+      { key: 'hero_cta_primary', label: 'Primary button', def: `Apply for ${sessionRange()}` },
       { key: 'hero_cta_secondary', label: 'Secondary link', def: 'Read About Us' },
       { key: 'enquiry_form_title', label: 'Hero enquiry form title', def: 'Enquiry Now' },
       { key: 'admission_form_kicker', label: 'Hero form kicker', def: 'Admissions Open for' },
