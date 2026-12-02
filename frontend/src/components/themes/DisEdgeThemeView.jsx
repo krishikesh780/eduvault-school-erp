@@ -1,5 +1,10 @@
 import GalleryShowcase from '../GalleryShowcase';
 import NoticeBoard from './NoticeBoard';
+import SiteFooter from './SiteFooter';
+import SiteTopBar from './SiteTopBar';
+import NavNoticePill from './NavNoticePill';
+import NavLoginButton from './NavLoginButton';
+import { admissionSession } from '../../lib/session';
 import { onMediaError } from '../../lib/mediaFallback';
 import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
 import { siteNav } from '../../lib/siteNav';
@@ -11,11 +16,9 @@ import {
   Building2,
   CheckCircle2,
   Clock,
-  CreditCard,
   GraduationCap,
   Mail,
   MapPin,
-  Megaphone,
   Menu,
   MessageCircle,
   Phone,
@@ -94,36 +97,11 @@ export default function DisEdgeThemeView({
       .map((p) => p[0].toUpperCase())
       .join('');
 
-  const topNews = notices.length > 0
-    ? notices.slice(0, 2).map((n) => n.title)
-    : [`Admissions Open ${w.admission_session || '2026–27'}`, 'Career Readiness & Holistic Academics'];
-
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-800 relative">
-      {/* 1. Deep Navy Top Utility Bar (DIS Edge Style) */}
+      {/* 1. Deep Navy Top Utility Bar — same content on every theme */}
       {sectionOn(controls, 'header_bar') && (
-      <div style={{ backgroundColor: pal.s600 }} className="text-white text-xs">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-4 min-w-0 overflow-hidden">
-            {topNews.map((item, i) => (
-              <span key={i} className="inline-flex items-center gap-1.5 text-[11px] font-semibold truncate max-w-[260px]">
-                <Megaphone className="w-3.5 h-3.5 text-[#f5b82e] shrink-0" />
-                <span className="truncate">{item}</span>
-              </span>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <Link
-              to={`/school/${slug}/admissions${qs}`}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f5b82e] hover:bg-[#eab308] text-neutral-900 text-[11px] font-bold transition"
-            >
-              <CreditCard className="w-3.5 h-3.5" />
-              {txt(controls, 'btn_enquire_now', 'Enquire Now')}
-            </Link>
-          </div>
-        </div>
-      </div>
+        <SiteTopBar w={w} slug={slug} qs={qs} pal={pal} />
       )}
 
       {/* 2. Institutional Soft-White Sticky Navbar */}
@@ -147,7 +125,9 @@ export default function DisEdgeThemeView({
           <nav className="hidden lg:flex items-center gap-6">
             {nav.map((l) => {
               const active = activePage === l.id;
-              return (
+              return l.id === 'notices' ? (
+                <NavNoticePill key={l.id} to={l.to} id={l.id} label={l.label} active={active} color="#1c7c54" />
+              ) : (
                 <Link
                   key={l.id}
                   to={l.to}
@@ -160,14 +140,22 @@ export default function DisEdgeThemeView({
             })}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => setMobileMenu(true)}
-            className="lg:hidden p-2 text-[#9b0c29]"
-            aria-label="Open menu"
-          >
-            <Menu className="w-6 h-6" />
-          </button>
+          <div className="flex items-center gap-2">
+            <NavLoginButton
+              to="/login"
+              color="#1c7c54"
+              size="sm"
+              className="hidden sm:inline-flex"
+            />
+            <button
+              type="button"
+              onClick={() => setMobileMenu(true)}
+              className="lg:hidden p-2 text-[#9b0c29]"
+              aria-label="Open menu"
+            >
+              <Menu className="w-6 h-6" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -184,6 +172,19 @@ export default function DisEdgeThemeView({
               </div>
               <div className="flex flex-col space-y-1">
                 {nav.map((l) => (
+                  l.id === 'notices' ? (
+                    <NavNoticePill
+                      key={l.id}
+                      to={l.to}
+                      id={l.id}
+                      label={l.label}
+                      active={activePage === l.id}
+                      color="#1c7c54"
+                      size="sm"
+                      onClick={() => setMobileMenu(false)}
+                      className="self-start mt-1"
+                    />
+                  ) : (
                   <Link
                     key={l.id}
                     to={l.to}
@@ -192,16 +193,25 @@ export default function DisEdgeThemeView({
                   >
                     {l.label}
                   </Link>
+                  )
                 ))}
               </div>
             </div>
-            <Link
-              to={`/school/${slug}/admissions${qs}`}
-              onClick={() => setMobileMenu(false)}
-              className="w-full py-2.5 rounded-full bg-[#f5b82e] text-neutral-900 text-center text-xs font-bold"
-            >
-              Admissions {w.admission_session}
-            </Link>
+            <div className="space-y-2">
+              <Link
+                to={`/school/${slug}/admissions${qs}`}
+                onClick={() => setMobileMenu(false)}
+                className="block w-full py-2.5 rounded-full bg-[#f5b82e] text-neutral-900 text-center text-xs font-bold"
+              >
+                Admissions {admissionSession(w)}
+              </Link>
+              <NavLoginButton
+                to="/login"
+                color="#1c7c54"
+                onClick={() => setMobileMenu(false)}
+                className="w-full py-2.5 justify-center"
+              />
+            </div>
           </div>
         </div>
       )}
@@ -241,7 +251,7 @@ export default function DisEdgeThemeView({
                       to={`/school/${slug}/admissions${qs}`}
                       className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#0d2d52] text-white text-xs font-bold hover:opacity-90"
                     >
-                      {txt(controls, 'hero_cta_primary', `Apply for ${w.admission_session || '2026–27'}`)} <ArrowUpRight className="w-4 h-4" />
+                      {txt(controls, 'hero_cta_primary', `Apply for ${admissionSession(w)}`)} <ArrowUpRight className="w-4 h-4" />
                     </Link>
                     <Link
                       to={`/school/${slug}/about${qs}`}
@@ -336,6 +346,22 @@ export default function DisEdgeThemeView({
                   </div>
                 </div>
               )}
+
+              {/* Home gallery + embedded videos — every uploaded item is shown */}
+              {sectionOn(controls, 'site_gallery') && (
+                <div className="rounded-2xl border border-neutral-200 p-5 sm:p-7 bg-white">
+                  <GalleryShowcase
+                    photos={w.photos}
+                    videos={w.videos}
+                    pal={pal}
+                    accent={pal.s400}
+                    brand={w.brand_name}
+                    heading="Campus Photo Gallery"
+                    videoHeading="Campus Video Gallery"
+                    radius={14}
+                  />
+                </div>
+              )}
             </section>
           </>
         )}
@@ -345,7 +371,7 @@ export default function DisEdgeThemeView({
           <section className="max-w-4xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
               <p className="text-xs font-bold uppercase tracking-wider text-[#f5b82e]">
-                Session {w.admission_session} · {w.admissions_open ? 'Admissions Open' : 'Closed'}
+                Session {admissionSession(w)} · {w.admissions_open ? 'Admissions Open' : 'Closed'}
               </p>
               <h1 className="font-serif text-2xl sm:text-3xl font-bold mt-1">{txt(controls, 'admissions_page_title', 'Online Admission Form')}</h1>
               {w.classes_offered && <p className="text-xs text-white/80 mt-1">{w.classes_offered}</p>}
@@ -353,7 +379,7 @@ export default function DisEdgeThemeView({
 
             {w.admissions_open && sectionOn(controls, 'admission_form') ? (
               <form onSubmit={handleAdmissionInquirySubmit} className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_name', 'Your Name *')}</label>
                     <input
@@ -511,7 +537,7 @@ export default function DisEdgeThemeView({
 
         {/* -------- SUBPAGE: NOTICES / UPDATES -------- */}
         {activePage === 'notices' && (
-          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} />
+          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} site={w} />
         )}
 
         {/* -------- SUBPAGE: CONTACT (details + map only, no form) -------- */}
@@ -548,105 +574,12 @@ export default function DisEdgeThemeView({
         )}
       </main>
 
-      {/* CLEAN CRISP WHITE FOOTER (DIS Edge Style - Screenshot 3) */}
+      {/* Footer — same links & labels on every theme */}
       {sectionOn(controls, 'footer') && (
-      <footer className="bg-white border-t border-neutral-200 relative overflow-hidden">
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 py-14 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 text-xs">
-          {/* Left Campus Visual Accent */}
-          <div className="lg:col-span-3 flex flex-col justify-end space-y-3">
-            <div className="rounded-xl overflow-hidden border border-neutral-200 shadow-sm max-w-[200px]">
-              <img src={imgs.hero_campus} onError={onMediaError('hero_campus')} alt={w.brand_name} className="w-full h-28 object-cover" />
-            </div>
-            <p className="font-serif font-bold text-sm text-[#1c7c54]">{w.brand_name}</p>
-          </div>
+        <SiteFooter w={w} slug={slug} qs={qs} pal={pal} waHref={waHref} nav={nav} variant="light" image={imgs.hero_campus} />
+      )}
 
-          {/* Quick Links */}
-          <div className="lg:col-span-3 space-y-3 sm:text-center">
-            <h3 className="inline-block font-bold text-sm text-[#1c7c54] border-b-2 border-[#1c7c54] pb-0.5">
-              {txt(controls, 'footer_col1_title', 'Quick Links')}
-            </h3>
-            <ul className="space-y-2 text-neutral-700">
-              {nav.map((l) => (
-                <li key={l.id}>
-                  <Link to={l.to} className="hover:text-[#1c7c54]">
-                    {l.label.charAt(0) + l.label.slice(1).toLowerCase()}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          {/* Parent Section */}
-          <div className="lg:col-span-3 space-y-3 sm:text-center">
-            <h3 className="inline-block font-bold text-sm text-[#1c7c54] border-b-2 border-[#1c7c54] pb-0.5">
-              {txt(controls, 'footer_col2_title', 'Parent Section')}
-            </h3>
-            <ul className="space-y-2 text-neutral-700">
-              <li><Link to={`/school/${slug}/admissions${qs}`} className="hover:text-[#1c7c54]">{txt(controls, 'footer_admission_label', 'Admission')}</Link></li>
-              <li><Link to={`/school/${slug}/gallery${qs}`} className="hover:text-[#1c7c54]">{txt(controls, 'footer_achievers_label', 'Achievers & Alumni')}</Link></li>
-              <li><Link to={`/school/${slug}/contact${qs}`} className="hover:text-[#1c7c54]">{txt(controls, 'footer_help_label', 'Helpdesk')}</Link></li>
-            </ul>
-          </div>
-
-          {/* Information */}
-          <div className="lg:col-span-3 space-y-3">
-            <h3 className="inline-block font-bold text-sm text-[#1c7c54] border-b-2 border-[#1c7c54] pb-0.5">
-              {txt(controls, 'footer_col3_title', 'Information')}
-            </h3>
-            <div className="space-y-2.5 text-neutral-700">
-              {w.address && (
-                <p className="flex items-start gap-2">
-                  <MapPin className="w-4 h-4 shrink-0 mt-0.5 text-neutral-500" />
-                  <span>{w.address}</span>
-                </p>
-              )}
-              {w.email && (
-                <p className="flex items-center gap-2">
-                  <Mail className="w-4 h-4 shrink-0 text-neutral-500" />
-                  <a href={`mailto:${w.email}`} className="hover:text-[#1c7c54] break-all">{w.email}</a>
-                </p>
-              )}
-              {w.phone && (
-                <p className="flex items-center gap-2">
-                  <Phone className="w-4 h-4 shrink-0 text-neutral-500" />
-                  <a href={`tel:${w.phone}`} className="hover:text-[#1c7c54]">{w.phone}</a>
-                </p>
-              )}
-              {w.school_hours && (
-                <p className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 shrink-0 text-neutral-500" />
-                  <span>{w.school_hours}</span>
-                </p>
-              )}
-            </div>
-
-            {waHref && (
-              <div className="pt-2 flex items-center gap-2">
-                <a
-                  href={waHref}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label="WhatsApp"
-                  className="w-8 h-8 rounded-full border border-[#1c7c54] text-[#ea8f37] flex items-center justify-center hover:bg-[#1c7c54]/5"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                </a>
-                {w.email && (
-                  <a
-                    href={`mailto:${w.email}`}
-                    aria-label="Email"
-                    className="w-8 h-8 rounded-full border border-[#1c7c54] text-[#ea8f37] flex items-center justify-center hover:bg-[#1c7c54]/5"
-                  >
-                    <Mail className="w-4 h-4" />
-                  </a>
-                )}
-                <SocialLinks w={w} style={{ borderColor: '#1c7c54', color: '#ea8f37' }} />
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Scroll to top button */}
+      {sectionOn(controls, 'scroll_top') && (
         <button
           type="button"
           aria-label="Scroll to top"
@@ -655,7 +588,6 @@ export default function DisEdgeThemeView({
         >
           <ArrowUp className="w-4 h-4" />
         </button>
-      </footer>
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import { CURRENT_YEAR, sessionRange } from '../lib/session';
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -134,7 +135,7 @@ const AI_SHOWCASE_SCHOOLS = [
     hero: 'Shaping Confident, Curious Global Learners',
     subtitle: 'CBSE campus with smart classrooms, STEM labs and a 5-acre sports academy.',
     hex: '#1e3a8a',
-    footer: 'Admissions open 2026–27',
+    footer: `Admissions open ${sessionRange()}`,
   },
   {
     schoolName: "St. Xavier's Global School",
@@ -734,7 +735,7 @@ export default function LandingPage() {
                       <span className="font-bold text-[#16A34A]">₹14,500 ✓</span>
                     </div>
                     <div className="flex items-center justify-between bg-gray-50 px-2.5 py-1.5 rounded-lg">
-                      <span className="font-medium text-[#1D2B4F]">📢 Admissions Open 2026</span>
+                      <span className="font-medium text-[#1D2B4F]">📢 Admissions Open {CURRENT_YEAR}</span>
                       <span className="text-[#F59E0B] font-semibold">Live</span>
                     </div>
                   </div>

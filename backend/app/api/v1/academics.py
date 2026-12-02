@@ -7,7 +7,7 @@ import secrets
 from datetime import date, datetime, timezone
 from typing import List, Optional
 
-from app.api.v1.features import require_feature
+from app.api.v1.features import module_enabled_for_school, require_feature
 from app.core.auth import get_current_school, require_school_perm_school
 from app.core.config import get_settings
 from app.db.database import get_db
@@ -173,7 +173,7 @@ def _build_class_fee_analytics(students: list[Student], fees: list[FeePayment]) 
 
 
 # ── Dashboard Summary ────────────────────────────────────────────────────────
-@router.get("/dashboard/summary")
+@router.get("/dashboard/summary", dependencies=[Depends(require_feature("overview"))])
 def dashboard_summary(
     school: School = Depends(get_current_school),
     db: Session = Depends(get_db),
@@ -181,11 +181,23 @@ def dashboard_summary(
     cfg = get_settings()
     today_str = date.today().isoformat()
 
+    # Overview is dynamic: only enabled modules contribute data or KPIs.
+    def on(key: str) -> bool:
+        return module_enabled_for_school(db, school, key)
+
+    show_students = on("students")
+    show_admissions = on("admissions")
+    show_attendance = on("attendance")
+    show_fees = on("fees")
+    show_website = on("website")
+    show_notices = on("notices")
+    show_inquiries = on("inquiries")
+
     students = (
         db.query(Student)
         .filter(Student.school_id == school.id, Student.status == "active")
         .all()
-    )
+    ) if (show_students or show_fees or show_attendance) else []
     student_ids = [s.id for s in students]
 
     admissions = (
@@ -193,7 +205,7 @@ def dashboard_summary(
         .filter(AdmissionApplication.school_id == school.id)
         .order_by(AdmissionApplication.created_at.desc())
         .all()
-    )
+    ) if show_admissions else []
     pending_admissions = sum(
         1 for a in admissions if a.status in ("new", "reviewed", "test_scheduled", "approved")
     )
@@ -202,16 +214,18 @@ def dashboard_summary(
         db.query(AttendanceRecord)
         .filter(AttendanceRecord.school_id == school.id, AttendanceRecord.date == today_str)
         .all()
-    )
+    ) if show_attendance else []
     present_today = sum(1 for r in today_att if r.status in ("present", "late"))
     marked_today = len(today_att)
     attendance_today_pct = (
         round((present_today / marked_today) * 100)
         if marked_today > 0
-        else (round(sum(s.attendance_pct for s in students) / len(students)) if students else 0)
+        else (round(sum(s.attendance_pct for s in students) / len(students)) if (students and show_attendance) else 0)
     )
 
-    fees = db.query(FeePayment).filter(FeePayment.school_id == school.id).all()
+    fees = (
+        db.query(FeePayment).filter(FeePayment.school_id == school.id).all()
+    ) if show_fees else []
     total_fee_due = sum(f.amount_due for f in fees)
     total_fee_collected = sum(f.amount_paid for f in fees)
     total_fee_pending = max(0, total_fee_due - total_fee_collected)
@@ -233,12 +247,35 @@ def dashboard_summary(
         .order_by(SchoolNotice.created_at.desc())
         .limit(4)
         .all()
-    )
+    ) if show_notices else []
 
-    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first() if show_website else None
     public_url = f"{cfg.PUBLIC_APP_URL.rstrip('/')}/school/{site.slug}" if site and site.slug else ""
 
+    # Admission enquiries (Communication → Inquiries) — total + unread.
+    total_inquiries = 0
+    new_inquiries = 0
+    if show_inquiries:
+        try:
+            from app.models.models import WebsiteInquiry
+
+            q = db.query(WebsiteInquiry).filter(WebsiteInquiry.school_id == school.id)
+            total_inquiries = q.count()
+            new_inquiries = q.filter(WebsiteInquiry.status == "new").count()
+        except Exception:  # noqa: BLE001 — inbox is optional
+            total_inquiries = 0
+            new_inquiries = 0
+
     return {
+        "features": {
+            "students": show_students,
+            "admissions": show_admissions,
+            "attendance": show_attendance,
+            "fees": show_fees,
+            "website": show_website,
+            "notices": show_notices,
+            "inquiries": show_inquiries,
+        },
         "school": {
             "id": school.id,
             "school_name": school.school_name,
@@ -258,6 +295,8 @@ def dashboard_summary(
             "total_fee_collected": total_fee_collected,
             "total_fee_pending": total_fee_pending,
             "fee_collection_pct": fee_collection_pct,
+            "new_inquiries": new_inquiries,
+            "total_inquiries": total_inquiries,
         },
         "website": {
             "exists": bool(site),

@@ -1,3 +1,4 @@
+import { sessionRange } from '../lib/session';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -112,7 +113,7 @@ function buildInitialState(initialApp, meta) {
     application_id: initialApp?.id || null,
     registration_no: fd.registration_no || initialApp?.registration_no || meta?.next_registration_no || '1',
     admission_date: fd.admission_date || todayFormatted(),
-    academic_session: fd.academic_session || initialApp?.academic_session || meta?.academic_session || '2026–27',
+    academic_session: fd.academic_session || initialApp?.academic_session || meta?.academic_session || sessionRange(),
     photo_url: fd.photo_url || initialApp?.photo_url || '',
     student_name: fd.student_name || initialApp?.student_name || '',
     gender: fd.gender || initialApp?.gender || 'Male',
@@ -160,7 +161,7 @@ export default function OfficialAdmissionForm({
     school_name: '',
     address: '',
     city: '',
-    academic_session: '2026–27',
+    academic_session: sessionRange(),
     classes_offered: 'Nursery to Class XII',
   });
   const [form, setForm] = useState(() => buildInitialState(initialApplication, null));
@@ -187,7 +188,7 @@ export default function OfficialAdmissionForm({
             registration_no: initialApplication?.form_data?.registration_no
               ? prev.registration_no
               : (res.next_registration_no || prev.registration_no),
-            academic_session: prev.academic_session || res.academic_session || '2026–27',
+            academic_session: prev.academic_session || res.academic_session || sessionRange(),
           };
           // Auto-populate default class fee + instalments for a new admission entry
           if (!initialApplication && (!prev.instalments || !prev.instalments.length)) {

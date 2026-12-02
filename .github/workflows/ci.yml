@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
   workflow_call:
+    inputs:
+      skip_frontend:
+        description: "Skip the frontend build (the deploy build re-verifies it)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -13,6 +18,13 @@ permissions:
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Fast, non-interactive tooling everywhere.
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  NPM_CONFIG_AUDIT: "false"
+  NPM_CONFIG_FUND: "false"
+  NPM_CONFIG_PROGRESS: "false"
 
 jobs:
   backend:
@@ -40,6 +52,9 @@ jobs:
 
   frontend:
     name: frontend (build)
+    # The deploy pipeline builds the SPA inside the Docker image, so the
+    # reusable gate call skips this job and saves a duplicate npm ci + vite build.
+    if: ${{ inputs.skip_frontend != true }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,23 +65,13 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install
         working-directory: frontend
-        run: npm ci --no-audit --no-fund
+        run: npm ci --no-audit --no-fund --prefer-offline
       - name: Build
         working-directory: frontend
         run: npm run build
 
-  docker:
-    name: docker (build only, no push)
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - name: Build image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: false
-          build-args: GIT_SHA=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+# NOTE: the "docker (build only)" job was removed on purpose.
+# It rebuilt the exact image that deploy.yml builds again, adding 4-6 minutes to
+# every production deploy. The Dockerfile is still validated by the build-push
+# job in deploy.yml (which runs in parallel with the gate), and on PRs by
+# reviewers running `docker build` when a Dockerfile change is part of the diff.

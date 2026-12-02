@@ -12,6 +12,12 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+def current_session() -> str:
+    """Live academic session label, e.g. 2026–27 (never hardcode a year)."""
+    year = _now().year
+    return f"{year}–{str(year + 1)[-2:]}"
+
+
 class School(Base):
     __tablename__ = "schools"
 
@@ -27,6 +33,11 @@ class School(Base):
     school_code = Column(String(60), default="")
     role = Column(String(30), default="school")  # "school" | "super_admin"
     is_active = Column(Boolean, default=True)
+    # Self-registration is never trusted: pending → admin review → active.
+    # pending | active | rejected | suspended
+    status = Column(String(20), default="active", index=True)
+    review_note = Column(Text, default="")
+    approved_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now)
 
 
@@ -49,7 +60,7 @@ class SchoolWebsite(Base):
 
     # Admissions Page
     admissions_open = Column(Boolean, default=True)
-    admission_session = Column(String(40), default="2026–27")
+    admission_session = Column(String(40), default=current_session)
     admission_notice = Column(Text, default="")
     classes_offered = Column(String(200), default="Nursery to Class XII (Science, Commerce & Humanities)")
     admission_fee_note = Column(String(240), default="Registration open · Campus tour & scholarship test available")
@@ -76,8 +87,8 @@ class SchoolWebsite(Base):
     videos_json = Column(Text, default="[]")
 
     # Per-client gallery limits (editable from Super Admin → Client Control)
-    gallery_photo_limit = Column(Integer, default=10)
-    gallery_video_limit = Column(Integer, default=12)
+    gallery_photo_limit = Column(Integer, default=50)
+    gallery_video_limit = Column(Integer, default=50)
 
     # About Us Page
     about_title = Column(String(200), default="")
@@ -129,7 +140,7 @@ class AdmissionApplication(Base):
     dob = Column(String(30), default="")
     gender = Column(String(20), default="Male")
     applying_class = Column(String(50), nullable=False)
-    academic_session = Column(String(30), default="2026–27")
+    academic_session = Column(String(30), default=current_session)
     parent_name = Column(String(140), nullable=False)
     phone = Column(String(40), nullable=False)
     email = Column(String(160), default="")
@@ -201,6 +212,7 @@ class SchoolNotice(Base):
     attachment_url = Column(String(500), default="")
     attachment_name = Column(String(200), default="")
     is_pinned = Column(Boolean, default=False)
+    is_default = Column(Boolean, default=False)  # auto-seeded admission notice, editable by the school
     created_at = Column(DateTime(timezone=True), default=_now)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 
@@ -223,7 +235,7 @@ class FeePayment(Base):
     id = Column(Integer, primary_key=True, index=True)
     school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
     student_id = Column(Integer, ForeignKey("students.id", ondelete="CASCADE"), index=True, nullable=False)
-    term_name = Column(String(100), default="Term 1 Tuition (2026–27)")
+    term_name = Column(String(100), default=lambda: f"Term 1 Tuition ({current_session()})")
     amount_due = Column(Integer, default=18000)
     amount_paid = Column(Integer, default=0)
     status = Column(String(24), default="pending")  # paid | partial | pending

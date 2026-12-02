@@ -24,6 +24,11 @@ import { getThemeImages } from '../lib/themeImages';
 import { mapEmbedUrl } from '../lib/mapEmbed';
 import { getThemeControls } from '../lib/themeControls';
 import { siteNav } from '../lib/siteNav';
+import SiteFooter from '../components/themes/SiteFooter';
+import SiteTopBar from '../components/themes/SiteTopBar';
+import NavNoticePill from '../components/themes/NavNoticePill';
+import NavLoginButton from '../components/themes/NavLoginButton';
+import { admissionSession } from '../lib/session';
 import OrchidsThemeView from '../components/themes/OrchidsThemeView';
 import DisEdgeThemeView from '../components/themes/DisEdgeThemeView';
 import GoenkaThemeView from '../components/themes/GoenkaThemeView';
@@ -92,7 +97,7 @@ function draftIdentity(site, sp) {
     })),
     tagline: tagline || `Inspiring Excellence in Education · ${city}`,
     hero_title: `Shaping Bright Futures at ${name}`,
-    hero_subtitle: `${board}-affiliated campus in ${city} offering smart classrooms, holistic academics, sports & online admissions for Session ${site.admission_session || '2026–27'}.`,
+    hero_subtitle: `${board}-affiliated campus in ${city} offering smart classrooms, holistic academics, sports & online admissions for Session ${admissionSession(site)}.`,
     about_title: `About ${name}`,
     about_description: `A modern co-educational campus committed to strong academic foundations, modern classrooms, dedicated mentorship, and all-round student development at ${name}.`,
   };
@@ -114,7 +119,7 @@ function sampleIdentity(site) {
     })),
     tagline: `Inspiring Excellence in Education · ${SAMPLE_IDENTITY.city}`,
     hero_title: `Shaping Bright Futures at ${name}`,
-    hero_subtitle: `${board}-affiliated campus in ${SAMPLE_IDENTITY.city} offering smart classrooms, holistic academics, sports & online admissions for Session ${site.admission_session || '2026–27'}.`,
+    hero_subtitle: `${board}-affiliated campus in ${SAMPLE_IDENTITY.city} offering smart classrooms, holistic academics, sports & online admissions for Session ${admissionSession(site)}.`,
     about_title: `About ${name}`,
     about_description:
       `A modern co-educational campus committed to strong academic foundations, modern STEM labs, dedicated mentorship, and all-round student development at ${name}.`,
@@ -330,7 +335,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
 
   const waHref = whatsappLink(
     w.whatsapp || w.phone,
-    `Hello ${w.brand_name}, I would like information about admissions for ${w.admission_session}.`,
+    `Hello ${w.brand_name}, I would like information about admissions for ${admissionSession(w)}.`,
   );
 
   const themeKey = (w.theme_layout || w.theme_color || '').toLowerCase();
@@ -379,7 +384,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
 
   // Ticker items matching DPS top bar
   const tickerItems = [
-    w.admissions_open ? `ADMISSIONS OPEN NOW — ${w.admission_session}` : null,
+    w.admissions_open ? `ADMISSIONS OPEN NOW — ${admissionSession(w)}` : null,
     w.admission_notice || null,
     ...notices.slice(0, 2).map((n) => n.title),
   ].filter(Boolean);
@@ -395,7 +400,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
     },
     {
       image: imgs.hero_campus,
-      headline: `ADMISSIONS OPEN ${w.admission_session || '2026–27'}`,
+      headline: `ADMISSIONS OPEN ${admissionSession(w)}`,
     },
     {
       image: imgs.admissions,
@@ -430,26 +435,6 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
     },
   ];
 
-  // Home gallery grid: uploaded school photos first, then theme images.
-  const uploadedPhotos = (Array.isArray(w.photos) ? w.photos : []).filter((p) => p && p.url).slice(0, 6);
-  const homeGalleryPhotos = (uploadedPhotos.length
-    ? uploadedPhotos.map((p, i) => ({
-        src: resolveMediaUrl(p.url),
-        caption: p.caption || `School Photo ${i + 1}`,
-      }))
-    : [
-        imgs.hero_campus,
-        imgs.classroom,
-        imgs.admissions,
-        imgs.campus_life,
-        imgs.stats_banner,
-        imgs.enquiry_banner,
-      ].map((src, i) => ({
-        src,
-        caption: ['Campus View', 'Smart Classroom', 'Student Collaboration', 'Early Learning', 'Academic Hall', 'Campus Seminar'][i],
-      }))
-  );
-
   const visibleNotices = showAllNotices ? notices : notices.slice(0, 3);
 
   const initials = (name) =>
@@ -462,7 +447,10 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-800 relative">
-      {/* 1. Top Announcement Ticker Bar */}
+      {/* 1. Utility strip — phone + email + admission session (same on every theme) */}
+      <SiteTopBar w={w} slug={slug} qs={qs} pal={pal} />
+
+      {/* 1b. Announcement ticker */}
       <div className="overflow-hidden text-white text-[11px] sm:text-xs font-semibold py-2" style={{ backgroundColor: pal.s600 }}>
         <div className="animate-school-marquee">
           {[0, 1].map((dup) => (
@@ -509,7 +497,9 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
           <nav className="hidden md:flex items-center gap-4 lg:gap-6">
             {navLinks.map((l) => {
               const active = activePage === l.id;
-              return (
+              return l.id === 'notices' ? (
+                <NavNoticePill key={l.id} to={l.to} id={l.id} label={l.label} active={active} color={pal.s600} />
+              ) : (
                 <Link
                   key={l.id}
                   to={l.to}
@@ -526,14 +516,22 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
             })}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => setMobileMenu(true)}
-            className="md:hidden p-2 border border-neutral-200 text-neutral-700"
-            aria-label="Open menu"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <NavLoginButton
+              to="/login"
+              color={pal.s600}
+              size="sm"
+              className="hidden sm:inline-flex"
+            />
+            <button
+              type="button"
+              onClick={() => setMobileMenu(true)}
+              className="md:hidden p-2 border border-neutral-200 text-neutral-700"
+              aria-label="Open menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -552,6 +550,19 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
               </div>
               <div className="flex flex-col space-y-1">
                 {navLinks.map((l) => (
+                  l.id === 'notices' ? (
+                    <NavNoticePill
+                      key={l.id}
+                      to={l.to}
+                      id={l.id}
+                      label={l.label}
+                      active={activePage === l.id}
+                      color={pal.s600}
+                      size="sm"
+                      onClick={() => setMobileMenu(false)}
+                      className="self-start mt-1"
+                    />
+                  ) : (
                   <Link
                     key={l.id}
                     to={l.to}
@@ -564,16 +575,25 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                   >
                     {l.label}
                   </Link>
+                  )
                 ))}
               </div>
             </div>
-            <Link
-              to={`/school/${slug}/admissions${qs}`}
-              className="w-full py-3 text-center text-white text-xs font-bold uppercase tracking-wider"
-              style={{ backgroundColor: pal.s600 }}
-            >
-              Enquire Now
-            </Link>
+            <div className="space-y-2">
+              <Link
+                to={`/school/${slug}/admissions${qs}`}
+                className="block w-full py-3 text-center text-white text-xs font-bold uppercase tracking-wider"
+                style={{ backgroundColor: pal.s600 }}
+              >
+                Enquire Now
+              </Link>
+              <NavLoginButton
+                to="/login"
+                color={pal.s600}
+                onClick={() => setMobileMenu(false)}
+                className="w-full py-3 justify-center"
+              />
+            </div>
           </div>
         </div>
       )}
@@ -770,7 +790,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                                 {n.category || 'CAMPUS UPDATE'}
                               </span>
                               <p className="mt-1 text-sm font-black uppercase tracking-tight text-neutral-900 line-clamp-2 leading-tight">
-                                {w.admission_session}
+                                {admissionSession(w)}
                               </p>
                             </div>
                           </div>
@@ -799,26 +819,22 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
               </section>
             )}
 
-            {/* Gallery (Clean 3-Column Photo Grid) */}
+            {/* Gallery — every uploaded photo + embedded videos */}
             <section className="bg-white pt-10 pb-16 sm:pb-20 px-4 sm:px-6">
               <div className="max-w-6xl mx-auto">
                 <h2 className="text-3xl sm:text-4xl font-black text-neutral-800 uppercase tracking-tight text-center">
                   GALLERY
                 </h2>
-                <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                  {homeGalleryPhotos.map((item, idx) => (
-                    <Link
-                      key={idx}
-                      to={`/school/${slug}/gallery${qs}`}
-                      className="group relative aspect-[16/10] overflow-hidden bg-neutral-100 block"
-                    >
-                      <img
-                        src={item.src}
-                        alt={item.caption}
-                        className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
-                      />
-                    </Link>
-                  ))}
+                <div className="mt-10">
+                  <GalleryShowcase
+                    photos={w.photos}
+                    videos={w.videos}
+                    pal={pal}
+                    accent={pal.s400}
+                    brand={w.brand_name}
+                    heading="Campus Photo Gallery"
+                    videoHeading="Campus Video Gallery"
+                  />
                 </div>
               </div>
             </section>
@@ -833,7 +849,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                   <h2 className="text-3xl sm:text-5xl font-black uppercase leading-none tracking-tight">
                     ADMISSIONS OPEN
                     <br />
-                    {w.admission_session || '2026–27'}
+                    {admissionSession(w)}
                   </h2>
                   <Link
                     to={`/school/${slug}/admissions${qs}`}
@@ -862,7 +878,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
             <div style={{ backgroundColor: pal.s600 }} className="text-white py-12 px-5">
               <div className="max-w-4xl mx-auto">
                 <p className="text-xs font-bold uppercase tracking-widest text-white/80">
-                  Session {w.admission_session} · {w.admissions_open ? 'Admissions Open' : 'Closed'}
+                  Session {admissionSession(w)} · {w.admissions_open ? 'Admissions Open' : 'Closed'}
                 </p>
                 <h1 className="text-2xl sm:text-4xl font-black uppercase tracking-tight mt-1">
                   Admission Enquiry
@@ -1056,7 +1072,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
 
         {/* -------- NOTICES / UPDATES PAGE -------- */}
         {activePage === 'notices' && (
-          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} />
+          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} site={w} />
         )}
 
         {/* -------- CONTACT PAGE -------- */}
@@ -1114,96 +1130,8 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
         )}
       </main>
 
-      {/* Clean Light Institutional Footer (DPS Style) */}
-      <footer className="bg-neutral-50 border-t border-neutral-200 text-neutral-700">
-        <div className="max-w-6xl mx-auto px-5 sm:px-8 py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 text-xs">
-          <div className="space-y-3">
-            <div className="flex items-center gap-2.5">
-              <div
-                className="w-11 h-11 flex items-center justify-center shrink-0 overflow-hidden bg-white"
-                style={{ border: `1.5px solid ${pal.s600}`, borderRadius: '8px' }}
-              >
-                {w.logo_url ? (
-                  <img src={resolveMediaUrl(w.logo_url)} alt={w.brand_name} className="w-full h-full object-contain p-1" />
-                ) : (
-                  <GraduationCap className="w-5 h-5" style={{ color: pal.s600 }} />
-                )}
-              </div>
-              <span className="font-black text-xs uppercase leading-tight" style={{ color: pal.s600 }}>
-                {w.brand_name}
-              </span>
-            </div>
-            {(w.address || w.city) && (
-              <p className="leading-relaxed font-medium" style={{ color: pal.s700 }}>
-                {w.address}
-                {w.city && !(w.address || '').toLowerCase().includes(w.city.toLowerCase()) ? `, ${w.city}` : ''}
-              </p>
-            )}
-          </div>
-
-          <div className="space-y-2.5">
-            <h3 className="font-extrabold uppercase tracking-wider text-neutral-800">IMPORTANT LINKS</h3>
-            <ul className="space-y-1.5 font-bold uppercase text-[11px]" style={{ color: pal.s600 }}>
-              <li><Link to={`/school/${slug}${qs}`} className="hover:underline">HOME</Link></li>
-              <li><Link to={`/school/${slug}/gallery${qs}`} className="hover:underline">GALLERY</Link></li>
-              <li><Link to={`/school/${slug}/contact${qs}`} className="hover:underline">CONTACT US</Link></li>
-            </ul>
-          </div>
-
-          <div className="space-y-2.5">
-            <h3 className="font-extrabold uppercase tracking-wider text-neutral-800">USEFUL LINKS</h3>
-            <ul className="space-y-1.5 font-bold uppercase text-[11px]" style={{ color: pal.s600 }}>
-              <li><Link to={`/school/${slug}/admissions${qs}`} className="hover:underline">ADMISSIONS</Link></li>
-              <li><Link to={`/school/${slug}/academics${qs}`} className="hover:underline">ACADEMICS</Link></li>
-              <li><Link to={`/school/${slug}/about${qs}`} className="hover:underline">ABOUT US</Link></li>
-            </ul>
-          </div>
-
-          <div className="space-y-2">
-            <h3 className="font-extrabold uppercase tracking-wider text-neutral-800">CONTACT US</h3>
-            {w.phone && (
-              <p>
-                Phone:{' '}
-                <a href={`tel:${w.phone}`} className="font-bold hover:underline" style={{ color: pal.s600 }}>
-                  {w.phone}
-                </a>
-              </p>
-            )}
-            {w.whatsapp && w.whatsapp !== w.phone && (
-              <p>
-                Mobile:{' '}
-                <a href={`tel:${w.whatsapp}`} className="font-bold hover:underline" style={{ color: pal.s600 }}>
-                  {w.whatsapp}
-                </a>
-              </p>
-            )}
-            {w.email && (
-              <p>
-                Email:{' '}
-                <a href={`mailto:${w.email}`} className="font-bold hover:underline break-all" style={{ color: pal.s600 }}>
-                  {w.email}
-                </a>
-              </p>
-            )}
-            {waHref && (
-              <div className="pt-2">
-                <a
-                  href={waHref}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label="WhatsApp"
-                  className="inline-flex items-center justify-center w-8 h-8 rounded-full border hover:opacity-80"
-                  style={{ borderColor: pal.s600, color: pal.s600 }}
-                >
-                  <MessageCircle className="w-4 h-4" />
-                </a>
-                <SocialLinks w={w} className="ml-2" style={{ borderColor: pal.s600, color: pal.s600 }} />
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="h-2 w-full" style={{ backgroundColor: pal.s600 }} />
-      </footer>
+      {/* Footer — same links & labels on every theme */}
+      <SiteFooter w={w} slug={slug} qs={qs} pal={pal} waHref={waHref} nav={navLinks} variant="light" image={imgs.hero_campus} />
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { sessionRange } from '../lib/session';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import {
@@ -340,7 +341,7 @@ export default function WebsiteSetupPage() {
         hero_subtitle: form.hero_subtitle || '',
         board: form.board || '',
         admissions_open: Boolean(form.admissions_open),
-        admission_session: form.admission_session || '2026–27',
+        admission_session: form.admission_session || sessionRange(),
         admission_notice: form.admission_notice || '',
         classes_offered: form.classes_offered || '',
         admission_fee_note: form.admission_fee_note || '',
@@ -664,7 +665,7 @@ export default function WebsiteSetupPage() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Academic Session</label>
-                    <input value={form.admission_session || ''} onChange={(e) => setField('admission_session', e.target.value)} placeholder="2026–27" className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
+                    <input value={form.admission_session || ''} onChange={(e) => setField('admission_session', e.target.value)} placeholder={sessionRange()} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">Classes Offered</label>

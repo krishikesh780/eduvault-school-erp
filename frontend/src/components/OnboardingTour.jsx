@@ -57,7 +57,7 @@ const ADMIN_STEPS = [
   },
 ];
 
-export default function OnboardingTour({ schoolId, isAdmin = false }) {
+export default function OnboardingTour({ schoolId, isAdmin = false, enabled = true }) {
   const storageKey = `eduvault_tour_done_${schoolId || 'guest'}`;
   const location = useLocation();
   const navigate = useNavigate();
@@ -68,9 +68,9 @@ export default function OnboardingTour({ schoolId, isAdmin = false }) {
   const [stepIdx, setStepIdx] = useState(0);
   const [rect, setRect] = useState(null);
 
-  // Auto-start once per school when first landing on dashboard
+  // Quick Tour is Super Admin only — client dashboards stay clean.
   useEffect(() => {
-    if (!schoolId) return;
+    if (!schoolId || !enabled) return;
     if (location.pathname !== homeRoute) return;
     if (!localStorage.getItem(storageKey)) {
       const t = setTimeout(() => {
@@ -80,10 +80,11 @@ export default function OnboardingTour({ schoolId, isAdmin = false }) {
       return () => clearTimeout(t);
     }
     return undefined;
-  }, [schoolId, location.pathname, homeRoute, storageKey]);
+  }, [schoolId, location.pathname, homeRoute, storageKey, enabled]);
 
   // Allow launching tour cleanly from sidebar button
   useEffect(() => {
+    if (!enabled) return undefined;
     const handler = () => {
       setStepIdx(0);
       if (location.pathname !== homeRoute) navigate(homeRoute);
@@ -91,12 +92,12 @@ export default function OnboardingTour({ schoolId, isAdmin = false }) {
     };
     window.addEventListener('eduvault:start-tour', handler);
     return () => window.removeEventListener('eduvault:start-tour', handler);
-  }, [homeRoute, location.pathname, navigate]);
+  }, [homeRoute, location.pathname, navigate, enabled]);
 
   const step = steps[stepIdx];
 
   useLayoutEffect(() => {
-    if (!open || !step) {
+    if (!enabled || !open || !step) {
       setRect(null);
       return undefined;
     }
@@ -175,7 +176,7 @@ export default function OnboardingTour({ schoolId, isAdmin = false }) {
 
   return (
     <>
-      {open && step && (
+      {enabled && open && step && (
         <div className="fixed inset-0 z-50 pointer-events-auto">
           <div className="fixed inset-0 bg-slate-950/50 transition-opacity" onClick={closeTour} />
 

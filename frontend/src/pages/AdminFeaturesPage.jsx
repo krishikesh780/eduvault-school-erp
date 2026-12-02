@@ -95,6 +95,7 @@ export default function AdminFeaturesPage({ embedded = false }) {
   const [assigning, setAssigning] = useState(null); // module being assigned
   const [assignForm, setAssignForm] = useState({ scope: 'all', school_ids: [], enabled: true, set_default: false });
   const [assignSaving, setAssignSaving] = useState(false);
+  const [quickBusy, setQuickBusy] = useState(null);
   const [dragId, setDragId] = useState(null);
   const [dropId, setDropId] = useState(null);
   const [reordering, setReordering] = useState(false);
@@ -177,6 +178,40 @@ export default function AdminFeaturesPage({ embedded = false }) {
       toast.error(err.message || 'Could not load feature control');
     } finally {
       setLoading(false);
+    }
+  }
+
+  // One-checkbox bulk control: tick to give this module to every client.
+  async function bulkAllClients(mod, checked) {
+    setQuickBusy(`${mod.id}:all`);
+    try {
+      await apiFetch(`/features/admin/modules/${mod.id}/assign`, {
+        method: 'POST',
+        body: JSON.stringify({ scope: 'all', school_ids: [], enabled: checked, set_default: false }),
+      });
+      toast.success(`${mod.label} ${checked ? 'enabled' : 'disabled'} for all clients`);
+      await load();
+    } catch (err) {
+      toast.error(err.message || 'Could not update all clients');
+    } finally {
+      setQuickBusy(null);
+    }
+  }
+
+  // Checkbox that decides what a brand-new client gets by default.
+  async function setNewClientDefault(mod, checked) {
+    setQuickBusy(`${mod.id}:new`);
+    try {
+      await apiFetch(`/features/admin/modules/${mod.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ default_enabled: checked }),
+      });
+      toast.success(`New clients ${checked ? 'will get' : 'will NOT get'} ${mod.label}`);
+      await load();
+    } catch (err) {
+      toast.error(err.message || 'Could not update default');
+    } finally {
+      setQuickBusy(null);
     }
   }
 
@@ -498,6 +533,11 @@ export default function AdminFeaturesPage({ embedded = false }) {
               <GripVertical className="w-3 h-3 text-[#EE6330]" />
               Drag rows to set the sidebar order clients see. Order saves automatically.
             </p>
+            <p className="text-[10px] text-gray-500">
+              <span className="font-semibold text-gray-600">All clients</span> = access right now ·{' '}
+              <span className="font-semibold text-gray-600">New clients</span> = what a freshly added
+              school gets by default (keep only the minimum ticked).
+            </p>
             {reordering && (
               <span className="text-[10px] font-semibold text-[#EE6330] inline-flex items-center gap-1">
                 <Loader2 className="w-3 h-3 animate-spin" /> Saving order…
@@ -507,9 +547,10 @@ export default function AdminFeaturesPage({ embedded = false }) {
         <div className="bg-white border border-orange-100 rounded-2xl overflow-hidden">
           <div className="hidden md:grid grid-cols-12 gap-2 px-4 py-2.5 bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase tracking-wide text-gray-400">
             <div className="col-span-4">Module</div>
-            <div className="col-span-3">Route</div>
+            <div className="col-span-2">Route</div>
             <div className="col-span-2">Group</div>
-            <div className="col-span-2">Permission</div>
+            <div className="col-span-1">Permission</div>
+            <div className="col-span-2 text-center">All clients · New</div>
             <div className="col-span-1 text-right">Actions</div>
           </div>
           {filteredModules.length === 0 ? (
@@ -584,14 +625,42 @@ export default function AdminFeaturesPage({ embedded = false }) {
                     </div>
                   </div>
                 </div>
-                <div className="md:col-span-3 text-[11px] font-mono text-gray-600 truncate">{mod.path}</div>
+                <div className="md:col-span-2 text-[11px] font-mono text-gray-600 truncate">{mod.path}</div>
                 <div className="md:col-span-2">
                   <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
                     {mod.group_label}
                   </span>
                 </div>
-                <div className="md:col-span-2 text-[10px] text-gray-500">
+                <div className="md:col-span-1 text-[10px] text-gray-500">
                   {mod.permission || 'everyone'}
+                </div>
+                <div className="md:col-span-2 flex items-center justify-center gap-4">
+                  <label
+                    title="Tick = every client school can use this module right now"
+                    className="flex flex-col items-center gap-1 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={quickBusy === `${mod.id}:all`}
+                      checked={(mod.enabled_count ?? 0) >= schools.length && schools.length > 0}
+                      onChange={(e) => bulkAllClients(mod, e.target.checked)}
+                      className="h-4 w-4 rounded border-gray-300 text-[#EE6330] focus:ring-[#F59E0B]"
+                    />
+                    <span className="text-[9px] font-semibold text-gray-500">All clients</span>
+                  </label>
+                  <label
+                    title="Tick = every brand-new client gets this module by default"
+                    className="flex flex-col items-center gap-1 cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={quickBusy === `${mod.id}:new`}
+                      checked={Boolean(mod.default_enabled)}
+                      onChange={(e) => setNewClientDefault(mod, e.target.checked)}
+                      className="h-4 w-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-400"
+                    />
+                    <span className="text-[9px] font-semibold text-gray-500">New clients</span>
+                  </label>
                 </div>
                 <div className="md:col-span-1 flex items-center justify-end gap-1">
                   {mod.module_key === 'website' && (

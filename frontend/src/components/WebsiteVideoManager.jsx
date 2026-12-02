@@ -3,7 +3,7 @@ import { Loader2, Plus, Trash2, Video, Youtube, Instagram, Facebook } from 'luci
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 
-export const MAX_GALLERY_VIDEOS = 12;
+export const MAX_GALLERY_VIDEOS = 50;
 
 const PROVIDERS = [
   { id: 'youtube', label: 'YouTube', icon: Youtube, color: '#ef4444', hint: 'https://youtube.com/watch?v=… or youtu.be/…' },
@@ -33,7 +33,7 @@ export default function WebsiteVideoManager({
   const limit = Math.max(1, Math.min(50, Number(website?.gallery_video_limit) || MAX_GALLERY_VIDEOS));
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ url: '', title: '' });
+  const [form, setForm] = useState({ url: '', title: '', thumb_url: '' });
 
   const endpoint = adminSchoolId
     ? `/website/admin/clients/${adminSchoolId}/videos`
@@ -42,7 +42,13 @@ export default function WebsiteVideoManager({
   async function persist(next) {
     const res = await apiFetch(endpoint, {
       method: 'PUT',
-      body: JSON.stringify({ videos: next.map((v) => ({ url: v.url, title: v.title || '' })) }),
+      body: JSON.stringify({
+        videos: next.map((v) => ({
+          url: v.url,
+          title: v.title || '',
+          thumb_url: v.thumb_url || '',
+        })),
+      }),
     });
     return { saved: res?.website || null, videos: Array.isArray(res?.videos) ? res.videos : next };
   }
@@ -60,13 +66,13 @@ export default function WebsiteVideoManager({
     }
     setBusy(true);
     try {
-      const res = await persist([...list, { url, title: form.title.trim() }]);
+      const res = await persist([...list, { url, title: form.title.trim(), thumb_url: form.thumb_url.trim() }]);
       if (res.videos.length === list.length) {
         toast.error('That link is not a public YouTube, Facebook or Instagram video.');
         return;
       }
       onChange?.(res.videos, res.saved);
-      setForm({ url: '', title: '' });
+      setForm({ url: '', title: '', thumb_url: '' });
       setOpen(false);
       toast.success('Video added');
     } catch (err) {
@@ -124,6 +130,12 @@ export default function WebsiteVideoManager({
             onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
             placeholder="Title (optional) — e.g. Annual Day 2026 highlights"
             className="w-full px-2.5 py-2 text-[11px] border border-slate-300 rounded-lg bg-white"
+          />
+          <input
+            value={form.thumb_url}
+            onChange={(e) => setForm((f) => ({ ...f, thumb_url: e.target.value }))}
+            placeholder="Thumbnail image URL (optional) — Facebook / Instagram need this"
+            className="w-full px-2.5 py-2 text-[11px] border border-slate-300 rounded-lg bg-white font-mono"
           />
           <div className="flex flex-wrap gap-1.5">
             {PROVIDERS.map((p) => (

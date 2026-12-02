@@ -92,6 +92,9 @@ def build_prompt(brief: Dict[str, Any]) -> str:
         "- 4 parent FAQs.\n"
         "- The header brand and footer note must use the exact school name given.\n"
         "- Keep every text field concise and ready to publish.\n"
+        "- If no 'Preferred theme' is given, pick the single best theme for this school's positioning "
+        "(royal = premium legacy, emerald = modern growth, crimson = traditional academic, indigo = STEM/tech) "
+        "and return it in `theme`.\n"
         f"- Return JSON exactly in this shape:\n{SCHEMA_HINT}"
     )
 

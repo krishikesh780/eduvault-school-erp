@@ -135,10 +135,34 @@ on private repos (API returns 403). Enable it once the plan is upgraded — requ
 status check and disallow direct pushes.
 
 ## 9. Artifact Registry retention
-
 ```powershell
 gcloud artifacts repositories set-cleanup-policies eduvault `
   --location=asia-south1 --project=eduvault-school-erp `
   --policy=scripts/ar-cleanup-policy.json --no-dry-run
 ```
+
+## 10. Why deploys are fast now
+
+| Change | Time saved |
+|---|---|
+| `ci.yml` no longer rebuilds the Docker image (it rebuilt the identical image that `deploy.yml` builds again) | 4–6 min |
+| Gate (`ruff` + `pytest`) runs **in parallel** with the image build instead of before it | 2–3 min |
+| Frontend `npm ci` + `vite build` skipped in the gate — the image build already compiles the SPA | ~2 min |
+| BuildKit cache mounts for npm and pip/uv (`--mount=type=cache`) | 1–3 min on local + repeated builds |
+| `uv pip install` instead of `pip install` for the 60-package lock | ~40–60 s |
+| Deploy by image **digest** instead of mutable tag (no implicit `latest` pull) | seconds + immutability |
+| `npx firebase-tools@13` instead of a global install, and only when hosting files changed | ~1 min |
+| `--cpu-boost` on the new revision | faster startup during the `/ready` probe (free) |
+
+**Cost note:** nothing added here is paid. `cpu-boost` is free, uv/npx/cache mounts are free,
+and removing the duplicate CI image build *saves* GitHub Actions minutes. The one paid option is
+a warm instance: set the repo variable `CLOUD_RUN_MIN_INSTANCES=1` only if you accept the
+always-on Cloud Run charge (~$30–50/month at 1 vCPU / 512 MiB in `asia-south1`). Default is `0`
+(scale to zero, no idle cost), so no new billing is triggered.
+
+Cross-run build reuse comes from the GitHub Actions layer cache (`cache-from: type=gha`);
+the BuildKit cache mounts help repeated and local builds.
+
+Critical path is now: `checkout → buildx (cached) → push → migrate → canary /ready → traffic shift`
+with the CI gate racing the build in parallel.
 

@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Play, X } from 'lucide-react';
 import { resolveMediaUrl } from '../api/client';
 
 // Shared photo + video gallery used by EVERY public theme.
-// Photos: max 10 uploaded campus photos. Videos: embedded YouTube / Facebook / Instagram.
+// Photos: every uploaded campus photo. Videos: embedded YouTube / Facebook / Instagram.
 
 function providerLabel(provider) {
   if (provider === 'youtube') return 'YouTube';
@@ -17,6 +17,20 @@ function providerTint(provider) {
   if (provider === 'facebook') return '#1877f2';
   if (provider === 'instagram') return '#c13584';
   return '#475569';
+}
+
+// Autoplay only inside the play modal (never on the grid) so themes stay light.
+function embedSrc(video, autoplay) {
+  const base = String(video?.embed_url || '');
+  if (!base) return '';
+  if (!autoplay) return base;
+  const sep = base.includes('?') ? '&' : '?';
+  return `${base}${sep}autoplay=1`;
+}
+
+// Instagram/Reels are portrait; YouTube/Facebook are 16:9.
+function isPortrait(video) {
+  return video?.provider === 'instagram';
 }
 
 export default function GalleryShowcase({
@@ -43,16 +57,13 @@ export default function GalleryShowcase({
           url: resolveMediaUrl(p.url || ''),
           caption: p.caption || '',
         }))
-        .filter((p) => p.url)
-        .slice(0, 10),
+        .filter((p) => p.url),
     [photos]
   );
 
   const videoList = useMemo(
     () =>
-      (Array.isArray(videos) ? videos : [])
-        .filter((v) => v && v.embed_url)
-        .slice(0, 12),
+      (Array.isArray(videos) ? videos : []).filter((v) => v && v.embed_url),
     [videos]
   );
 
@@ -145,18 +156,20 @@ export default function GalleryShowcase({
                 className="group relative overflow-hidden text-left bg-neutral-900"
                 style={{ borderRadius: radius }}
               >
-                <div className="aspect-video w-full flex items-center justify-center overflow-hidden">
-                  {v.thumb_url ? (
+                <div className="relative aspect-video w-full flex items-center justify-center overflow-hidden">
+                  <div
+                    className="absolute inset-0"
+                    style={{ background: `linear-gradient(135deg, ${providerTint(v.provider)}, #111827)` }}
+                  />
+                  {(v.thumb_url || photoList[0]?.url) && (
                     <img
-                      src={v.thumb_url}
+                      src={v.thumb_url || photoList[0]?.url}
                       alt={v.title || 'Video'}
                       loading="lazy"
-                      className="w-full h-full object-cover opacity-90 transition duration-500 group-hover:scale-105 group-hover:opacity-100"
-                    />
-                  ) : (
-                    <div
-                      className="w-full h-full"
-                      style={{ background: `linear-gradient(135deg, ${providerTint(v.provider)}, #111827)` }}
+                      onError={(e) => {
+                        e.currentTarget.style.display = 'none';
+                      }}
+                      className="relative w-full h-full object-cover opacity-90 transition duration-500 group-hover:scale-105 group-hover:opacity-100"
                     />
                   )}
                 </div>
@@ -180,7 +193,7 @@ export default function GalleryShowcase({
             ))}
           </div>
           <p className="mt-2 text-[10px] opacity-60" style={{ color: dark ? '#cbd5e1' : undefined }}>
-            Videos are embedded from our official YouTube, Facebook and Instagram pages.
+            Tap any card to play it here, or open it on YouTube, Facebook or Instagram.
           </p>
         </section>
       )}
@@ -249,13 +262,18 @@ export default function GalleryShowcase({
             <X className="w-5 h-5" />
           </button>
           <div className="w-full max-w-4xl" onClick={(e) => e.stopPropagation()}>
-            <div className="relative w-full pt-[56.25%] bg-black overflow-hidden" style={{ borderRadius: radius }}>
+            <div
+              className={`relative w-full bg-black overflow-hidden ${isPortrait(videoList[playing]) ? 'mx-auto max-w-sm pt-[177%]' : 'pt-[56.25%]'}`}
+              style={{ borderRadius: radius }}
+            >
               <iframe
                 title={videoList[playing].title || 'School video'}
-                src={videoList[playing].embed_url}
+                src={embedSrc(videoList[playing], true)}
                 className="absolute inset-0 w-full h-full"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 allowFullScreen
+                scrolling="no"
+                frameBorder="0"
                 referrerPolicy="strict-origin-when-cross-origin"
               />
             </div>

@@ -34,9 +34,11 @@ from app.core.auth import (
     parse_permissions,
     require_admin_perm,
     require_super_admin,
+    tenant_status,
 )
+from app.core.brand_color import brand_from_image
 from app.core.config import get_settings
-from app.core.storage import repair_media_list, repair_media_url
+from app.core.storage import read_bytes, repair_media_list, repair_media_url
 from app.db.database import DEFAULT_GALLERY, DEFAULT_PROGRAMS, engine, get_db
 from app.models.auth_models import AuthUser
 from app.models.models import (
@@ -56,6 +58,7 @@ from app.models.models import (
     Student,
     WebsiteInquiry,
     WebsiteTheme,
+    current_session,
 )
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -675,11 +678,11 @@ def _default_payload(school: School) -> dict:
         "tagline": f"Inspiring Excellence in Education · {city}",
         "logo_url": "",
         "hero_title": f"Shaping Bright Futures at {school.school_name}",
-        "hero_subtitle": f"{board}-affiliated campus in {city} offering smart classrooms, holistic academics, sports & online admissions for Session 2026–27.",
+        "hero_subtitle": f"{board}-affiliated campus in {city} offering smart classrooms, holistic academics, sports & online admissions for Session {current_session()}.",
         "board": f"{board} Affiliated",
         "admissions_open": True,
-        "admission_session": "2026–27",
-        "admission_notice": "Online Registration & Admission Inquiries Open for Academic Session 2026–27.",
+        "admission_session": current_session(),
+        "admission_notice": f"Online Registration & Admission Inquiries Open for Academic Session {current_session()}.",
         "classes_offered": "Nursery to Class XII (Science, Commerce & Humanities)",
         "admission_fee_note": "Apply online in 2 minutes · Campus tour & scholarship test available",
         "programs": list(DEFAULT_PROGRAMS),
@@ -760,7 +763,7 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
         "hero_subtitle": site.hero_subtitle or "",
         "board": site.board or "",
         "admissions_open": site.admissions_open,
-        "admission_session": site.admission_session or "2026–27",
+        "admission_session": site.admission_session or current_session(),
         "admission_notice": site.admission_notice or "",
         "classes_offered": site.classes_offered or "",
         "admission_fee_note": site.admission_fee_note or "",
@@ -849,7 +852,7 @@ class SchoolWebsiteRequestIn(BaseModel):
     hero_subtitle: Optional[str] = ""
     board: Optional[str] = ""
     admissions_open: bool = True
-    admission_session: Optional[str] = "2026–27"
+    admission_session: Optional[str] = None
     admission_notice: Optional[str] = ""
     classes_offered: Optional[str] = ""
     admission_fee_note: Optional[str] = ""
@@ -985,7 +988,7 @@ def submit_school_website_request(
         site.hero_subtitle = body.hero_subtitle.strip()
     site.board = (body.board or "").strip()
     site.admissions_open = body.admissions_open
-    site.admission_session = (body.admission_session or "2026–27").strip()
+    site.admission_session = (body.admission_session or current_session()).strip()
     site.admission_notice = (body.admission_notice or "").strip()
     site.classes_offered = (body.classes_offered or "").strip()
     site.admission_fee_note = (body.admission_fee_note or "").strip()
@@ -1129,8 +1132,8 @@ def update_my_school_theme_images(
     return _site_out(site, current, db)
 
 
-MAX_GALLERY_PHOTOS = 10
-MAX_GALLERY_VIDEOS = 12
+MAX_GALLERY_PHOTOS = 50
+MAX_GALLERY_VIDEOS = 50
 GALLERY_LIMIT_MIN = 1
 GALLERY_LIMIT_MAX = 50
 
@@ -1248,7 +1251,8 @@ def _video_source(raw: Optional[str]) -> Dict[str, str]:
             return {
                 "provider": "instagram",
                 "embed_url": f"https://www.instagram.com/{kind}/{code}/embed/captioned/",
-                "thumb_url": "",
+                # Public Instagram media thumbnail (redirects to the reel cover).
+                "thumb_url": f"https://www.instagram.com/{kind}/{code}/media/?size=l",
                 "url": f"https://www.instagram.com/{kind}/{code}/",
             }
 
@@ -1286,8 +1290,8 @@ def _videos_out(site: Optional[SchoolWebsite]) -> List[Dict[str, str]]:
     if site is None:
         return []
     raw = _list_from_json(getattr(site, "videos_json", "[]"))
-    _photos_cap, videos_cap = _gallery_limits(site)
-    return _clean_videos(raw, videos_cap)
+    # Display every saved video (the per-client cap only limits new uploads).
+    return _clean_videos(raw, GALLERY_LIMIT_MAX)
 
 
 class GalleryVideosIn(BaseModel):
@@ -1966,10 +1970,10 @@ def _builder_preview(
         "admissions": {
             "admission_notice": pick("admission_notice", site.admission_notice if site else ""),
             "admission_fee_note": pick("admission_fee_note", site.admission_fee_note if site else ""),
-            "session": (site.admission_session if site else "") or "2026–27",
+            "session": (site.admission_session if site else "") or current_session(),
         },
         "gallery": gallery[:6],
-        "photos": _list_from_json(getattr(site, "photos_json", "[]"))[:MAX_GALLERY_PHOTOS] if site else [],
+        "photos": _list_from_json(getattr(site, "photos_json", "[]"))[: _gallery_limits(site)[0]] if site else [],
         "faqs": faqs[:6],
         "contact": {
             "phone": brief.get("phone") or (site.phone if site else "") or (school.phone if school else ""),
@@ -2139,6 +2143,7 @@ class AiBuilderQuickIn(BaseModel):
     preset: Optional[str] = ""
     logo_url: Optional[str] = ""
     theme: Optional[str] = ""
+    auto_theme: bool = True  # AI picks theme + theme photos from the chat prompt + school profile
     language: Optional[str] = "English"
     tone: Optional[str] = "warm"
     school_name: Optional[str] = ""
@@ -2163,6 +2168,74 @@ class AiBuilderRewriteIn(BaseModel):
 class AiBuilderDraftIn(BaseModel):
     brief: Optional[Dict[str, Any]] = None
     generated: Optional[Dict[str, Any]] = None
+
+
+class LogoThemeIn(BaseModel):
+    url: Optional[str] = ""
+
+
+def _logo_rel_path(url: str) -> str:
+    """Turn a stored media URL into a storage-relative path."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    if raw.startswith("/uploads/"):
+        return raw[len("/uploads/"):]
+    marker = "/uploads/"
+    if marker in raw:
+        return raw.split(marker, 1)[1].split("?", 1)[0]
+    return raw.lstrip("/")
+
+
+def _apply_logo_theme(db: Session, school: School, raw_url: str) -> Dict[str, Any]:
+    """Detect a stored logo's brand colour and switch the site theme to match."""
+    rel = _logo_rel_path(raw_url)
+    if not rel:
+        raise HTTPException(status_code=400, detail="Logo is required.")
+    data = read_bytes(rel)
+    if not data:
+        raise HTTPException(status_code=400, detail="Logo file could not be read. Upload it again.")
+
+    allowed = _allowed_themes(_website_module_cfg(db), db)
+    brand = brand_from_image(data, allowed)
+    theme = brand.get("suggested_theme") or ""
+    if not theme:
+        raise HTTPException(status_code=400, detail="No brand colour found in this logo.")
+
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    if not site:
+        site = SchoolWebsite(
+            school_id=school.id,
+            slug=_unique_slug(db, school.school_name or f"school-{school.id}", school.id),
+            brand_name=school.school_name,
+            request_status="not_requested",
+        )
+        db.add(site)
+        db.flush()
+    site.logo_url = raw_url
+    site.theme_color = theme
+    db.commit()
+    db.refresh(site)
+    return {
+        "logo_url": raw_url,
+        "brand_color": brand.get("brand_color", ""),
+        "theme": theme,
+        "website": _site_out(site, school, db),
+    }
+
+
+@router.post("/website/logo-theme", dependencies=[Depends(require_feature("website"))])
+def client_logo_theme(
+    body: LogoThemeIn,
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+):
+    """Used when the school already has a logo: read its colour, match the theme."""
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
+    raw = (body.url or "").strip() or (site.logo_url if site else "")
+    if not raw:
+        raise HTTPException(status_code=400, detail="Upload a logo first.")
+    return _apply_logo_theme(db, current, raw)
 
 
 @router.post("/website/ai/builder/quick-generate", dependencies=[Depends(require_feature("website"))])
@@ -2216,7 +2289,11 @@ async def client_ai_builder_quick_generate(
     # Themes disabled by Super Admin cannot be generated.
     allowed_themes = _allowed_themes(_website_module_cfg(db), db)
     picked_theme = str(brief.get("theme") or "").strip().lower()
-    if picked_theme not in allowed_themes:
+    auto_theme = bool(body.auto_theme)
+    if auto_theme:
+        # Let the AI choose the theme from the chat prompt + registration details.
+        brief["theme"] = ""
+    elif picked_theme not in allowed_themes:
         brief["theme"] = allowed_themes[0]
         if site:
             site.theme_color = allowed_themes[0]
@@ -2226,9 +2303,20 @@ async def client_ai_builder_quick_generate(
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=str(exc)[:400])
 
-    # The theme picked in step 1 is authoritative for every generated page.
-    if isinstance(data, dict) and str(brief.get("theme") or "").strip():
-        data["theme"] = _normalize_theme(str(brief["theme"]), db)
+    # Resolve the final theme: AI suggestion → explicit pick → existing site theme.
+    resolved_theme = ""
+    if isinstance(data, dict):
+        resolved_theme = _normalize_theme(str(data.get("theme") or ""), db)
+    if resolved_theme not in allowed_themes:
+        resolved_theme = picked_theme if picked_theme in allowed_themes else ""
+    if resolved_theme not in allowed_themes:
+        current_theme = (site.theme_color or "").strip().lower() if site else ""
+        resolved_theme = current_theme if current_theme in allowed_themes else allowed_themes[0]
+    brief["theme"] = resolved_theme
+    if site:
+        site.theme_color = resolved_theme
+    if isinstance(data, dict):
+        data["theme"] = resolved_theme
     if isinstance(data, dict):
         contact = data.get("contact")
         if not isinstance(contact, dict):
@@ -2809,7 +2897,10 @@ async def admin_client_ai_builder_quick_generate(
         site.brand_name = str(brief["brand_name"]).strip()[:180]
 
     allowed_themes = _allowed_themes(cfg, db)
-    if str(brief.get("theme") or "").strip().lower() not in allowed_themes:
+    picked_theme = str(brief.get("theme") or "").strip().lower()
+    if bool(body.auto_theme):
+        brief["theme"] = ""
+    elif picked_theme not in allowed_themes:
         brief["theme"] = allowed_themes[0]
         site.theme_color = allowed_themes[0]
 
@@ -2818,8 +2909,18 @@ async def admin_client_ai_builder_quick_generate(
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=str(exc)[:400])
 
-    if isinstance(data, dict) and str(brief.get("theme") or "").strip():
-        data["theme"] = _normalize_theme(str(brief["theme"]), db)
+    resolved_theme = ""
+    if isinstance(data, dict):
+        resolved_theme = _normalize_theme(str(data.get("theme") or ""), db)
+    if resolved_theme not in allowed_themes:
+        resolved_theme = picked_theme if picked_theme in allowed_themes else ""
+    if resolved_theme not in allowed_themes:
+        current_theme = (site.theme_color or "").strip().lower()
+        resolved_theme = current_theme if current_theme in allowed_themes else allowed_themes[0]
+    brief["theme"] = resolved_theme
+    site.theme_color = resolved_theme
+    if isinstance(data, dict):
+        data["theme"] = resolved_theme
     if isinstance(data, dict):
         contact = data.get("contact")
         if not isinstance(contact, dict):
@@ -4331,6 +4432,9 @@ def admin_clients_access(
                     "city": sch.city or "",
                     "board": sch.board or "CBSE",
                     "is_active": bool(sch.is_active),
+                    "status": tenant_status(sch),
+                    "review_note": sch.review_note or "",
+                    "approved_at": sch.approved_at.isoformat() if sch.approved_at else None,
                     "affiliation_no": sch.affiliation_no or "",
                     "school_code": sch.school_code or "",
                     "created_at": sch.created_at.isoformat() if sch.created_at else None,
@@ -4652,10 +4756,10 @@ def admin_create_client(
             hero_title=(body.hero_title or "").strip()[:240] or f"Shaping Bright Futures at {brand}",
             hero_subtitle=(body.hero_subtitle or "").strip()
             or f"{board}-affiliated campus{(' in ' + city) if city else ''} offering smart classrooms, holistic academics, sports & online admissions for Session "
-            f"{(body.admission_session or '2026–27')}.",
+            f"{(body.admission_session or current_session())}.",
             logo_url=(body.logo_url or "").strip()[:300],
             board=(body.board or "CBSE").strip()[:80],
-            admission_session=(body.admission_session or "2026–27").strip()[:40],
+            admission_session=(body.admission_session or current_session()).strip()[:40],
             classes_offered=classes,
             phone=(body.phone or "").strip()[:40],
             whatsapp=(body.whatsapp or body.phone or "").strip()[:40],
@@ -5505,6 +5609,10 @@ def admin_list_all_school_websites(
                 "board": sch.board or "CBSE",
                 "student_count": int(student_counts.get(sch.id, 0)),
                 "admission_count": int(adm_counts.get(sch.id, 0)),
+                "status": tenant_status(sch),
+                "review_note": sch.review_note or "",
+                "created_at": sch.created_at.isoformat() if sch.created_at else None,
+                "is_active": bool(sch.is_active),
             },
             "website": site_data,
         })
@@ -5588,7 +5696,7 @@ def admin_save_school_website(
     site.hero_subtitle = (body.hero_subtitle or "").strip()
     site.board = (body.board or "").strip()
     site.admissions_open = body.admissions_open
-    site.admission_session = (body.admission_session or "2026–27").strip()
+    site.admission_session = (body.admission_session or current_session()).strip()
     site.admission_notice = (body.admission_notice or "").strip()
     site.classes_offered = (body.classes_offered or "").strip()
     site.admission_fee_note = (body.admission_fee_note or "").strip()
@@ -5807,6 +5915,8 @@ def get_public_school_by_host(
                 "attachment_url": n.attachment_url or "",
                 "attachment_name": n.attachment_name or "",
                 "created_at": n.created_at.isoformat() if n.created_at else None,
+                "updated_at": n.updated_at.isoformat() if getattr(n, "updated_at", None) else None,
+                "is_default": bool(getattr(n, "is_default", False)),
             }
             for n in notices
         ],
@@ -5879,6 +5989,8 @@ def get_public_school_website(
                 "attachment_url": n.attachment_url or "",
                 "attachment_name": n.attachment_name or "",
                 "created_at": n.created_at.isoformat() if n.created_at else None,
+                "updated_at": n.updated_at.isoformat() if getattr(n, "updated_at", None) else None,
+                "is_default": bool(getattr(n, "is_default", False)),
             }
             for n in notices
         ],
@@ -5907,7 +6019,7 @@ def submit_public_admission_form(
         dob=(body.dob or "").strip(),
         gender=(body.gender or "Male").strip(),
         applying_class=body.applying_class.strip(),
-        academic_session=site.admission_session or "2026–27",
+        academic_session=site.admission_session or current_session(),
         parent_name=body.parent_name.strip(),
         phone=body.phone.strip(),
         email=(body.email or "").strip(),
@@ -5995,7 +6107,7 @@ def _inquiry_out(r: WebsiteInquiry, site: Optional[SchoolWebsite] = None) -> dic
     }
 
 
-@router.get("/website/inquiries")
+@router.get("/website/inquiries", dependencies=[Depends(require_feature("inquiries"))])
 def list_my_website_inquiries(
     q: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
@@ -6049,7 +6161,7 @@ def list_my_website_inquiries(
     }
 
 
-@router.put("/website/inquiries/{inquiry_id}")
+@router.put("/website/inquiries/{inquiry_id}", dependencies=[Depends(require_feature("inquiries"))])
 def update_my_website_inquiry(
     inquiry_id: int,
     body: InquiryUpdateIn,
@@ -6082,7 +6194,7 @@ def update_my_website_inquiry(
     return {"message": "Enquiry updated.", "inquiry": _inquiry_out(row)}
 
 
-@router.delete("/website/inquiries/{inquiry_id}")
+@router.delete("/website/inquiries/{inquiry_id}", dependencies=[Depends(require_feature("inquiries"))])
 def delete_my_website_inquiry(
     inquiry_id: int,
     db: Session = Depends(get_db),
@@ -6100,7 +6212,7 @@ def delete_my_website_inquiry(
     return {"message": "Enquiry removed."}
 
 
-@router.post("/website/inquiries/{inquiry_id}/convert")
+@router.post("/website/inquiries/{inquiry_id}/convert", dependencies=[Depends(require_feature("inquiries"))])
 def convert_my_website_inquiry(
     inquiry_id: int,
     body: Optional[InquiryConvertIn] = None,
@@ -6126,7 +6238,7 @@ def convert_my_website_inquiry(
         application_no=app_no,
         student_name=student_name,
         applying_class=applying_class,
-        academic_session=(site.admission_session if site else "2026–27") or "2026–27",
+        academic_session=(site.admission_session if site else "") or current_session(),
         parent_name=parent_name,
         phone=phone,
         email=row.email or "",

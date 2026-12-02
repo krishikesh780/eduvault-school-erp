@@ -29,7 +29,7 @@ from app.core.rate_limit import check_rate_limit, reset_rate_limit
 from app.db.auth_seed import LEGACY_ROLE_MAP, assign_role_slug, safe_legacy_uid
 from app.db.database import get_db
 from app.models.auth_models import AuthUser
-from app.models.models import AdminTeamMember, School, SchoolStaffMember
+from app.models.models import AdminTeamMember, School, SchoolStaffMember, SchoolWebsite
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -89,6 +89,11 @@ def _school_out(s: School) -> dict:
         "affiliation_no": s.affiliation_no or "",
         "school_code": s.school_code or "",
         "role": s.role,
+        # Approval lifecycle — the dashboard gates every module on this.
+        "status": (getattr(s, "status", None) or "active"),
+        "review_note": getattr(s, "review_note", "") or "",
+        "approved_at": s.approved_at.isoformat() if getattr(s, "approved_at", None) else None,
+        "created_at": s.created_at.isoformat() if getattr(s, "created_at", None) else None,
         "account_type": "owner" if s.role == "super_admin" else "school",
         "team_role": "super_admin" if s.role == "super_admin" else "",
         "permissions": full_admin_perms() if s.role == "super_admin" else {},
@@ -130,13 +135,29 @@ def _staff_out(m, s: School) -> dict:
         "affiliation_no": s.affiliation_no or "",
         "school_code": s.school_code or "",
         "role": s.role,
+        "status": (getattr(s, "status", None) or "active"),
+        "review_note": getattr(s, "review_note", "") or "",
         "account_type": "staff",
         "team_role": m.role_label or "teacher",
         "permissions": parse_school_permissions(m.permissions_json, m.role_label),
     }
 
 
-def _payload_from_actor(actor: dict) -> dict:
+def _site_hint(db, school_id) -> dict:
+    """Public website slug + theme colour, so clients land back on their own site."""
+    if db is None or not school_id:
+        return {}
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school_id).first()
+    if not site:
+        return {}
+    return {
+        "website_slug": site.slug,
+        "website_theme": site.theme_color or "",
+        "website_published": bool(site.is_published),
+    }
+
+
+def _payload_from_actor(actor: dict, db=None) -> dict:
     kind = actor["kind"]
     if kind == "team":
         payload = _team_out(actor["member"])
@@ -147,6 +168,8 @@ def _payload_from_actor(actor: dict) -> dict:
     payload["permissions"] = actor.get("permissions") or {}
     payload["permission_codes"] = sorted(actor.get("perms") or [])
     payload["roles"] = actor.get("roles") or []
+    school = actor.get("school")
+    payload.update(_site_hint(db, school.id if school else None))
     user = actor.get("user")
     payload["user_id"] = user.id if user else payload.get("id")
     payload["auth_provider"] = "firebase" if user and user.firebase_uid and not user.firebase_uid.startswith("legacy:") else "local"
@@ -362,7 +385,7 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
         ip=ip,
         meta={"provider": "firebase" if user.firebase_uid and not user.firebase_uid.startswith("legacy:") else "local"},
     )
-    return {**tokens, "school": _payload_from_actor(actor)}
+    return {**tokens, "school": _payload_from_actor(actor, db)}
 
 
 @router.post("/refresh")
@@ -603,6 +626,8 @@ def register_school(body: RegisterSchoolIn, request: Request, db: Session = Depe
         board=(body.board or "CBSE").strip(),
         affiliation_no=(body.affiliation_no or "").strip(),
         role="school",
+        # Never grant production features on self-registration.
+        status="pending",
     )
     db.add(school)
     db.commit()
@@ -624,12 +649,12 @@ def register_school(body: RegisterSchoolIn, request: Request, db: Session = Depe
     _, ip = _client_meta(request)
     write_audit(db, "auth.register.school", actor_user_id=user.id, school_id=school.id,
                 target=email, ip=ip, meta={"school": school.school_name})
-    return {**tokens, "school": _payload_from_actor(build_actor(db, user))}
+    return {**tokens, "school": _payload_from_actor(build_actor(db, user), db)}
 
 
 @router.get("/me")
 def get_me(db: Session = Depends(get_db), actor: dict = Depends(get_current_actor)):
-    return _payload_from_actor(actor)
+    return _payload_from_actor(actor, db)
 
 
 @router.get("/permissions")
