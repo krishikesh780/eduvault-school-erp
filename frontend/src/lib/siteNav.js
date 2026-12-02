@@ -1,5 +1,5 @@
 // Canonical public school website navigation — identical on EVERY theme.
-// Exactly six pages: Home · About · Academics · Gallery · Admissions · Contact.
+// Home · About · Academics · Gallery · Notices · Admissions · Contact
 // Layouts may differ per theme, the links must not.
 
 export const SITE_PAGES = [
@@ -7,6 +7,7 @@ export const SITE_PAGES = [
   { id: 'about', label: 'ABOUT', path: '/about' },
   { id: 'academics', label: 'ACADEMICS', path: '/academics' },
   { id: 'gallery', label: 'GALLERY', path: '/gallery' },
+  { id: 'notices', label: 'NOTICES', path: '/notices' },
   { id: 'admissions', label: 'ADMISSIONS', path: '/admissions' },
   { id: 'contact', label: 'CONTACT', path: '/contact' },
 ];
@@ -18,15 +19,16 @@ export function sitePageHref(slug, path, qs = '') {
 
 /**
  * Nav rows for multi-page themes (1, 2, 3, fallback).
- * Locked set: the same six links on every theme — no per-school label drift.
+ * Locked set: the same links on every theme — no per-school label drift.
  */
 export function siteNav(_controls, slug, qs = '') {
   return SITE_PAGES.map((p) => ({ ...p, to: sitePageHref(slug, p.path, qs) }));
 }
 
 /**
- * Nav rows for single-page themes (the AI / generic layout renders every section
- * on the home page), so each link scrolls to its section instead of 404ing.
+ * Nav rows for single-page themes (the AI / generic layout renders sections on
+ * the home page), so each link scrolls to its section. Notices is a real page
+ * because a notice board needs its own list view.
  */
 export function siteAnchorNav(slug, qs = '') {
   const anchors = {
@@ -39,6 +41,8 @@ export function siteAnchorNav(slug, qs = '') {
   };
   return SITE_PAGES.map((p) => ({
     ...p,
-    to: p.id === 'home' ? sitePageHref(slug, '', qs) : `${sitePageHref(slug, '', qs)}${anchors[p.id]}`,
+    to: p.id === 'notices'
+      ? sitePageHref(slug, '/notices', qs)
+      : `${sitePageHref(slug, '', qs)}${anchors[p.id] || ''}`,
   }));
 }

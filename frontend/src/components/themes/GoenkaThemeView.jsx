@@ -1,4 +1,5 @@
 import GalleryShowcase from '../GalleryShowcase';
+import NoticeBoard from './NoticeBoard';
 import { onMediaError } from '../../lib/mediaFallback';
 import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
 import { siteNav } from '../../lib/siteNav';
@@ -855,6 +856,11 @@ export default function GoenkaThemeView({
             </div>
             )}
           </section>
+        )}
+
+        {/* -------- SUBPAGE: NOTICES / UPDATES -------- */}
+        {activePage === 'notices' && (
+          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} />
         )}
 
         {/* -------- SUBPAGE: ABOUT -------- */}

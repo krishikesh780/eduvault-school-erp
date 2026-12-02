@@ -5777,8 +5777,8 @@ def get_public_school_by_host(
     notices = (
         db.query(SchoolNotice)
         .filter(SchoolNotice.school_id == site.school_id, SchoolNotice.is_public.is_(True))
-        .order_by(SchoolNotice.created_at.desc())
-        .limit(8)
+        .order_by(SchoolNotice.is_pinned.desc(), SchoolNotice.created_at.desc())
+        .limit(40)
         .all()
     )
     site_payload = _site_out(site, school, db)
@@ -5796,7 +5796,18 @@ def get_public_school_by_host(
     return {
         "website": site_payload,
         "notices": [
-            {"id": n.id, "title": n.title, "body": n.body, "created_at": n.created_at.isoformat() if n.created_at else None}
+            {
+                "id": n.id,
+                "title": n.title,
+                "category": n.category or "General",
+                "body": n.body or "",
+                "is_pinned": bool(n.is_pinned),
+                "event_date": n.event_date or "",
+                "image_url": n.image_url or "",
+                "attachment_url": n.attachment_url or "",
+                "attachment_name": n.attachment_name or "",
+                "created_at": n.created_at.isoformat() if n.created_at else None,
+            }
             for n in notices
         ],
         "stats": {"students": db.query(Student).filter(Student.school_id == site.school_id).count()},
@@ -5827,8 +5838,8 @@ def get_public_school_website(
     notices = (
         db.query(SchoolNotice)
         .filter(SchoolNotice.school_id == site.school_id, SchoolNotice.is_public.is_(True))
-        .order_by(SchoolNotice.created_at.desc())
-        .limit(8)
+        .order_by(SchoolNotice.is_pinned.desc(), SchoolNotice.created_at.desc())
+        .limit(40)
         .all()
     )
     student_count = db.query(Student).filter(Student.school_id == site.school_id).count()
@@ -5862,6 +5873,11 @@ def get_public_school_website(
                 "title": n.title,
                 "category": n.category or "General",
                 "body": n.body or "",
+                "is_pinned": bool(n.is_pinned),
+                "event_date": n.event_date or "",
+                "image_url": n.image_url or "",
+                "attachment_url": n.attachment_url or "",
+                "attachment_name": n.attachment_name or "",
                 "created_at": n.created_at.isoformat() if n.created_at else None,
             }
             for n in notices

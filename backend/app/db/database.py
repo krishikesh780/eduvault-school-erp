@@ -371,6 +371,13 @@ def init_db():
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure website_inquiries table: %s", exc)
     _ensure_column("school_websites", "theme_controls_json", "TEXT DEFAULT '{}'")
+    # Public notice board: exam/result/activity details with image + file attachment.
+    _ensure_column("school_notices", "event_date", "VARCHAR(20) DEFAULT ''")
+    _ensure_column("school_notices", "image_url", "VARCHAR(500) DEFAULT ''")
+    _ensure_column("school_notices", "attachment_url", "VARCHAR(500) DEFAULT ''")
+    _ensure_column("school_notices", "attachment_name", "VARCHAR(200) DEFAULT ''")
+    _ensure_column("school_notices", "is_pinned", "BOOLEAN DEFAULT FALSE")
+    _ensure_column("school_notices", "updated_at", "TIMESTAMP")
 
     db = SessionLocal()
     try:

@@ -193,10 +193,16 @@ class SchoolNotice(Base):
     id = Column(Integer, primary_key=True, index=True)
     school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
     title = Column(String(180), nullable=False)
-    category = Column(String(40), default="General")  # Admission | Exam | Holiday | Event | General
+    category = Column(String(40), default="General")  # Admission | Exam | Result | Event | Holiday | General
     body = Column(Text, default="")
     is_public = Column(Boolean, default=True)
+    event_date = Column(String(20), default="")  # YYYY-MM-DD shown on the public notice board
+    image_url = Column(String(500), default="")
+    attachment_url = Column(String(500), default="")
+    attachment_name = Column(String(200), default="")
+    is_pinned = Column(Boolean, default=False)
     created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
 class AttendanceRecord(Base):
