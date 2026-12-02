@@ -18,6 +18,7 @@ import {
 import { toast } from 'sonner';
 import GalleryShowcase from '../components/GalleryShowcase';
 import { resolveMediaUrl } from '../api/client';
+import { onMediaError } from '../lib/mediaFallback';
 import { appLoginUrl } from '../lib/tenantHost';
 import { buildThemePalette } from '../lib/brandTheme';
 import { getThemeImages } from '../lib/themeImages';
@@ -754,6 +755,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
             <section className="w-full h-56 sm:h-72 lg:h-80 overflow-hidden bg-neutral-100">
               <img
                 src={imgs.admissions}
+                onError={onMediaError('admissions')}
                 alt="Campus Life"
                 className="w-full h-full object-cover object-center"
               />
@@ -873,6 +875,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                 <div className="md:col-span-5 h-56 sm:h-72 self-end overflow-hidden">
                   <img
                     src={imgs.hero_campus}
+                    onError={onMediaError('hero_campus')}
                     alt="Campus"
                     className="w-full h-full object-cover object-center"
                   />
@@ -1029,7 +1032,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                       style={{ backgroundColor: pal.s50 }}
                     >
                       {g.photo_url ? (
-                        <img src={resolveMediaUrl(g.photo_url)} alt={g.student_name} className="w-full h-full object-cover object-top" />
+                        <img src={resolveMediaUrl(g.photo_url)} onError={onMediaError('campus_life')} alt={g.student_name} className="w-full h-full object-cover object-top" />
                       ) : (
                         <div className="w-16 h-16 rounded-full flex items-center justify-center text-white text-xl font-extrabold" style={{ backgroundColor: pal.s600 }}>
                           {initials(g.student_name)}

@@ -1,4 +1,5 @@
 import GalleryShowcase from '../GalleryShowcase';
+import { onMediaError } from '../../lib/mediaFallback';
 import { getThemeControls, plainGallery, sectionOn, sectionTitle, themeNav, txt, visibleGallery } from '../../lib/themeControls';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -243,6 +244,7 @@ export default function DisEdgeThemeView({
             <section className="w-full h-[320px] sm:h-[420px] lg:h-[470px] bg-neutral-200 overflow-hidden">
               <img
                 src={imgs.hero_campus}
+                onError={onMediaError('hero_campus')}
                 alt={w.brand_name}
                 className="w-full h-full object-cover object-center"
               />
@@ -494,7 +496,7 @@ export default function DisEdgeThemeView({
                 <article key={idx} className="rounded-xl border border-neutral-200 overflow-hidden bg-white flex flex-col">
                   <div className="h-48 flex items-center justify-center bg-neutral-100 overflow-hidden">
                     {g.photo_url ? (
-                      <img src={resolveMediaUrl(g.photo_url)} alt={g.student_name} className="w-full h-full object-cover object-top" />
+                      <img src={resolveMediaUrl(g.photo_url)} onError={onMediaError('campus_life')} alt={g.student_name} className="w-full h-full object-cover object-top" />
                     ) : (
                       <div className="w-16 h-16 rounded-full flex items-center justify-center text-white font-bold" style={{ backgroundColor: pal.s600 }}>
                         {initials(g.student_name)}
@@ -577,7 +579,7 @@ export default function DisEdgeThemeView({
           {/* Left Campus Visual Accent */}
           <div className="lg:col-span-3 flex flex-col justify-end space-y-3">
             <div className="rounded-xl overflow-hidden border border-neutral-200 shadow-sm max-w-[200px]">
-              <img src={imgs.hero_campus} alt={w.brand_name} className="w-full h-28 object-cover" />
+              <img src={imgs.hero_campus} onError={onMediaError('hero_campus')} alt={w.brand_name} className="w-full h-28 object-cover" />
             </div>
             <p className="font-serif font-bold text-sm text-[#1c7c54]">{w.brand_name}</p>
           </div>

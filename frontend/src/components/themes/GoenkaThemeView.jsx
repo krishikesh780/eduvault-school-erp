@@ -1,4 +1,5 @@
 import GalleryShowcase from '../GalleryShowcase';
+import { onMediaError } from '../../lib/mediaFallback';
 import { getThemeControls, plainGallery, sectionOn, sectionTitle, themeNav, txt, visibleGallery } from '../../lib/themeControls';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -543,7 +544,7 @@ export default function GoenkaThemeView({
                 <div className="hidden sm:block absolute -left-5 -top-4 w-12 h-12 rounded-full bg-neutral-700 z-10" />
                 <div className="hidden sm:block absolute -left-4 bottom-6 w-0 h-0 border-t-[28px] border-t-transparent border-b-[28px] border-b-transparent border-l-[42px] border-l-[#7f1d1d] z-10" />
                 <div className="rounded-lg overflow-hidden shadow-lg border border-neutral-200 relative z-0">
-                  <img src={imgs.hero_campus} alt="Campus" className="w-full h-72 object-cover" />
+                  <img src={imgs.hero_campus} onError={onMediaError('hero_campus')} alt="Campus" className="w-full h-72 object-cover" />
                 </div>
               </div>
             </section>
@@ -552,7 +553,7 @@ export default function GoenkaThemeView({
             {/* 4. SPLIT DARK BLUE "WHY [SCHOOL]" BANNER (Screenshot 4) */}
             <section className="grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
               <div className="lg:col-span-6 relative min-h-[280px] sm:min-h-[360px] bg-neutral-900 flex items-center justify-center">
-                <img src={imgs.stats_banner} alt="Campus Tour" className="absolute inset-0 w-full h-full object-cover opacity-55" />
+                <img src={imgs.stats_banner} onError={onMediaError('stats_banner')} alt="Campus Tour" className="absolute inset-0 w-full h-full object-cover opacity-55" />
                 <Link
                   to={`/school/${slug}/gallery${qs}`}
                   aria-label="Explore Campus"
@@ -666,7 +667,7 @@ export default function GoenkaThemeView({
             {/* 7. DARK NAVY "WHAT PARENTS SAY" OVERLAY BANNER (Screenshot 8) */}
             {sectionOn(controls, 'reviews') && parentReviews.length > 0 && (
               <section className="relative text-white py-14 px-5 overflow-hidden" style={{ backgroundColor: pal.s600 }}>
-                <img src={imgs.enquiry_banner} alt="" className="absolute inset-0 w-full h-full object-cover opacity-15" />
+                <img src={imgs.enquiry_banner} onError={onMediaError('enquiry_banner')} alt="" className="absolute inset-0 w-full h-full object-cover opacity-15" />
                 <div className="relative z-10 max-w-6xl mx-auto space-y-8">
                   <div className="space-y-1.5">
                     <p className="text-xs font-bold uppercase tracking-wider text-white/80">{txt(controls, 'reviews_kicker', 'Feedback')}</p>
@@ -865,7 +866,7 @@ export default function GoenkaThemeView({
                 <article key={idx} className="border border-neutral-200 bg-white overflow-hidden">
                   <div className="h-48 flex items-center justify-center bg-neutral-100 overflow-hidden">
                     {g.photo_url ? (
-                      <img src={resolveMediaUrl(g.photo_url)} alt={g.student_name} className="w-full h-full object-cover object-top" />
+                      <img src={resolveMediaUrl(g.photo_url)} onError={onMediaError('campus_life')} alt={g.student_name} className="w-full h-full object-cover object-top" />
                     ) : (
                       <div className="w-16 h-16 rounded-full flex items-center justify-center text-white font-bold" style={{ backgroundColor: pal.s600 }}>
                         {initials(g.student_name)}

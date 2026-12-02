@@ -1,4 +1,5 @@
 import GalleryShowcase from '../GalleryShowcase';
+import { onMediaError } from '../../lib/mediaFallback';
 import { getThemeControls, plainGallery, sectionOn, sectionTitle, themeNav, txt, visibleGallery } from '../../lib/themeControls';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -328,6 +329,7 @@ export default function OrchidsThemeView({
                   <div className="sm:col-span-6 rounded-2xl overflow-hidden shadow-md border border-white bg-white">
                     <img
                       src={imgs.admissions}
+                      onError={onMediaError('admissions')}
                       alt={w.brand_name}
                       className="w-full h-64 sm:h-72 object-cover"
                     />
@@ -470,6 +472,7 @@ export default function OrchidsThemeView({
                 <div className="lg:col-span-7 relative h-64 sm:h-80 overflow-hidden">
                   <img
                     src={imgs.classroom}
+                    onError={onMediaError('classroom')}
                     alt="Campus Experience"
                     className="w-full h-full object-cover"
                   />
@@ -500,9 +503,9 @@ export default function OrchidsThemeView({
 
               <div className="bg-white rounded-2xl border border-neutral-200 shadow-md overflow-hidden">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-2 bg-neutral-50">
-                  <img src={imgs.hero_campus} alt="Campus" className="w-full h-44 object-cover rounded-xl" />
-                  <img src={imgs.stats_banner} alt="Academic Block" className="w-full h-44 object-cover rounded-xl" />
-                  <img src={imgs.campus_life} alt="Learning Studio" className="w-full h-44 object-cover rounded-xl" />
+                  <img src={imgs.hero_campus} onError={onMediaError('hero_campus')} alt="Campus" className="w-full h-44 object-cover rounded-xl" />
+                  <img src={imgs.stats_banner} onError={onMediaError('stats_banner')} alt="Academic Block" className="w-full h-44 object-cover rounded-xl" />
+                  <img src={imgs.campus_life} onError={onMediaError('campus_life')} alt="Learning Studio" className="w-full h-44 object-cover rounded-xl" />
                 </div>
 
                 <div className="p-6 space-y-4">
@@ -798,7 +801,7 @@ export default function OrchidsThemeView({
                 <article key={idx} className="rounded-2xl border border-neutral-200 overflow-hidden bg-white flex flex-col">
                   <div className="h-48 flex items-center justify-center bg-neutral-100 overflow-hidden">
                     {g.photo_url ? (
-                      <img src={resolveMediaUrl(g.photo_url)} alt={g.student_name} className="w-full h-full object-cover object-top" />
+                      <img src={resolveMediaUrl(g.photo_url)} onError={onMediaError('campus_life')} alt={g.student_name} className="w-full h-full object-cover object-top" />
                     ) : (
                       <div className="w-16 h-16 rounded-full flex items-center justify-center text-white font-bold" style={{ backgroundColor: pal.s600 }}>
                         {initials(g.student_name)}
