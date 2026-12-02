@@ -7,10 +7,10 @@ import secrets
 from datetime import date, datetime, timezone
 from typing import List, Optional
 
+from app.api.v1.features import require_feature
 from app.core.auth import get_current_school, require_school_perm_school
 from app.core.config import get_settings
 from app.db.database import get_db
-from app.api.v1.features import require_feature
 from app.models.models import (
     AdmissionApplication,
     AttendanceRecord,

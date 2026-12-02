@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import copy
 import base64
+import copy
 import hashlib
 import hmac
 import json
@@ -10,11 +10,12 @@ import re
 import smtplib
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from email.mime.text import MIMEText
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
+from app.api.v1.features import require_feature
 from app.core.ai_site import (
     PRESETS,
     PROVIDER_DEFAULTS,
@@ -35,7 +36,6 @@ from app.core.auth import (
 )
 from app.core.config import get_settings
 from app.db.database import DEFAULT_GALLERY, DEFAULT_PROGRAMS, engine, get_db
-from app.api.v1.features import require_feature
 from app.models.models import (
     AdminTeamMember,
     AdmissionApplication,

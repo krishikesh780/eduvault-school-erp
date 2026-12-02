@@ -8,9 +8,9 @@ import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 
+from app.api.v1.features import require_feature
 from app.core.auth import get_current_school
 from app.db.database import get_db
-from app.api.v1.features import require_feature
 from app.models.models import AdmissionApplication, FeeConfiguration, FeePayment, School, SchoolWebsite, Student
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
