@@ -175,10 +175,14 @@ jobs:
           echo "previous_revision=$PREV" >> "$GITHUB_OUTPUT"
           echo "Previous revision: ${PREV:-none}"
 
-          SECRETS="DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest"
-          for s in FIREBASE_CREDENTIALS FIREBASE_API_KEY; do
-            if gcloud secrets describe "$s" --project="$GCP_PROJECT" >/dev/null 2>&1; then
-              SECRETS="$SECRETS,$s=$s:latest"
+          # Always mount the Firebase identity secrets. A `gcloud secrets describe`
+          # probe used to decide this, but the deployer SA cannot always describe
+          # secrets, so the probe silently dropped FIREBASE_API_KEY and password
+          # reset emails stopped working (runtime error: NO_API_KEY).
+          SECRETS="DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest,FIREBASE_CREDENTIALS=FIREBASE_CREDENTIALS:latest,FIREBASE_API_KEY=FIREBASE_API_KEY:latest"
+          for s in DATABASE_URL SECRET_KEY FIREBASE_CREDENTIALS FIREBASE_API_KEY; do
+            if ! gcloud secrets describe "$s" --project="$GCP_PROJECT" >/dev/null 2>&1; then
+              echo "::warning::secret $s is not readable by the deployer service account; if it is mounted the revision will fail to start"
             fi
           done
           echo "secrets=$SECRETS" >> "$GITHUB_OUTPUT"
