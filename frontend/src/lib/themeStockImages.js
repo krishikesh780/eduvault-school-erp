@@ -1,8 +1,9 @@
-// Curated free stock photography (Pexels) for AI-generated themes.
+// Curated free stock photography for AI-generated themes.
+// Originally hotlinked from Pexels; now mirrored into `public/stock/` so the app
+// has no third-party image dependency (Pexels can remove a photo at any time).
 // DeepSeek is text-only, so images are mapped locally by category — zero API key,
 // zero cost, instant load. Super Admin can still override any slot by uploading.
-const PEXELS = (id, w = 1400) =>
-  `https://images.pexels.com/photos/${id}/pexels-photo-${id}.jpeg?auto=compress&cs=tinysrgb&w=${w}`;
+export const stockUrl = (id) => `/stock/pexels-${id}.webp`;
 
 // Order matches THEME_IMAGE_SLOTS: hero, classroom, admissions, campus_life, stats_banner, enquiry
 const SETS = {
@@ -29,7 +30,7 @@ function hashSeed(text) {
 export function stockImageSet(category, seed = '') {
   const pool = SETS[(category || '').toLowerCase()] || SETS.school;
   const ids = pool[hashSeed(seed) % pool.length];
-  return ids.map((id) => PEXELS(id));
+  return ids.map((id) => stockUrl(id));
 }
 
 /** Slot-keyed stock images, ready to merge with uploaded overrides. */
