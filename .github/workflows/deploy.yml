@@ -40,6 +40,7 @@ env:
   MIGRATE_JOB: eduvault-migrate
   PROD_URL: ${{ vars.PROD_URL || 'https://erp.selectionaim.com' }}
   GCS_BUCKET: ${{ vars.GCS_BUCKET || 'eduvault-uploads' }}
+  GCS_PUBLIC_BASE: ${{ vars.GCS_PUBLIC_BASE || 'https://storage.googleapis.com/eduvault-uploads' }}
 
 jobs:
   # 1. Quality gate -----------------------------------------------------------
@@ -199,7 +200,7 @@ jobs:
             --allow-unauthenticated \
             --memory=512Mi --cpu=1 --min-instances=0 --max-instances=5 --timeout=300 \
             --set-secrets="$SECRETS_LIST" \
-            --set-env-vars="PUBLIC_APP_URL=$PROD_URL,GCS_BUCKET=$GCS_BUCKET,AUTH_MODE=dual,FIREBASE_PROJECT_ID=$GCP_PROJECT,ENVIRONMENT=production,RUN_DB_SEED=0" \
+            --set-env-vars="PUBLIC_APP_URL=$PROD_URL,GCS_BUCKET=$GCS_BUCKET,GCS_PUBLIC_BASE=$GCS_PUBLIC_BASE,AUTH_MODE=dual,FIREBASE_PROJECT_ID=$GCP_PROJECT,ENVIRONMENT=production,RUN_DB_SEED=0" \
             --quiet
         env:
           TAG: ${{ needs.build-push.outputs.tag }}

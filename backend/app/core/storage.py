@@ -35,6 +35,25 @@ def _bucket():
     return _client.bucket(bucket_name())
 
 
+def public_base() -> str:
+    """Edge/CDN base for public media. Falls back to direct GCS, then empty."""
+    base = (os.getenv("GCS_PUBLIC_BASE") or "").strip().rstrip("/")
+    if base:
+        return base
+    if using_gcs():
+        return f"https://storage.googleapis.com/{bucket_name()}"
+    return ""
+
+
+def public_url(rel_path: str) -> str:
+    """Public URL for a stored object: CDN when configured, else `/uploads/...`."""
+    rel = (rel_path or "").lstrip("/")
+    base = public_base()
+    if base and using_gcs():
+        return f"{base}/{rel}"
+    return f"/uploads/{rel}"
+
+
 def save_bytes(rel_path: str, data: bytes, content_type: str) -> str:
     """Persist bytes at rel_path (e.g. school_logos/logo_x.webp). Returns the public URL."""
     rel_path = rel_path.lstrip("/")
@@ -46,7 +65,7 @@ def save_bytes(rel_path: str, data: bytes, content_type: str) -> str:
             blob.patch()
         except Exception:
             pass
-        return f"/uploads/{rel_path}"
+        return public_url(rel_path)
 
     target = uploads_root() / rel_path
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -141,7 +160,7 @@ def repair_media_url(url: str) -> str:
     rel = rel.lstrip("/")
     for candidate in _candidate_paths(rel):
         if object_exists(candidate):
-            return f"/uploads/{candidate}"
+            return public_url(candidate)
     return ""
 
 

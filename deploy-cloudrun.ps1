@@ -11,6 +11,7 @@ param(
     [string]$GitHubRepo = "krishikesh780/eduvault-school-erp",
     [string]$ArRepo = "eduvault",
     [string]$Bucket = "eduvault-uploads",
+    [string]$CdnBase = "https://storage.googleapis.com/eduvault-uploads",
     [string]$Rollback = "",
     [switch]$SkipTests,
     [switch]$Local
@@ -103,7 +104,7 @@ gcloud run deploy $Service `
     --allow-unauthenticated `
     --memory=512Mi --cpu=1 --min-instances=0 --max-instances=5 --timeout=300 `
     --set-secrets="$secrets" `
-    --set-env-vars="PUBLIC_APP_URL=https://erp.selectionaim.com,GCS_BUCKET=$Bucket,AUTH_MODE=dual,FIREBASE_PROJECT_ID=$Project,ENVIRONMENT=production,RUN_DB_SEED=0"
+    --set-env-vars="PUBLIC_APP_URL=https://erp.selectionaim.com,GCS_BUCKET=$Bucket,GCS_PUBLIC_BASE=$CdnBase,AUTH_MODE=dual,FIREBASE_PROJECT_ID=$Project,ENVIRONMENT=production,RUN_DB_SEED=0"
 if ($LASTEXITCODE -ne 0) { throw "gcloud run deploy failed" }
 
 Write-Host "Verifying tagged revision..." -ForegroundColor Cyan
