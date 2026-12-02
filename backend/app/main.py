@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import mimetypes
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -22,6 +23,11 @@ from app.core.config import get_settings, uploads_root
 from app.db.database import init_db
 
 cfg = get_settings()
+
+# Slim images often lack these types, which makes Starlette serve webp as
+# text/plain and some browsers refuse to render it.
+mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("image/avif", ".avif")
 
 
 @asynccontextmanager
@@ -171,6 +177,10 @@ if STATIC_DIR.exists():
     def spa_fallback(full_path: str):
         candidate = STATIC_DIR / full_path
         if full_path and candidate.is_file():
+            # Bundled images (theme previews, stock photography) are immutable
+            # per build; cache them at the edge instead of revalidating.
+            if candidate.suffix.lower() in {".webp", ".avif", ".jpg", ".jpeg", ".png", ".svg", ".gif"}:
+                return FileResponse(candidate, headers={"Cache-Control": "public, max-age=2592000"})
             return FileResponse(candidate)
         # Never cache the shell: a stale index.html points at deleted asset
         # hashes and leaves users on a blank page after a deploy.
