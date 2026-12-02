@@ -1,7 +1,6 @@
 // Canonical public school website navigation — identical on EVERY theme.
 // Exactly six pages: Home · About · Academics · Gallery · Admissions · Contact.
 // Layouts may differ per theme, the links must not.
-import { themeNav } from './themeControls';
 
 export const SITE_PAGES = [
   { id: 'home', label: 'HOME', path: '' },
@@ -19,12 +18,10 @@ export function sitePageHref(slug, path, qs = '') {
 
 /**
  * Nav rows for multi-page themes (1, 2, 3, fallback).
- * Super Admin can still hide/rename rows, but the default set is always these six.
+ * Locked set: the same six links on every theme — no per-school label drift.
  */
-export function siteNav(controls, slug, qs = '') {
-  return themeNav(controls, SITE_PAGES, Object.fromEntries(
-    SITE_PAGES.map((p) => [p.id, sitePageHref(slug, p.path, qs)]),
-  ));
+export function siteNav(_controls, slug, qs = '') {
+  return SITE_PAGES.map((p) => ({ ...p, to: sitePageHref(slug, p.path, qs) }));
 }
 
 /**
