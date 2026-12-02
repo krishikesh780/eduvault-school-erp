@@ -198,6 +198,28 @@ def _safe_json_obj(raw: Any) -> Dict[str, Any]:
         return {}
 
 
+_PEXELS_RE = re.compile(r"https?://images\.pexels\.com/photos/(\d+)/[^\s\"']*")
+
+
+def _localize_stock_url(value: str) -> str:
+    """Map legacy Pexels hotlinks to the bundled `public/stock` mirror."""
+    m = _PEXELS_RE.match(value or "")
+    if not m:
+        return value
+    return f"/stock/pexels-{m.group(1)}.webp"
+
+
+def _localize_stock_media(obj: Any) -> Any:
+    """Rewrite Pexels URLs anywhere inside a theme design/content payload."""
+    if isinstance(obj, str):
+        return _localize_stock_url(obj)
+    if isinstance(obj, list):
+        return [_localize_stock_media(v) for v in obj]
+    if isinstance(obj, dict):
+        return {k: _localize_stock_media(v) for k, v in obj.items()}
+    return obj
+
+
 def _theme_out(t: WebsiteTheme) -> Dict[str, Any]:
     return {
         "id": t.id,
@@ -259,7 +281,7 @@ def _parse_theme_images(raw: Optional[str]) -> Dict[str, str]:
         data = json.loads(raw)
         if isinstance(data, dict):
             for k in THEME_IMAGE_KEYS:
-                val = str(data.get(k, "") or "").strip()[:400]
+                val = _localize_stock_url(str(data.get(k, "") or "").strip()[:400])
                 if val:
                     out[k] = val
     except Exception:
@@ -729,7 +751,7 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
         "theme_accent": (theme.accent if theme else "") or "",
         "theme_label": (theme.label if theme else "") or "",
         "theme_category": (theme.category if theme else "") or "",
-        "theme_design": _safe_json_obj(theme.layout_spec_json) if theme else {},
+        "theme_design": _localize_stock_media(_safe_json_obj(theme.layout_spec_json)) if theme else {},
         "theme_content": _safe_json_obj(theme.content_json) if theme else {},
         "brand_name": site.brand_name,
         "tagline": site.tagline or "",
@@ -1135,7 +1157,44 @@ class GalleryPhotosIn(BaseModel):
 # ---------------- VIDEO GALLERY (embedded social videos) ----------------
 
 _YT_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
-_IG_CODE_RE = re.compile(r"instagram\.com/(?:reel|p|tv)/([A-Za-z0-9_-]+)", re.I)
+_IG_CODE_RE = re.compile(
+    r"instagram\.com/(?:share/)?(reel|reels|p|tv)/([A-Za-z0-9_-]+)", re.I
+)
+_FB_ASSET_RE = re.compile(r"facebook\.com/(?:plugins|tr|sharer|dialog)/", re.I)
+
+
+def _youtube_id(url: str) -> str:
+    for pattern in (
+        r"youtu\.be/([A-Za-z0-9_-]{11})",
+        r"[?&]v=([A-Za-z0-9_-]{11})",
+        r"/(?:shorts|embed|live|v|e)/([A-Za-z0-9_-]{11})",
+    ):
+        m = re.search(pattern, url)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _facebook_canonical(url: str) -> str:
+    """Strip tracking junk so the FB video plugin gets a clean public video URL."""
+    from urllib.parse import parse_qs, urlparse
+
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host.endswith("fb.watch") or host.endswith("fb.me"):
+        return f"https://{host}{parsed.path.rstrip('/')}"
+    query = parse_qs(parsed.query)
+    keep = {k: query[k][0] for k in ("v", "story_fbid", "id", "set") if query.get(k)}
+    path = re.sub(r"/+$", "", parsed.path or "")
+    tail = "?" + "&".join(f"{k}={v}" for k, v in keep.items()) if keep else ""
+    return f"https://www.facebook.com{path}{tail}"
+
+
+def _is_facebook(url: str) -> bool:
+    from urllib.parse import urlparse
+
+    host = (urlparse(url).hostname or "").lower()
+    return host.endswith(("facebook.com", "fb.watch", "fb.com", "fb.me"))
 
 
 def _video_source(raw: Optional[str]) -> Dict[str, str]:
@@ -1151,49 +1210,46 @@ def _video_source(raw: Optional[str]) -> Dict[str, str]:
     low = url.lower()
 
     # ── YouTube ──
-    if "youtu.be/" in low or "youtube.com" in low:
-        video_id = ""
-        m = re.search(r"youtu\.be/([A-Za-z0-9_-]{11})", url)
-        if m:
-            video_id = m.group(1)
-        else:
-            m = re.search(r"[?&]v=([A-Za-z0-9_-]{11})", url)
-            if m:
-                video_id = m.group(1)
-            else:
-                m = re.search(r"/(?:shorts|embed|live|v)/([A-Za-z0-9_-]{11})", url)
-                if m:
-                    video_id = m.group(1)
+    if "youtu.be/" in low or "youtube.com" in low or "youtube-nocookie.com" in low:
+        video_id = _youtube_id(url)
         if video_id and _YT_ID_RE.fullmatch(video_id):
             return {
                 "provider": "youtube",
-                "embed_url": f"https://www.youtube-nocookie.com/embed/{video_id}",
+                "embed_url": (
+                    f"https://www.youtube-nocookie.com/embed/{video_id}"
+                    "?rel=0&modestbranding=1&playsinline=1"
+                ),
                 "thumb_url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
-                "url": url,
+                "url": f"https://www.youtube.com/watch?v={video_id}",
             }
 
-    # ── Facebook ──
-    if "facebook.com" in low or "fb.watch" in low or "fb.com" in low:
+    # ── Facebook (page videos, reels, watch links, fb.watch) ──
+    if _is_facebook(url) and not _FB_ASSET_RE.search(url):
         from urllib.parse import quote as _q
 
+        clean = _facebook_canonical(url)
         return {
             "provider": "facebook",
-            "embed_url": f"https://www.facebook.com/plugins/video.php?href={_q(url, safe='')}&show_text=false&width=560",
+            "embed_url": (
+                "https://www.facebook.com/plugins/video.php"
+                f"?href={_q(clean, safe='')}&show_text=false&width=560&height=315&t=0"
+            ),
             "thumb_url": "",
-            "url": url,
+            "url": clean,
         }
 
-    # ── Instagram ──
+    # ── Instagram (reel / post / tv) ──
     if "instagram.com" in low:
         m = _IG_CODE_RE.search(url)
         if m:
-            code = m.group(1)
-            kind = "reel" if "/reel/" in low else "p"
+            kind = m.group(1).lower()
+            kind = "reel" if kind == "reels" else kind
+            code = m.group(2)
             return {
                 "provider": "instagram",
-                "embed_url": f"https://www.instagram.com/{kind}/{code}/embed",
+                "embed_url": f"https://www.instagram.com/{kind}/{code}/embed/captioned/",
                 "thumb_url": "",
-                "url": url,
+                "url": f"https://www.instagram.com/{kind}/{code}/",
             }
 
     return {"provider": "", "embed_url": "", "thumb_url": "", "url": url}
@@ -1210,13 +1266,15 @@ def _clean_videos(rows: Optional[List[Dict[str, str]]], limit: int = MAX_GALLERY
         src = _video_source(str(row.get("url", "")))
         if not src["embed_url"]:
             continue
+        custom_thumb = str(row.get("thumb_url", "") or "").strip()
+        thumb = custom_thumb if re.match(r"^https?://", custom_thumb, re.I) else src["thumb_url"]
         cleaned.append(
             {
                 "url": src["url"][:400],
                 "title": str(row.get("title", "")).strip()[:120],
                 "provider": src["provider"],
                 "embed_url": src["embed_url"][:500],
-                "thumb_url": src["thumb_url"][:400],
+                "thumb_url": thumb[:400],
             }
         )
         if len(cleaned) >= cap:
@@ -5732,7 +5790,7 @@ def get_public_school_by_host(
         site_payload["theme_swatch"] = (preview_row.swatch if preview_row else "") or ""
         site_payload["theme_accent"] = (preview_row.accent if preview_row else "") or ""
         site_payload["theme_label"] = (preview_row.label if preview_row else "") or ""
-        site_payload["theme_design"] = _safe_json_obj(preview_row.layout_spec_json) if preview_row else {}
+        site_payload["theme_design"] = _localize_stock_media(_safe_json_obj(preview_row.layout_spec_json)) if preview_row else {}
         site_payload["theme_content"] = _safe_json_obj(preview_row.content_json) if preview_row else {}
 
     return {
@@ -5785,7 +5843,7 @@ def get_public_school_website(
         site_payload["theme_accent"] = (preview_row.accent if preview_row else "") or ""
         site_payload["theme_label"] = (preview_row.label if preview_row else "") or ""
         site_payload["theme_category"] = (preview_row.category if preview_row else "") or ""
-        site_payload["theme_design"] = _safe_json_obj(preview_row.layout_spec_json) if preview_row else {}
+        site_payload["theme_design"] = _localize_stock_media(_safe_json_obj(preview_row.layout_spec_json)) if preview_row else {}
         site_payload["theme_content"] = _safe_json_obj(preview_row.content_json) if preview_row else {}
     if preview_school_id:
         build = db.query(AiWebsiteBuild).filter(AiWebsiteBuild.school_id == preview_school_id).first()
