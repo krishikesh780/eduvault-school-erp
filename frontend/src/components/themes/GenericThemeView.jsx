@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { resolveMediaUrl } from '../../api/client';
 import { SLOT_KEYS, stockImageSlots } from '../../lib/themeStockImages';
+import NoticeBoard from './NoticeBoard';
 import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
 import { siteAnchorNav } from '../../lib/siteNav';
 
@@ -47,6 +48,7 @@ function sectionOrder(design) {
 export default function GenericThemeView({
   slug,
   qs,
+  activePage,
   w,
   notices,
   pal,
@@ -555,7 +557,9 @@ export default function GenericThemeView({
         </div>
       )}
 
-      {(() => {
+      {activePage === 'notices' ? (
+        <NoticeBoard notices={notices} pal={pal} brand={brand} />
+      ) : (() => {
         // Duplicate-capable ids (programmes/specialities/offers) render at most once
         // even if the AI lists more than one. Admissions + contact are the two CORE
         // lead features and must ALWAYS be present in every theme.

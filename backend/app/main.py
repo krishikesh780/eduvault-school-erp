@@ -15,6 +15,7 @@ from app.api.v1 import (
     features,
     materials,
     media,
+    notices,
     school_team,
     students,
     website,
@@ -86,6 +87,14 @@ if getattr(cfg, "GCS_BUCKET", ""):
                 "jpeg": "image/jpeg",
                 "svg": "image/svg+xml",
                 "gif": "image/gif",
+                "pdf": "application/pdf",
+                "doc": "application/msword",
+                "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "xls": "application/vnd.ms-excel",
+                "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "ppt": "application/vnd.ms-powerpoint",
+                "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                "txt": "text/plain",
             }.get(suffix, "application/octet-stream")
             return Response(content=data, media_type=media, headers={"Cache-Control": "public, max-age=31536000"})
         # Study materials are written to container-local disk, so serve those
@@ -116,6 +125,7 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(academics.router, prefix="/api/v1")
 app.include_router(admissions.router, prefix="/api/v1")
 app.include_router(students.router, prefix="/api/v1")
+app.include_router(notices.router, prefix="/api/v1")
 app.include_router(media.router, prefix="/api/v1")
 app.include_router(website.router, prefix="/api/v1")
 app.include_router(automation.router, prefix="/api/v1")

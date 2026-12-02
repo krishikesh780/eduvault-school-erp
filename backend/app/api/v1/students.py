@@ -8,7 +8,7 @@ from typing import Optional
 from app.api.v1.features import require_feature
 from app.core.auth import get_current_school
 from app.db.database import get_db
-from app.models.models import School, SchoolNotice, Student
+from app.models.models import School, Student
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -33,13 +33,6 @@ class StudentIn(BaseModel):
     status: Optional[str] = "active"
 
 
-class NoticeIn(BaseModel):
-    title: str
-    category: Optional[str] = "General"
-    body: Optional[str] = ""
-    is_public: bool = True
-
-
 def _student_out(s: Student) -> dict:
     return {
         "id": s.id,
@@ -57,17 +50,6 @@ def _student_out(s: Student) -> dict:
         "fee_status": s.fee_status or "paid",
         "attendance_pct": s.attendance_pct or 0,
         "status": s.status or "active",
-    }
-
-
-def _notice_out(n: SchoolNotice) -> dict:
-    return {
-        "id": n.id,
-        "title": n.title,
-        "category": n.category or "General",
-        "body": n.body or "",
-        "is_public": n.is_public,
-        "created_at": n.created_at.isoformat() if n.created_at else None,
     }
 
 
@@ -211,54 +193,3 @@ def export_students_csv(
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=students_directory.csv"},
     )
-
-
-# ================= LIVE SCHOOL NOTICES (AUTO-SYNCED TO PUBLIC WEBSITE) =================
-
-@router.get("/notices")
-def list_notices(
-    db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
-):
-    rows = (
-        db.query(SchoolNotice)
-        .filter(SchoolNotice.school_id == current.id)
-        .order_by(SchoolNotice.created_at.desc())
-        .all()
-    )
-    return {"items": [_notice_out(n) for n in rows]}
-
-
-@router.post("/notices")
-def create_notice(
-    body: NoticeIn,
-    db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
-):
-    if not body.title.strip():
-        raise HTTPException(status_code=400, detail="Notice title is required.")
-    n = SchoolNotice(
-        school_id=current.id,
-        title=body.title.strip(),
-        category=(body.category or "General").strip(),
-        body=(body.body or "").strip(),
-        is_public=body.is_public,
-    )
-    db.add(n)
-    db.commit()
-    db.refresh(n)
-    return _notice_out(n)
-
-
-@router.delete("/notices/{notice_id}")
-def delete_notice(
-    notice_id: int,
-    db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
-):
-    n = db.query(SchoolNotice).filter(SchoolNotice.id == notice_id, SchoolNotice.school_id == current.id).first()
-    if not n:
-        raise HTTPException(status_code=404, detail="Notice not found.")
-    db.delete(n)
-    db.commit()
-    return {"deleted": True}

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import WebsiteNoticesPanel from './WebsiteNoticesPanel';
 import {
   ArrowRight,
   Building2,
@@ -423,6 +424,20 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
             >
               Review &amp; publish <ArrowRight className="w-3.5 h-3.5" />
             </button>
+          </div>
+        </div>
+      )}
+
+      {step === 'notices' && (
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200">
+            <h2 className="text-xs sm:text-sm font-black text-slate-900">My Website · Notices &amp; updates</h2>
+            <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5">
+              Exam, result, holiday and activity notices published straight to the website notice board.
+            </p>
+          </div>
+          <div className="p-3 sm:p-4">
+            <WebsiteNoticesPanel />
           </div>
         </div>
       )}

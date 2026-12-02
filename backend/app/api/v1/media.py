@@ -87,3 +87,41 @@ async def upload_website_image(
     im.save(buf, format="WEBP", quality=88)
     fname = f"theme_{uuid.uuid4().hex[:14]}.webp"
     return {"url": save_bytes(f"website_images/{fname}", buf.getvalue(), "image/webp")}
+
+
+NOTICE_FILE_TYPES = {
+    ".pdf": "application/pdf",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".ppt": "application/vnd.ms-powerpoint",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".txt": "text/plain",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+
+
+@router.post("/notice-attachment")
+async def upload_notice_attachment(
+    file: UploadFile = File(...),
+    _: dict = Depends(get_media_actor),
+):
+    """Images, PDFs and office documents attached to a public notice."""
+    data = await file.read()
+    if not data or len(data) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Attachment must be under 10 MB.")
+
+    original = (file.filename or "notice").strip()
+    suffix = ("." + original.rsplit(".", 1)[-1].lower()) if "." in original else ""
+    content_type = NOTICE_FILE_TYPES.get(suffix)
+    if not content_type:
+        raise HTTPException(status_code=400, detail="Use PDF, DOC, DOCX, XLS(X), PPT(X), TXT or an image.")
+
+    fname = f"notice_{uuid.uuid4().hex[:14]}{suffix}"
+    url = save_bytes(f"notice_files/{fname}", data, content_type)
+    safe_name = original.replace("\\", "/").split("/")[-1][:180] or fname
+    return {"url": url, "name": safe_name}

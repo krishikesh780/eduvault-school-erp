@@ -29,6 +29,7 @@ import DisEdgeThemeView from '../components/themes/DisEdgeThemeView';
 import GoenkaThemeView from '../components/themes/GoenkaThemeView';
 import GenericThemeView from '../components/themes/GenericThemeView';
 import SocialLinks from '../components/themes/SocialLinks';
+import NoticeBoard from '../components/themes/NoticeBoard';
 
 const CLASSES = [
   'Nursery', 'LKG', 'UKG', 'Class I', 'Class II', 'Class III', 'Class IV', 'Class V',
@@ -130,13 +131,8 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
   // `own=1` keeps the school's real data while previewing another theme
   // (client dashboard). Without it, portfolio previews use sample identity.
   const ownPreview = searchParams.get('own') === '1';
-  const activePage = ['admissions', 'academics', 'gallery', 'about', 'contact'].includes(section)
-    ? section
-    : ['admissions', 'academics', 'gallery', 'about', 'contact'].includes(
-        slugOverride ? window.location.pathname.split('/').filter(Boolean)[0] : ''
-      )
-      ? window.location.pathname.split('/').filter(Boolean)[0]
-      : 'home';
+  const PAGE_KEYS = ['notices', 'admissions', 'academics', 'gallery', 'about', 'contact'];
+  const activePage = PAGE_KEYS.includes(section) ? section : 'home';
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1056,6 +1052,11 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
               )}
             </section>
           </>
+        )}
+
+        {/* -------- NOTICES / UPDATES PAGE -------- */}
+        {activePage === 'notices' && (
+          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} />
         )}
 
         {/* -------- CONTACT PAGE -------- */}
