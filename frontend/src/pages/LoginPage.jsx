@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, Eye, EyeOff, GraduationCap } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, GraduationCap } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 
@@ -19,6 +19,7 @@ export default function LoginPage() {
   const [resetMsg, setResetMsg] = useState('');
   const [resetErr, setResetErr] = useState('');
   const [resetCooldown, setResetCooldown] = useState(0);
+  const [resetSentTo, setResetSentTo] = useState('');
 
   const [params] = useSearchParams();
   const [resetDone, setResetDone] = useState(false);
@@ -68,6 +69,7 @@ export default function LoginPage() {
     setResetDone(false);
     if (!target || !target.includes('@')) {
       setResetMsg('');
+      setResetSentTo('');
       setResetErr('Enter the email you use to sign in, then tap "Forgot password?" again.');
       document.getElementById('login-email')?.focus();
       return;
@@ -75,10 +77,21 @@ export default function LoginPage() {
     setBusy(true);
     setResetErr('');
     setResetMsg('');
+    setResetSentTo('');
     try {
       const res = await forgotPassword(target);
+      if (res?.delivered === false) {
+        setResetErr(
+          res?.message ||
+            'We could not send the reset email right now. Please try again in a few minutes.',
+        );
+        return;
+      }
       setResetCooldown(res?.cooldown || 0);
-      setResetMsg(res?.message || 'If this email is registered, a reset link has been sent.');
+      setResetSentTo(target);
+      setResetMsg(
+        res?.message || `Password reset link sent to ${target}. Check your inbox and Spam / Junk.`,
+      );
     } catch (err) {
       setResetErr(
         err?.status === 429
@@ -340,15 +353,25 @@ export default function LoginPage() {
               </div>
             )}
             {mode === 'login' && resetMsg && (
-              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-3">
-                <p className="text-xs font-semibold text-emerald-800 mb-1">
-                  {resetCooldown ? 'Email already sent' : 'Check your inbox'}
-                </p>
-                <p className="text-[11px] leading-relaxed text-emerald-700">{resetMsg}</p>
-                <ul className="mt-1.5 text-[11px] leading-relaxed text-emerald-700 list-disc pl-4 space-y-0.5">
-                  <li>The link expires in a short time and works only once.</li>
-                  <li>Not there in 2 minutes? Check Spam / Junk and Promotions.</li>
-                  <li>Still nothing? Confirm the email is the one registered with your school.</li>
+              <div className="rounded-xl bg-emerald-50 border border-emerald-300 px-3.5 py-3">
+                <div className="flex items-start gap-2.5">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" strokeWidth={2.5} />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-emerald-900">
+                      {resetCooldown ? 'Reset link already sent' : 'Reset link sent successfully'}
+                    </p>
+                    {resetSentTo && (
+                      <p className="text-[11px] leading-relaxed text-emerald-800 mt-0.5 break-all">
+                        Sent to <span className="font-semibold">{resetSentTo}</span>
+                      </p>
+                    )}
+                    <p className="text-[11px] leading-relaxed text-emerald-700 mt-1">{resetMsg}</p>
+                  </div>
+                </div>
+                <ul className="mt-2 ml-7 text-[11px] leading-relaxed text-emerald-700 list-disc pl-3 space-y-0.5">
+                  <li>Open the email and tap the link to set a new password.</li>
+                  <li>The link works once and expires shortly.</li>
+                  <li>Not there in 2 minutes? Check Spam / Junk / Promotions.</li>
                 </ul>
               </div>
             )}

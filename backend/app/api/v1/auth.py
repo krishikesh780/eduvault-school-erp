@@ -335,9 +335,12 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
         if not target.is_active:
             write_audit(db, "auth.login.failed", target=email, ip=ip, meta={"reason": "disabled", "kind": kind})
             raise HTTPException(status_code=403, detail="Account is disabled.")
+        school = None
         if kind == "staff":
             school = db.query(School).filter(School.id == target.school_id).first()
-        if not school or not school.is_active:
+        elif kind == "school":
+            school = target
+        if kind in ("staff", "school") and (not school or not school.is_active):
             raise HTTPException(status_code=403, detail="School account is disabled.")
         user = _link_legacy(db, email, target, kind, password)
 
@@ -429,11 +432,12 @@ def forgot_password(body: ForgotPasswordIn, request: Request, db: Session = Depe
         # Silent cooldown: the email is already on its way. Do not send a
         # second mail and do not leak whether the account exists.
         return {
-            "message": (
-                f"A reset link was just sent to {email}. Please check your inbox "
-                f"(and Spam / Junk) before requesting another — you can retry in {retry_after}s."
-            ),
+            "delivered": True,
             "cooldown": retry_after,
+            "message": (
+                f"A reset link was already sent to {email}. Check your inbox "
+                f"(and Spam / Junk) before asking again — you can retry in {retry_after}s."
+            ),
         }
 
     known = bool(db.query(AuthUser).filter(AuthUser.email == email).first()) or bool(_legacy_lookup(db, email))
@@ -442,24 +446,41 @@ def forgot_password(body: ForgotPasswordIn, request: Request, db: Session = Depe
     if known:
         # Firebase's built-in mailer is the single delivery path.
         sent, email_error = fb.send_password_reset_email(email)
-        # 1. Legacy accounts may not exist in Firebase yet — provision them,
-        #    otherwise Firebase has no one to mail.
+        # Legacy accounts may not exist in Firebase yet — provision them,
+        # otherwise Firebase has no one to mail.
         if not sent and email_error == "EMAIL_NOT_FOUND":
             if fb.create_user(email, secrets.token_urlsafe(24)):
                 sent, email_error = fb.send_password_reset_email(email)
+
+    # Never disclose whether the account exists: an "unknown account" answer
+    # must look exactly like a successful send. Infrastructure failures
+    # (missing API key, network) are reported honestly so nobody waits for a
+    # mail that can never arrive.
+    unknown_account = (not known) or email_error in ("UNKNOWN_ACCOUNT", "EMAIL_NOT_FOUND")
+    delivered = sent or unknown_account
     write_audit(
         db,
         "auth.password_reset.requested",
         target=email,
         ip=ip,
-        meta={"known": known, "sent": sent, "email_error": email_error},
+        meta={"known": known, "sent": sent, "delivered": delivered, "email_error": email_error},
     )
-    # Never disclose whether the email exists.
+    if not delivered:
+        log.warning("Password reset email NOT delivered for %s: %s", email, email_error)
+        return {
+            "delivered": False,
+            "reason": "MAILER_UNAVAILABLE",
+            "message": (
+                "We could not send the reset email right now. Please try again in a "
+                "few minutes, or contact your school administrator for help."
+            ),
+        }
     return {
+        "delivered": True,
         "message": (
-            f"A reset link is on its way to {email}. Look for an email from EduVault "
-            "and check your Spam / Junk folder if it does not arrive in 2 minutes."
-        )
+            f"Password reset link sent to {email}. Open the email and tap the link "
+            "to set a new password. Check Spam / Junk if it does not arrive in 2 minutes."
+        ),
     }
 
 
