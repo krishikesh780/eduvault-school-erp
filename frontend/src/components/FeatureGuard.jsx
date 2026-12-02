@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { fetchMyFeatures } from '../lib/featureAccess';
+import { fetchMyFeatures, readCachedFeatures } from '../lib/featureAccess';
 
 /**
  * Client-side module gate. Hides a disabled module route for the school;
@@ -9,18 +9,23 @@ import { fetchMyFeatures } from '../lib/featureAccess';
  */
 export default function FeatureGuard({ moduleKey, children }) {
   const { school } = useAuth();
-  const [allowed, setAllowed] = useState(null);
+  const [allowed, setAllowed] = useState(() => {
+    const cached = readCachedFeatures(school?.id);
+    return cached ? cached.some((m) => m.module_key === moduleKey) : null;
+  });
 
   useEffect(() => {
     let alive = true;
-    setAllowed(null);
-    fetchMyFeatures(true).then((mods) => {
+    if (!school?.id) {
+      setAllowed(true); // super admin console — no client module gate
+      return undefined;
+    }
+    const cached = readCachedFeatures(school.id);
+    if (cached) setAllowed(cached.some((m) => m.module_key === moduleKey));
+    fetchMyFeatures(true, school.id).then((mods) => {
       if (!alive) return;
-      if (!mods) {
-        setAllowed(true); // backend refuses if truly disabled
-        return;
-      }
-      setAllowed(mods.some((m) => m.module_key === moduleKey));
+      if (mods) setAllowed(mods.some((m) => m.module_key === moduleKey));
+      else setAllowed((prev) => (prev === null ? true : prev));
     });
     return () => {
       alive = false;

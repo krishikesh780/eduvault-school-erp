@@ -33,8 +33,9 @@ import { useAuth } from '../context/AuthContext';
 import AiWebsitePreviewFrame from '../components/AiWebsitePreviewFrame';
 import BuilderStepBar, { AI_BUILDER_STEPS, MANAGE_STEPS } from '../components/BuilderStepBar';
 import WebsiteGalleryManager from '../components/WebsiteGalleryManager';
+import WebsiteVideoManager from '../components/WebsiteVideoManager';
 import ManageWebsitePanel from '../components/ManageWebsitePanel';
-import { mergeLiveSamples, normalizeSiteTheme, SITE_SAMPLE_THEMES, siteThemeById } from '../lib/siteThemes';
+import { mergeLiveSamples, normalizeSiteTheme, SITE_SAMPLE_THEMES, SITE_THEME_IDS, siteThemeById } from '../lib/siteThemes';
 import { THEME_IMAGE_SLOTS } from '../lib/themeImages';
 
 const BOARDS = ['CBSE', 'ICSE', 'IB / Cambridge', 'State Board', 'CBSE + IB'];
@@ -178,7 +179,9 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
           setThemeImages(me?.theme_images && typeof me.theme_images === 'object' ? me.theme_images : {});
         })
         .catch(() => {});
-      if (sampleRes?.samples?.length) setSamples(mergeLiveSamples(sampleRes.samples));
+      const live = sampleRes?.samples?.length ? mergeLiveSamples(sampleRes.samples) : SITE_SAMPLE_THEMES;
+      if (sampleRes?.samples?.length) setSamples(live);
+      const liveThemeIds = live.map((t) => t.id);
       if (sampleRes?.preview_slug) setSampleSlug(sampleRes.preview_slug);
       setState(res);
       const saved = readSession();
@@ -198,7 +201,7 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
         address: p.address || saved?.form?.address || preview.contact?.address || '',
         classes: p.classes || saved?.form?.classes || preview.academics?.classes_offered || '',
         logo_url: p.logo_url || saved?.form?.logo_url || res?.brief?.logo_url || '',
-        theme: normalizeSiteTheme(p.theme || saved?.form?.theme || preview.theme || ''),
+        theme: normalizeSiteTheme(p.theme || saved?.form?.theme || preview.theme || '', liveThemeIds),
       }));
       if (preview) setDraft((prev) => saved?.draft || prev || preview);
       if (res?.is_locked) setStep(res?.preview ? 'review' : 'theme');
@@ -258,10 +261,34 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
   const missing = state?.missing || [];
   const rewritesLeft = state?.rewrites_left ?? 0;
 
-  const themeHex = useMemo(
-    () => TONES.find((t) => t.id === (draft?.theme || form.theme))?.hex || '#1e3a8a',
-    [draft?.theme, form.theme]
+  // Themes enabled by Super Admin in the Module Catalog.
+  const allowedThemeIds = useMemo(
+    () =>
+      Array.isArray(state?.themes) && state.themes.length
+        ? state.themes
+        : samples.length
+          ? samples.map((s) => s.id)
+          : SITE_THEME_IDS,
+    [state?.themes, samples]
   );
+  const visibleSamples = useMemo(
+    () => samples.filter((s) => allowedThemeIds.includes(s.id)),
+    [samples, allowedThemeIds]
+  );
+
+  useEffect(() => {
+    if (!form.theme) return;
+    if (!allowedThemeIds.includes(form.theme)) set('theme', allowedThemeIds[0]);
+  }, [allowedThemeIds.join(','), form.theme]);
+
+  const themeHex = useMemo(() => {
+    const key = draft?.theme || form.theme;
+    return (
+      TONES.find((t) => t.id === key)?.hex ||
+      samples.find((s) => s.id === key)?.hex ||
+      '#1e3a8a'
+    );
+  }, [draft?.theme, form.theme, samples]);
 
   async function handleLogo(file) {
     if (!file) return;
@@ -684,7 +711,7 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
       ) : step === 'theme' ? (
         <ThemeStep
           theme={form.theme}
-          samples={samples}
+          samples={visibleSamples}
           previewSlug={sampleSlug}
           compact={isMobile}
           onTheme={(id) => { set('theme', id); persistThemeSelection(id); }}
@@ -707,7 +734,7 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
         <ContentStep
           form={form}
           set={set}
-          sample={siteThemeById(form.theme)}
+          sample={siteThemeById(form.theme, samples)}
           blocked={blocked}
           busy={busy}
           isLocked={state?.is_locked}
@@ -732,6 +759,7 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
           compact={isMobile}
           onPublish={handlePublish}
           onBack={() => setStep('content')}
+          onEditContent={() => { setTab('manage'); setManageStep('content'); }}
           onRefreshPreview={loadPreviewToken}
         />
       )}
@@ -926,6 +954,14 @@ function ImagesStep({ themeImages, onUpload, onReset, uploadingSlot, onNext, onB
         />
       </div>
 
+      <div className="px-2 sm:px-3 pb-3">
+        <WebsiteVideoManager
+          website={website}
+          onChange={(videos, saved) => onWebsite?.(saved)}
+          compact
+        />
+      </div>
+
       <div className="px-2 sm:px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
         <button
           type="button"
@@ -1023,7 +1059,7 @@ function ContentStep({ form, set, sample, blocked, busy, isLocked, remaining, li
   );
 }
 
-function ReviewStep({ previewUrl, device, setDevice, busy, theme, onPublish, onBack, onRefreshPreview, compact = false }) {
+function ReviewStep({ previewUrl, device, setDevice, busy, theme, onPublish, onBack, onRefreshPreview, onEditContent, compact = false }) {
   const tone = siteThemeById(theme);
   const activeDevice = compact ? 'mobile' : device;
   return (
@@ -1031,6 +1067,15 @@ function ReviewStep({ previewUrl, device, setDevice, busy, theme, onPublish, onB
       <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
         <h2 className="text-xs sm:text-sm font-black text-slate-900">AI Step 4 · Review the new website &amp; publish</h2>
         <div className="flex items-center gap-1">
+          {onEditContent && (
+            <button
+              type="button"
+              onClick={onEditContent}
+              className="text-[10px] font-bold px-2 py-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100"
+            >
+              Edit content
+            </button>
+          )}
           {['mobile', 'tablet', 'desktop'].map((d) => (
             <button
               key={d}

@@ -16,6 +16,8 @@ import { toast } from 'sonner';
 import { apiFetch, resolveMediaUrl } from '../api/client';
 import AiWebsitePreviewFrame from './AiWebsitePreviewFrame';
 import WebsiteGalleryManager from './WebsiteGalleryManager';
+import WebsiteVideoManager from './WebsiteVideoManager';
+import AdminSitePagesEditor from './AdminSitePagesEditor';
 import { THEME_IMAGE_SLOTS } from '../lib/themeImages';
 import { galleryPhotosOf } from '../lib/galleryPhotos';
 import { mergeLiveSamples, normalizeSiteTheme, SITE_SAMPLE_THEMES, siteThemeById } from '../lib/siteThemes';
@@ -63,8 +65,9 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
 
   const set = (key, val) => setForm((prev) => ({ ...prev, [key]: val }));
 
-  function hydrate(data) {
+  function hydrate(data, themeList = SITE_SAMPLE_THEMES) {
     setSite(data);
+    const ids = (Array.isArray(themeList) && themeList.length ? themeList : SITE_SAMPLE_THEMES).map((t) => t.id);
     setForm({
       brand_name: data.brand_name || '',
       tagline: data.tagline || '',
@@ -83,7 +86,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
       address: data.address || '',
       city: data.city || '',
       school_hours: data.school_hours || '',
-      theme_color: normalizeSiteTheme(data.theme_color),
+      theme_color: normalizeSiteTheme(data.theme_color, ids),
     });
     setThemeImages(data.theme_images && typeof data.theme_images === 'object' ? data.theme_images : {});
     setPhotos(galleryPhotosOf(data));
@@ -95,9 +98,10 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
         apiFetch('/website/me'),
         apiFetch('/public/website-samples').catch(() => null),
       ]);
-      hydrate(data);
+      const liveSamples = sampleRes?.samples?.length ? mergeLiveSamples(sampleRes.samples) : SITE_SAMPLE_THEMES;
+      hydrate(data, liveSamples);
       if (data.exists && data.slug) setPreviewSlug(data.slug);
-      if (sampleRes?.samples?.length) setSamples(mergeLiveSamples(sampleRes.samples));
+      if (Array.isArray(sampleRes?.samples) && sampleRes.samples.length) setSamples(liveSamples);
       if ((!data.exists || !data.slug) && sampleRes?.preview_slug) setPreviewSlug(sampleRes.preview_slug);
     } catch (err) {
       toast.error(err.message || 'Could not load website');
@@ -110,7 +114,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
     load();
   }, []);
 
-  const activeTheme = useMemo(() => siteThemeById(form.theme_color), [form.theme_color]);
+  const activeTheme = useMemo(() => siteThemeById(form.theme_color, samples), [form.theme_color, samples]);
   const usingOwnSite = Boolean(site?.exists) && !!previewSlug && previewSlug === site?.slug;
   const slug = previewSlug || site?.slug || 'delhi-public-international-academy';
   const previewSrc = `/school/${slug}?preview_theme=${encodeURIComponent(form.theme_color)}${
@@ -354,6 +358,16 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
             />
           </div>
 
+          <div className="px-2 sm:px-3 pb-3">
+            <WebsiteVideoManager
+              website={site}
+              onChange={(next, saved) => {
+                if (saved) setSite(saved);
+                setRefreshKey((k) => k + 1);
+              }}
+            />
+          </div>
+
           <div className="px-3 sm:px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
             <button
               type="button"
@@ -376,7 +390,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
       {step === 'content' && (
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
-            <h2 className="text-xs sm:text-sm font-black text-slate-900">My Website · Step 3 — Edit your text &amp; contact details</h2>
+            <h2 className="text-xs sm:text-sm font-black text-slate-900">My Website · Step 3 — Edit every page, section &amp; text</h2>
             <button
               type="button"
               onClick={onBuildWithAi}
@@ -386,68 +400,12 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
             </button>
           </div>
 
-          <div className="p-3 sm:p-4 space-y-3">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-center overflow-hidden shrink-0">
-                {form.logo_url ? (
-                  <img src={resolveMediaUrl(form.logo_url)} alt="logo" className="w-full h-full object-contain p-1" />
-                ) : (
-                  <Building2 className="w-4 h-4 text-slate-400" />
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => logoRef.current?.click()}
-                disabled={uploading}
-                className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-              >
-                {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                {uploading ? 'Uploading...' : form.logo_url ? 'Change logo' : 'Upload logo'}
-              </button>
-              <input ref={logoRef} type="file" accept="image/*" hidden onChange={(e) => handleLogo(e.target.files?.[0])} />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
-              <Field label="School name">
-                <input className={INP} value={form.brand_name} onChange={(e) => set('brand_name', e.target.value)} />
-              </Field>
-              <Field label="Tagline">
-                <input className={INP} value={form.tagline} onChange={(e) => set('tagline', e.target.value)} />
-              </Field>
-              <Field label="Board">
-                <input className={INP} value={form.board} onChange={(e) => set('board', e.target.value)} placeholder="CBSE" />
-              </Field>
-              <Field label="Classes & courses">
-                <input className={INP} value={form.classes_offered} onChange={(e) => set('classes_offered', e.target.value)} />
-              </Field>
-              <Field label="Hero title" className="sm:col-span-2">
-                <input className={INP} value={form.hero_title} onChange={(e) => set('hero_title', e.target.value)} />
-              </Field>
-              <Field label="Hero subtitle" className="sm:col-span-2">
-                <textarea className={INP} rows={2} value={form.hero_subtitle} onChange={(e) => set('hero_subtitle', e.target.value)} />
-              </Field>
-              <Field label="About description" className="sm:col-span-2">
-                <textarea className={INP} rows={3} value={form.about_description} onChange={(e) => set('about_description', e.target.value)} />
-              </Field>
-              <Field label="Principal message" className="sm:col-span-2">
-                <textarea className={INP} rows={2} value={form.principal_message} onChange={(e) => set('principal_message', e.target.value)} />
-              </Field>
-              <Field label="Admission notice" className="sm:col-span-2">
-                <textarea className={INP} rows={2} value={form.admission_notice} onChange={(e) => set('admission_notice', e.target.value)} />
-              </Field>
-              <Field label="Phone">
-                <input className={INP} value={form.phone} onChange={(e) => set('phone', e.target.value)} />
-              </Field>
-              <Field label="Email">
-                <input className={INP} value={form.email} onChange={(e) => set('email', e.target.value)} />
-              </Field>
-              <Field label="Address">
-                <input className={INP} value={form.address} onChange={(e) => set('address', e.target.value)} />
-              </Field>
-              <Field label="City">
-                <input className={INP} value={form.city} onChange={(e) => set('city', e.target.value)} />
-              </Field>
-            </div>
+          <div className="p-2 sm:p-3">
+            <AdminSitePagesEditor
+              scope="client"
+              website={site || {}}
+              onSaved={(next) => next && hydrate({ ...(site || {}), ...next }, samples)}
+            />
           </div>
 
           <div className="px-3 sm:px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
@@ -460,14 +418,10 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
             </button>
             <button
               type="button"
-              onClick={async () => {
-                const ok = await handleSave();
-                if (ok) setStep('review');
-              }}
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black hover:bg-slate-800 disabled:opacity-60"
+              onClick={() => setStep('review')}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black hover:bg-slate-800"
             >
-              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowRight className="w-3.5 h-3.5" />} Save &amp; Next
+              Review &amp; publish <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>

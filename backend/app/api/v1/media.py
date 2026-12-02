@@ -3,19 +3,27 @@ from __future__ import annotations
 import io
 import uuid
 
-from app.core.auth import get_current_school
+from app.core.auth import get_current_actor
 from app.core.storage import save_bytes
-from app.models.models import School
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from PIL import Image
 
 router = APIRouter(prefix="/media", tags=["Media"])
 
 
+def get_media_actor(actor: dict = Depends(get_current_actor)) -> dict:
+    """School/staff accounts, plus Super Admin (school owner or team member) for client management."""
+    if actor.get("kind") in ("school", "staff") and actor.get("school"):
+        return actor
+    if actor.get("kind") == "team" and (actor.get("permissions") or {}).get("manage_schools"):
+        return actor
+    raise HTTPException(status_code=403, detail="School account required.")
+
+
 @router.post("/school-logo")
 async def upload_school_logo(
     file: UploadFile = File(...),
-    _: School = Depends(get_current_school),
+    _: dict = Depends(get_media_actor),
 ):
     data = await file.read()
     if not data or len(data) > 5 * 1024 * 1024:
@@ -42,7 +50,7 @@ async def upload_school_logo(
 @router.post("/gallery-photo")
 async def upload_gallery_photo(
     file: UploadFile = File(...),
-    _: School = Depends(get_current_school),
+    _: dict = Depends(get_media_actor),
 ):
     data = await file.read()
     if not data or len(data) > 5 * 1024 * 1024:
@@ -63,7 +71,7 @@ async def upload_gallery_photo(
 @router.post("/website-image")
 async def upload_website_image(
     file: UploadFile = File(...),
-    _: School = Depends(get_current_school),
+    _: dict = Depends(get_media_actor),
 ):
     data = await file.read()
     if not data or len(data) > 8 * 1024 * 1024:

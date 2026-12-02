@@ -48,10 +48,10 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
     heading: 'Official Website Designs for Your Campus',
     cta_label: 'Request Website Setup',
     themes: [
-      { id: 'emerald', name: 'Sample 1', board: 'CBSE', swatch: '#00703c', image: '/samples/school-emerald.png' },
-      { id: 'crimson', name: 'Sample 2', board: 'ICSE', swatch: '#9b0c29', image: '/samples/school-crimson.png' },
-      { id: 'royal', name: 'Sample 3', board: 'CBSE', swatch: '#0d2d52', image: '/samples/school-royal.png' },
-      { id: 'indigo', name: 'Sample 4', board: 'IB', swatch: '#0b3c63', image: '/samples/school-indigo.png' },
+      { id: 'emerald', name: 'Theme 1', board: 'CBSE', swatch: '#00703c', image: '/samples/school-emerald.png' },
+      { id: 'crimson', name: 'Theme 2', board: 'ICSE', swatch: '#9b0c29', image: '/samples/school-crimson.png' },
+      { id: 'royal', name: 'Theme 3', board: 'CBSE', swatch: '#0d2d52', image: '/samples/school-royal.png' },
+      { id: 'indigo', name: 'Theme 4', board: 'IB', swatch: '#0b3c63', image: '/samples/school-indigo.png' },
     ],
   },
   live_demo: {

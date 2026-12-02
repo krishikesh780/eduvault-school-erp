@@ -1041,14 +1041,14 @@ export default function WebsiteSetupPage() {
         </div>
       )}
 
-      {/* ================= TAB 3: THEME IMAGES (SAMPLES 1, 2, 3 & 4) ================= */}
+      {/* ================= TAB 3: THEME IMAGES (Themes 1, 2, 3 & 4) ================= */}
       {mainTab === 'images' && (
         <div className="space-y-5">
           <div className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900">Customize Website Images (Samples 1, 2, 3 &amp; 4)</h2>
+              <h2 className="text-base font-bold text-slate-900">Customize Website Images (all themes)</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Upload or replace any campus image below — updates immediately across all 4 school website samples.
+                Upload or replace any campus image below — updates immediately across all {sampleThemes.length} school website samples.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">

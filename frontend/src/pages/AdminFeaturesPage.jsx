@@ -4,6 +4,7 @@ import {
   Check,
   ChevronRight,
   Copy,
+  GripVertical,
   LayoutGrid,
   Loader2,
   Lock,
@@ -18,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { Link } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
@@ -64,6 +66,20 @@ const EMPTY_FORM = {
   sort_order: 100,
 };
 
+const AI_THEME_OPTIONS = [
+  { id: 'royal', label: 'Royal Oxford', hex: '#1e3a8a', hint: 'Navy & gold' },
+  { id: 'emerald', label: 'Emerald Cambridge', hex: '#0f5132', hint: 'Forest & cream' },
+  { id: 'crimson', label: 'Crimson Harvard', hex: '#881337', hint: 'Burgundy & ivory' },
+  { id: 'indigo', label: 'Indigo STEM', hex: '#312e81', hint: 'Slate indigo' },
+];
+
+const EMPTY_AI_CONFIG = {
+  ai_lock: false,
+  ai_daily_limit: '',
+  lock_after_publish: true,
+  themes: AI_THEME_OPTIONS.map((t) => t.id),
+};
+
 export default function AdminFeaturesPage({ embedded = false }) {
   const { school } = useAuth();
   const [data, setData] = useState(null);
@@ -79,6 +95,78 @@ export default function AdminFeaturesPage({ embedded = false }) {
   const [assigning, setAssigning] = useState(null); // module being assigned
   const [assignForm, setAssignForm] = useState({ scope: 'all', school_ids: [], enabled: true, set_default: false });
   const [assignSaving, setAssignSaving] = useState(false);
+  const [dragId, setDragId] = useState(null);
+  const [dropId, setDropId] = useState(null);
+  const [reordering, setReordering] = useState(false);
+  const [cfgModule, setCfgModule] = useState(null);
+  const [cfgDraft, setCfgDraft] = useState(EMPTY_AI_CONFIG);
+  const [cfgSaving, setCfgSaving] = useState(false);
+  const [themeOptions, setThemeOptions] = useState(AI_THEME_OPTIONS);
+
+  useEffect(() => {
+    apiFetch('/website/admin/themes')
+      .then((res) => {
+        const live = (res?.themes || [])
+          .filter((t) => t.is_active)
+          .map((t) => ({ id: t.key, label: t.label, hex: t.swatch, hint: t.tag || t.layout }));
+        if (live.length) setThemeOptions(live);
+      })
+      .catch(() => {});
+  }, []);
+
+  function openConfig(mod) {
+    setCfgModule(mod);
+    const c = mod.config || {};
+    setCfgDraft({
+      ai_lock: Boolean(c.ai_lock),
+      ai_daily_limit: c.ai_daily_limit ?? '',
+      lock_after_publish: c.lock_after_publish !== false,
+      themes:
+        Array.isArray(c.themes) && c.themes.length
+          ? c.themes
+          : themeOptions.map((t) => t.id),
+    });
+  }
+
+  function toggleCfgTheme(id) {
+    setCfgDraft((prev) => {
+      const has = prev.themes.includes(id);
+      const next = has ? prev.themes.filter((t) => t !== id) : [...prev.themes, id];
+      return { ...prev, themes: next.length ? next : prev.themes };
+    });
+  }
+
+  async function saveConfig() {
+    if (!cfgModule) return;
+    if (!cfgDraft.themes.length) {
+      toast.error('Keep at least one theme enabled');
+      return;
+    }
+    setCfgSaving(true);
+    try {
+      const payload = {
+        label: cfgModule.label,
+        config: {
+          ai_lock: Boolean(cfgDraft.ai_lock),
+          ai_daily_limit:
+            cfgDraft.ai_daily_limit === '' ? null : Number(cfgDraft.ai_daily_limit) || null,
+          lock_after_publish: Boolean(cfgDraft.lock_after_publish),
+          themes: cfgDraft.themes,
+        },
+      };
+      const res = await apiFetch(`/features/admin/modules/${cfgModule.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      toast.success(res.message || 'AI Website Builder controls saved');
+      setCfgModule(null);
+      load();
+    } catch (err) {
+      toast.error(err.message || 'Could not save AI controls');
+    } finally {
+      setCfgSaving(false);
+    }
+  }
 
   async function load() {
     setLoading(true);
@@ -245,6 +333,38 @@ export default function AdminFeaturesPage({ embedded = false }) {
     }
   }
 
+  async function moveModule(draggedId, targetId) {
+    if (!draggedId || !targetId || draggedId === targetId) return;
+    const full = [...modules];
+    const from = full.findIndex((m) => m.id === draggedId);
+    const to = full.findIndex((m) => m.id === targetId);
+    if (from < 0 || to < 0) return;
+
+    const next = [...full];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+
+    setData((prev) => (prev ? { ...prev, modules: next } : prev));
+    setReordering(true);
+    try {
+      const res = await apiFetch('/features/admin/modules/reorder', {
+        method: 'POST',
+        body: JSON.stringify({ ordered_ids: next.map((m) => m.id) }),
+      });
+      if (Array.isArray(res?.modules)) {
+        setData((prev) => (prev ? { ...prev, modules: res.modules } : prev));
+      }
+      toast.success('Sidebar order saved');
+    } catch (err) {
+      toast.error(err.message || 'Could not save order');
+      load();
+    } finally {
+      setReordering(false);
+      setDragId(null);
+      setDropId(null);
+    }
+  }
+
   function openAssign(mod) {
     setAssigning(mod);
     setAssignForm({ scope: 'all', school_ids: [], enabled: true, set_default: false });
@@ -372,6 +492,18 @@ export default function AdminFeaturesPage({ embedded = false }) {
           <Loader2 className="w-4 h-4 animate-spin" /> Loading feature registry…
         </div>
       ) : tab === 'modules' ? (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <p className="text-[10px] text-gray-500 inline-flex items-center gap-1">
+              <GripVertical className="w-3 h-3 text-[#EE6330]" />
+              Drag rows to set the sidebar order clients see. Order saves automatically.
+            </p>
+            {reordering && (
+              <span className="text-[10px] font-semibold text-[#EE6330] inline-flex items-center gap-1">
+                <Loader2 className="w-3 h-3 animate-spin" /> Saving order…
+              </span>
+            )}
+          </div>
         <div className="bg-white border border-orange-100 rounded-2xl overflow-hidden">
           <div className="hidden md:grid grid-cols-12 gap-2 px-4 py-2.5 bg-slate-50 border-b border-gray-100 text-[10px] font-bold uppercase tracking-wide text-gray-400">
             <div className="col-span-4">Module</div>
@@ -383,13 +515,53 @@ export default function AdminFeaturesPage({ embedded = false }) {
           {filteredModules.length === 0 ? (
             <div className="p-10 text-center text-xs text-gray-500">No modules found.</div>
           ) : (
-            filteredModules.map((mod) => (
+            filteredModules.map((mod, idx) => {
+              const canDrag = !search.trim() && !reordering;
+              return (
               <div
                 key={mod.id}
-                className="grid grid-cols-1 md:grid-cols-12 gap-2 px-4 py-3 border-b border-gray-50 last:border-0 items-center hover:bg-[#FFFDF9]"
+                draggable={canDrag}
+                onDragStart={(e) => {
+                  if (!canDrag) return;
+                  setDragId(mod.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', String(mod.id));
+                }}
+                onDragOver={(e) => {
+                  if (!canDrag || dragId === null) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dropId !== mod.id) setDropId(mod.id);
+                }}
+                onDragLeave={() => {
+                  if (dropId === mod.id) setDropId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const source = dragId ?? Number(e.dataTransfer.getData('text/plain'));
+                  moveModule(source, mod.id);
+                }}
+                onDragEnd={() => {
+                  setDragId(null);
+                  setDropId(null);
+                }}
+                className={`grid grid-cols-1 md:grid-cols-12 gap-2 px-4 py-3 border-b border-gray-50 last:border-0 items-center transition ${
+                  dropId === mod.id
+                    ? 'bg-[#FFF7ED] ring-2 ring-[#EE6330]/50 ring-inset'
+                    : 'hover:bg-[#FFFDF9]'
+                } ${dragId === mod.id ? 'opacity-50' : ''}`}
               >
                 <div className="md:col-span-4 min-w-0">
                   <div className="flex items-center gap-2">
+                    <span
+                      title={canDrag ? 'Drag to reorder sidebar' : 'Clear search to reorder'}
+                      className={`w-6 h-7 flex items-center justify-center shrink-0 rounded-md ${
+                        canDrag ? 'cursor-grab active:cursor-grabbing text-gray-400 hover:bg-slate-100' : 'text-gray-200 cursor-not-allowed'
+                      }`}
+                    >
+                      <GripVertical className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="text-[10px] font-bold text-gray-400 w-5 shrink-0 tabular-nums">{idx + 1}</span>
                     <span className="w-7 h-7 rounded-lg bg-[#FFF7ED] text-[#EE6330] flex items-center justify-center shrink-0">
                       <LayoutGrid className="w-3.5 h-3.5" />
                     </span>
@@ -422,6 +594,16 @@ export default function AdminFeaturesPage({ embedded = false }) {
                   {mod.permission || 'everyone'}
                 </div>
                 <div className="md:col-span-1 flex items-center justify-end gap-1">
+                  {mod.module_key === 'website' && (
+                    <button
+                      type="button"
+                      onClick={() => openConfig(mod)}
+                      title="AI quota lock, daily limit, lock-after-publish & themes"
+                      className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => openAssign(mod)}
@@ -460,8 +642,10 @@ export default function AdminFeaturesPage({ embedded = false }) {
                   )}
                 </div>
               </div>
-            ))
+              );
+            })
           )}
+        </div>
         </div>
       ) : (
         <div className="space-y-2">
@@ -856,6 +1040,145 @@ export default function AdminFeaturesPage({ embedded = false }) {
                   Save ({draft.length})
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {cfgModule && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="w-full max-w-xl bg-white rounded-2xl shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 p-5 border-b border-gray-100">
+              <div>
+                <h3 className="text-sm font-bold text-[#1D2B4F] flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#EE6330]" /> AI Website Builder · Platform Controls
+                </h3>
+                <p className="text-[11px] text-gray-500 mt-0.5">
+                  Applies to every client using this module. Client dashboard picks these up on next load.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCfgModule(null)}
+                className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="rounded-xl border border-orange-200/80 bg-[#FFFDF9] p-3.5 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold text-[#1D2B4F]">1. AI quota lock</div>
+                    <p className="text-[10px] text-gray-500 mt-0.5">
+                      Turns OFF AI generation and section rewrite for all clients. Theme + manual editing stay usable.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCfgDraft((p) => ({ ...p, ai_lock: !p.ai_lock }))}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold ${
+                      cfgDraft.ai_lock ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
+                    }`}
+                  >
+                    {cfgDraft.ai_lock ? 'LOCKED' : 'OPEN'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-orange-200/80 bg-[#FFFDF9] p-3.5 space-y-2">
+                <div className="text-xs font-bold text-[#1D2B4F]">2. AI quota limit</div>
+                <p className="text-[10px] text-gray-500">
+                  Generations per school per day. Leave blank to use the global AI Studio limit.
+                </p>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={cfgDraft.ai_daily_limit}
+                  onChange={(e) => setCfgDraft((p) => ({ ...p, ai_daily_limit: e.target.value }))}
+                  placeholder="Global (AI Studio)"
+                  className="w-32 px-3 py-2 rounded-lg border border-orange-200/80 bg-white text-xs text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
+                />
+              </div>
+
+              <div className="rounded-xl border border-orange-200/80 bg-[#FFFDF9] p-3.5 space-y-2">
+                <div className="text-xs font-bold text-[#1D2B4F]">3. Locked feature</div>
+                <p className="text-[10px] text-gray-500">
+                  When ON, a client website locks after publish and needs a Super Admin unlock to rebuild with AI.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCfgDraft((p) => ({ ...p, lock_after_publish: !p.lock_after_publish }))}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold ${
+                    cfgDraft.lock_after_publish ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {cfgDraft.lock_after_publish ? 'LOCK AFTER PUBLISH' : 'KEEP EDITABLE'}
+                </button>
+              </div>
+
+              <div className="rounded-xl border border-orange-200/80 bg-[#FFFDF9] p-3.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-[#1D2B4F]">4. Website themes</div>
+                  <span className="text-[10px] font-bold text-gray-500">{cfgDraft.themes.length} enabled</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] text-gray-500">
+                    Only enabled themes appear in the client&apos;s first step. Disabled themes fall back automatically.
+                  </p>
+                  <Link to="/admin/themes" className="text-[10px] font-bold text-[#EE6330] hover:underline whitespace-nowrap">
+                    Manage themes →
+                  </Link>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  {themeOptions.map((t) => {
+                    const on = cfgDraft.themes.includes(t.id);
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => toggleCfgTheme(t.id)}
+                        className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition ${
+                          on ? 'border-emerald-300 bg-emerald-50/60' : 'border-gray-200 bg-white hover:bg-gray-50'
+                        }`}
+                      >
+                        <span className="w-4 h-4 rounded-full shrink-0" style={{ backgroundColor: t.hex }} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[11px] font-bold text-[#1D2B4F] truncate">{t.label}</span>
+                          <span className="block text-[9px] text-gray-500">{t.hint}</span>
+                        </span>
+                        <span
+                          className={`w-4 h-4 rounded-md flex items-center justify-center border ${
+                            on ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-gray-300 text-transparent'
+                          }`}
+                        >
+                          <Check className="w-3 h-3" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 p-5 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setCfgModule(null)}
+                className="px-4 py-2 rounded-xl border border-gray-200 text-xs font-semibold text-gray-600 hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={saveConfig}
+                disabled={cfgSaving}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-xs font-bold disabled:opacity-60"
+              >
+                {cfgSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save controls
+              </button>
             </div>
           </div>
         </div>

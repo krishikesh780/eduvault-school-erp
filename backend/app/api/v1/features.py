@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Dict, List, Optional
 
@@ -84,12 +85,12 @@ DEFAULT_MODULES: List[Dict[str, Any]] = [
     },
     {
         "module_key": "website",
-        "label": "School Website",
+        "label": "AI Website Builder",
         "group_label": "Growth",
         "icon": "Globe",
         "path": "/website-setup",
         "permission": "manage_website",
-        "description": "Managed public school website, themes and AI 1-click build.",
+        "description": "AI website builder — pick a theme, generate every page in 1 click, edit anytime.",
         "is_core": True,
         "sort_order": 70,
     },
@@ -116,10 +117,15 @@ class ModuleUpdateIn(ModuleIn):
     label: Optional[str] = None
     is_active: Optional[bool] = None
     default_enabled: Optional[bool] = None
+    config: Optional[Dict[str, Any]] = None
 
 
 class SchoolFeatureSetIn(BaseModel):
     enabled_keys: List[str] = []
+
+
+class ModuleReorderIn(BaseModel):
+    ordered_ids: List[int] = []
 
 
 class ModuleAssignIn(BaseModel):
@@ -143,6 +149,20 @@ def seed_feature_modules(db: Session) -> None:
         db.commit()
 
 
+def _module_config(m: FeatureModule) -> Dict[str, Any]:
+    try:
+        data = json.loads(m.config_json or "{}")
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def module_config(db: Session, module_key: str) -> Dict[str, Any]:
+    """Per-module settings saved by Super Admin in the Module Catalog."""
+    m = db.query(FeatureModule).filter(FeatureModule.module_key == module_key).first()
+    return _module_config(m) if m else {}
+
+
 def _module_out(m: FeatureModule, enabled: Optional[bool] = None) -> dict:
     out = {
         "id": m.id,
@@ -157,6 +177,7 @@ def _module_out(m: FeatureModule, enabled: Optional[bool] = None) -> dict:
         "is_core": bool(m.is_core),
         "default_enabled": bool(m.default_enabled),
         "sort_order": int(m.sort_order or 100),
+        "config": _module_config(m),
     }
     if enabled is not None:
         out["enabled"] = bool(enabled)
@@ -300,24 +321,29 @@ def admin_update_module(
     if not module:
         raise HTTPException(status_code=404, detail="Module not found.")
 
+    # Partial update: only fields explicitly sent by the client are applied.
+    sent = set(body.model_fields_set)
+
     if (body.label or "").strip():
         module.label = body.label.strip()[:80]
-    if body.group_label is not None:
+    if "group_label" in sent and body.group_label is not None:
         module.group_label = (body.group_label or "Campus").strip()[:60]
-    if body.icon is not None:
+    if "icon" in sent and body.icon is not None:
         module.icon = (body.icon or "LayoutGrid").strip()[:60]
-    if body.path is not None and body.path.strip():
+    if "path" in sent and body.path is not None and body.path.strip():
         module.path = body.path.strip()[:160]
-    if body.permission is not None:
+    if "permission" in sent and body.permission is not None:
         module.permission = (body.permission or "").strip()[:60]
-    if body.description is not None:
+    if "description" in sent and body.description is not None:
         module.description = (body.description or "").strip()[:240]
-    if body.is_active is not None:
+    if "is_active" in sent and body.is_active is not None:
         module.is_active = bool(body.is_active)
-    if body.default_enabled is not None:
+    if "default_enabled" in sent and body.default_enabled is not None:
         module.default_enabled = bool(body.default_enabled)
-    if body.sort_order is not None:
+    if "sort_order" in sent and body.sort_order is not None:
         module.sort_order = int(body.sort_order)
+    if "config" in sent and body.config is not None:
+        module.config_json = json.dumps(body.config or {}, ensure_ascii=False)
 
     db.commit()
     db.refresh(module)
@@ -393,6 +419,46 @@ def admin_set_school_features(
             db.add(SchoolFeature(school_id=school_id, module_key=m.module_key, is_enabled=m.module_key in enabled))
     db.commit()
     return {"message": f"{len(enabled)} modules enabled for {school.school_name}.", "enabled_keys": sorted(enabled)}
+
+
+@router.post("/admin/modules/reorder")
+def admin_reorder_modules(
+    body: ModuleReorderIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    """Persist drag-and-drop sidebar order. Sends the full ordered id list."""
+    ids = [int(i) for i in (body.ordered_ids or [])]
+    if not ids:
+        raise HTTPException(status_code=400, detail="ordered_ids is required.")
+    if len(set(ids)) != len(ids):
+        raise HTTPException(status_code=400, detail="Duplicate module ids in payload.")
+
+    modules = {m.id: m for m in db.query(FeatureModule).all()}
+    missing = [i for i in ids if i not in modules]
+    if missing:
+        raise HTTPException(status_code=404, detail=f"Unknown module ids: {missing}")
+
+    for idx, module_id in enumerate(ids):
+        modules[module_id].sort_order = (idx + 1) * 10
+
+    # Any module not present in the payload keeps a stable slot after the list.
+    tail = (len(ids) + 1) * 10
+    for module_id, module in modules.items():
+        if module_id not in ids:
+            module.sort_order = tail
+            tail += 10
+
+    db.commit()
+    ordered = (
+        db.query(FeatureModule)
+        .order_by(FeatureModule.sort_order.asc(), FeatureModule.id.asc())
+        .all()
+    )
+    return {
+        "message": "Sidebar order updated.",
+        "modules": [_module_out(m) for m in ordered],
+    }
 
 
 @router.post("/admin/modules/{module_id}/assign")

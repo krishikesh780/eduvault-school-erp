@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./school_erp.db"
     SECRET_KEY: str = ""
     PUBLIC_APP_URL: str = "http://localhost:5176"
+    # ── Client hosting (wildcard subdomains) ──
+    SAAS_ROOT_DOMAIN: str = "selectionm.com"
+    SAAS_PUBLIC_SCHEME: str = "https"
     GCS_BUCKET: str = ""
 
     SMTP_HOST: str = ""

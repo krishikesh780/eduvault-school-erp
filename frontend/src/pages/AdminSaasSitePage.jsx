@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
+import ThemeLivePreview from '../components/ThemeLivePreview';
 import { useAuth } from '../context/AuthContext';
 import { applyPlatformTheme } from '../lib/brandTheme';
 import { DEFAULT_SAAS_SITE_CONTENT, mergeSaasSiteContent } from '../lib/saasSiteDefaults';
@@ -690,7 +691,15 @@ export default function AdminSaasSitePage() {
                       className="rounded-xl border border-slate-200 bg-slate-50 overflow-hidden"
                     >
                       <div className="aspect-[16/9] bg-slate-200 overflow-hidden">
-                        <img src={tpl.image} alt={tpl.label} className="w-full h-full object-cover object-top" />
+                        {liveSamples.preview_slug ? (
+                          <ThemeLivePreview
+                            src={`/school/${liveSamples.preview_slug}?preview_theme=${encodeURIComponent(tpl.id)}`}
+                            title={`${tpl.label || 'Theme'} live preview`}
+                            height={520}
+                          />
+                        ) : (
+                          <img src={tpl.image} alt={tpl.label} className="w-full h-full object-cover object-top" />
+                        )}
                       </div>
                       <div className="p-2.5 space-y-1">
                         <div className="flex items-center gap-1.5">

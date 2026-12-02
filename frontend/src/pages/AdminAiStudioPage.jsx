@@ -632,6 +632,11 @@ export default function AdminAiStudioPage() {
                           <LockOpen className="w-3 h-3" /> open
                         </span>
                       )}
+                      {s.unlock_requested_at && (
+                        <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 px-1.5 py-0.5 text-[9px] font-black">
+                          unlock requested
+                        </div>
+                      )}
                     </td>
                     <td className="py-2.5 pl-3">
                       <div className="flex justify-end gap-1.5">

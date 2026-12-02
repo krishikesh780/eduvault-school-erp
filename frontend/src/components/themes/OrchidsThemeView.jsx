@@ -1,3 +1,5 @@
+import GalleryShowcase from '../GalleryShowcase';
+import { getThemeControls, plainGallery, sectionOn, sectionTitle, themeNav, txt, visibleGallery } from '../../lib/themeControls';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -43,6 +45,11 @@ export default function OrchidsThemeView({
   setContact,
   handleContactSubmit,
   sendingContact,
+  admInquiry,
+  setAdmInquiry,
+  handleAdmissionInquirySubmit,
+  sendingAdmInquiry,
+  mapUrl,
 }) {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [galleryCat, setGalleryCat] = useState('All');
@@ -50,42 +57,37 @@ export default function OrchidsThemeView({
   const imgs = getThemeImages(w);
   const LAB_PHOTOS = [imgs.campus_life, imgs.classroom, imgs.admissions, imgs.enquiry_banner];
 
-  // Live Hero Quick Admission Form
-  const [quickAdm, setQuickAdm] = useState({
-    parent_name: '',
-    student_name: '',
-    phone: '',
-    email: '',
-    applying_class: 'Class I',
-  });
+  // Hero quick enquiry (Name + Phone + Inquiry) — one shared lead flow.
   const [sendingQuick, setSendingQuick] = useState(false);
-  const [quickRef, setQuickRef] = useState('');
+  const [quickDone, setQuickDone] = useState(false);
 
   async function submitQuickHeroForm(e) {
     e.preventDefault();
+    if (isSample) {
+      toast.info('This is a sample preview — demo enquiries are disabled.');
+      return;
+    }
+    if (!admInquiry?.name?.trim() || !admInquiry?.phone?.trim()) {
+      toast.error('Please add your name and phone number.');
+      return;
+    }
     setSendingQuick(true);
     try {
-      const res = await fetch(`/api/v1/public/school/${slug}/admission`, {
+      const res = await fetch(`/api/v1/public/school/${slug}/inquiry`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          student_name: quickAdm.student_name,
-          parent_name: quickAdm.parent_name,
-          phone: quickAdm.phone,
-          email: quickAdm.email,
-          applying_class: quickAdm.applying_class,
-          gender: 'Male',
-          dob: '',
-          previous_school: '',
-          address: '',
-          notes: 'Hero Quick Enquiry',
+          name: admInquiry.name,
+          phone: admInquiry.phone,
+          message: admInquiry.message,
+          source_page: 'admission',
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Submission failed');
-      setQuickRef(json.application_no);
       toast.success(json.message);
-      setQuickAdm({ parent_name: '', student_name: '', phone: '', email: '', applying_class: 'Class I' });
+      setAdmInquiry({ name: '', phone: '', message: '' });
+      setQuickDone(true);
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -101,9 +103,23 @@ export default function OrchidsThemeView({
     { id: 'contact', label: 'Contact', to: `/school/${slug}/contact${qs}` },
   ];
 
-  const galleryItems = Array.isArray(w.gallery) ? w.gallery : [];
-  const galleryCategories = ['All', ...Array.from(new Set(galleryItems.map((g) => g.category).filter(Boolean)))];
-  const filteredGallery = galleryCat === 'All' ? galleryItems : galleryItems.filter((g) => g.category === galleryCat);
+  // Super Admin → Client Control → Content
+  const controls = getThemeControls(w);
+  const nav = themeNav(controls, navLinks, Object.fromEntries(navLinks.map((l) => [l.id, l.to])));
+  const isPlainGallery = plainGallery(controls);
+
+  const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
+    student_name: p.caption || `School Photo ${i + 1}`,
+    class_or_batch: '',
+    achievement: '',
+    category: 'Campus Life',
+    quote: '',
+    photo_url: p.url,
+  }));
+  const achieverItems = visibleGallery(controls, Array.isArray(w.gallery) ? w.gallery : []);
+  const galleryItems = [...photoCards, ...achieverItems];
+  const galleryCategories = ['All', ...Array.from(new Set(achieverItems.map((g) => g.category).filter(Boolean)))];
+  const filteredGallery = galleryCat === 'All' ? achieverItems : achieverItems.filter((g) => g.category === galleryCat);
 
   const reviewCards = galleryItems.filter((g) => g.quote).slice(0, 3);
   const labCards = (w.programs || []).slice(0, 4);
@@ -112,7 +128,7 @@ export default function OrchidsThemeView({
   const faqs = [
     {
       q: `What curriculum does ${w.brand_name} follow?`,
-      a: `${w.brand_name} follows the ${w.board || 'CBSE'} curriculum covering ${w.classes_offered || 'Nursery to Class XII'} with focus on academics, STEM labs, sports, and arts.`,
+      a: `${w.brand_name} follows the ${w.board || txt(controls, 'board_label_fallback', 'CBSE')} curriculum covering ${w.classes_offered || 'Nursery to Class XII'} with focus on academics, STEM labs, sports, and arts.`,
     },
     {
       q: `What are the school timings and campus facilities?`,
@@ -145,6 +161,7 @@ export default function OrchidsThemeView({
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-900 relative">
       {/* 1. Crimson Brand Top Header Bar (Orchids Style) */}
+      {sectionOn(controls, 'header_bar') && (
       <div style={{ backgroundColor: pal.s600 }} className="text-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <Link to={`/school/${slug}${qs}`} className="flex items-center gap-2.5 min-w-0">
@@ -204,6 +221,7 @@ export default function OrchidsThemeView({
           </button>
         </div>
       </div>
+      )}
 
       {/* 2. Clean White Sticky Sub-Navbar */}
       <header className="sticky top-0 z-40 bg-white border-b border-neutral-200 shadow-sm">
@@ -214,10 +232,10 @@ export default function OrchidsThemeView({
               className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold text-white shrink-0"
               style={{ backgroundColor: pal.s600 }}
             >
-              Day &amp; K-12 Campus
+              {txt(controls, 'badge_label', 'Day & K-12 Campus')}
             </Link>
             <nav className="hidden md:flex items-center gap-6">
-              {navLinks.map((l) => {
+              {nav.map((l) => {
                 const active = activePage === l.id;
                 return (
                   <Link
@@ -252,14 +270,14 @@ export default function OrchidsThemeView({
                 </button>
               </div>
               <div className="flex flex-col space-y-1">
-                <Link to={`/school/${slug}${qs}`} onClick={() => setMobileMenu(false)} className="px-3 py-2 text-sm font-semibold text-neutral-800">Home</Link>
-                {navLinks.map((l) => (
+                <Link to={`/school/${slug}${qs}`} onClick={() => setMobileMenu(false)} className="px-3 py-2 text-sm font-semibold text-neutral-800">{nav.find((x) => x.id === 'home')?.label || 'Home'}</Link>
+                {nav.map((l) => (
                   <Link key={l.id} to={l.to} onClick={() => setMobileMenu(false)} className="px-3 py-2 text-sm font-semibold text-neutral-700">
                     {l.label}
                   </Link>
                 ))}
                 {!isSample && (
-                  <Link to="/login" onClick={() => setMobileMenu(false)} className="px-3 py-2 text-sm font-semibold text-neutral-700">Portal Login</Link>
+                  <Link to="/login" onClick={() => setMobileMenu(false)} className="px-3 py-2 text-sm font-semibold text-neutral-700">{txt(controls, 'btn_portal_login', 'Portal Login')}</Link>
                 )}
               </div>
             </div>
@@ -282,7 +300,7 @@ export default function OrchidsThemeView({
           className="fixed right-0 top-1/2 -translate-y-1/2 z-40 text-white text-[11px] font-bold px-2.5 py-4 rounded-l-lg shadow-lg hover:opacity-95"
           style={{ backgroundColor: pal.s600, writingMode: 'vertical-rl' }}
         >
-          Need Help!
+          {txt(controls, 'btn_need_help', 'Need Help!')}
         </Link>
       )}
       {waHref && (
@@ -293,7 +311,7 @@ export default function OrchidsThemeView({
           className="fixed right-4 bottom-5 z-40 inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#15803d] hover:bg-[#166534] text-white text-xs font-bold shadow-xl transition"
         >
           <MessageCircle className="w-4 h-4" />
-          Chat with us
+          {txt(controls, 'btn_chat_us', 'Chat with us')}
         </a>
       )}
 
@@ -302,6 +320,7 @@ export default function OrchidsThemeView({
         {activePage === 'home' && (
           <>
             {/* HERO BANNER WITH INLINE LIVE ADMISSIONS CARD */}
+            {sectionOn(controls, 'hero') && (
             <section className="bg-gradient-to-r from-[#fbf5ee] via-[#fdfaf6] to-[#f8efe6] border-b border-neutral-200/70">
               <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 lg:py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
                 {/* Left Showcase & Highlight */}
@@ -315,7 +334,7 @@ export default function OrchidsThemeView({
                   </div>
                   <div className="sm:col-span-6 space-y-3 text-center sm:text-left">
                     <p className="text-xs font-extrabold uppercase tracking-widest" style={{ color: pal.s600 }}>
-                      The School of Champions
+                      {txt(controls, 'hero_kicker', 'The School of Champions')}
                     </p>
                     <h1 className="text-2xl sm:text-3xl font-black leading-tight text-neutral-900">
                       {w.hero_title || `Empowering Every Student at ${w.brand_name}`}
@@ -331,7 +350,7 @@ export default function OrchidsThemeView({
                   <div className="rounded-2xl bg-[#fdecef] border border-[#f5c7d0] shadow-xl p-5 space-y-3.5">
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-sm font-extrabold" style={{ color: pal.s600 }}>
-                        Admissions Open for
+                        {txt(controls, 'admission_form_kicker', 'Admissions Open for')}
                       </span>
                       <span
                         className="px-3 py-0.5 rounded-full bg-white text-xs font-bold border"
@@ -341,96 +360,73 @@ export default function OrchidsThemeView({
                       </span>
                     </div>
 
-                    {quickRef ? (
+                    {quickDone ? (
                       <div className="bg-white rounded-xl p-4 border border-emerald-200 space-y-1.5">
                         <div className="flex items-center gap-2 text-emerald-700 font-bold text-xs">
                           <CheckCircle2 className="w-4 h-4" />
-                          Enquiry Submitted · {quickRef}
+                          {txt(controls, 'adm_success_title', 'Enquiry Submitted')}
                         </div>
                         <p className="text-[11px] text-neutral-600">
-                          Our admissions team will reach out to you shortly.
+                          {txt(controls, 'adm_success_note', 'Our admissions team will reach out to you shortly.')}
                         </p>
                         <button
                           type="button"
-                          onClick={() => setQuickRef('')}
+                          onClick={() => setQuickDone(false)}
                           className="text-[11px] font-bold underline"
                           style={{ color: pal.s600 }}
                         >
-                          Submit another enquiry
+                          {txt(controls, 'btn_submit_another', 'Submit another enquiry')}
                         </button>
                       </div>
                     ) : (
                       <form onSubmit={submitQuickHeroForm} className="space-y-2.5">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          <div>
-                            <label className="block text-[11px] font-bold text-neutral-700 mb-0.5">Parent Name *</label>
-                            <input
-                              required
-                              placeholder="Parent Name"
-                              value={quickAdm.parent_name}
-                              onChange={(e) => setQuickAdm({ ...quickAdm, parent_name: e.target.value })}
-                              className="w-full px-3 py-2 text-xs bg-white border border-neutral-200 rounded-lg focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-neutral-700 mb-0.5">Child Name *</label>
-                            <input
-                              required
-                              placeholder="Child Name"
-                              value={quickAdm.student_name}
-                              onChange={(e) => setQuickAdm({ ...quickAdm, student_name: e.target.value })}
-                              className="w-full px-3 py-2 text-xs bg-white border border-neutral-200 rounded-lg focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-neutral-700 mb-0.5">Mobile No. *</label>
-                            <input
-                              required
-                              placeholder="+91 Mobile No"
-                              value={quickAdm.phone}
-                              onChange={(e) => setQuickAdm({ ...quickAdm, phone: e.target.value })}
-                              className="w-full px-3 py-2 text-xs bg-white border border-neutral-200 rounded-lg focus:outline-none"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-neutral-700 mb-0.5">Email</label>
-                            <input
-                              type="email"
-                              placeholder="your@email.com"
-                              value={quickAdm.email}
-                              onChange={(e) => setQuickAdm({ ...quickAdm, email: e.target.value })}
-                              className="w-full px-3 py-2 text-xs bg-white border border-neutral-200 rounded-lg focus:outline-none"
-                            />
-                          </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-neutral-700 mb-0.5">{txt(controls, 'form_name', 'Your Name *')}</label>
+                          <input
+                            required
+                            value={admInquiry?.name || ''}
+                            onChange={(e) => setAdmInquiry?.({ ...admInquiry, name: e.target.value })}
+                            className="w-full px-3 py-2 text-xs bg-white border border-neutral-200 rounded-lg focus:outline-none"
+                          />
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
-                          <div>
-                            <label className="block text-[11px] font-bold text-neutral-700 mb-0.5">Select Grade *</label>
-                            <select
-                              value={quickAdm.applying_class}
-                              onChange={(e) => setQuickAdm({ ...quickAdm, applying_class: e.target.value })}
-                              className="w-full px-3 py-2 text-xs bg-white border border-neutral-200 rounded-lg focus:outline-none"
-                            >
-                              {CLASSES.map((c) => <option key={c}>{c}</option>)}
-                            </select>
-                          </div>
-                          <button
-                            type="submit"
-                            disabled={sendingQuick}
-                            className="w-full py-2.5 rounded-lg text-white text-xs font-extrabold tracking-wide shadow-sm disabled:opacity-50"
-                            style={{ backgroundColor: pal.s600 }}
-                          >
-                            {sendingQuick ? 'Submitting...' : 'Submit'}
-                          </button>
+                        <div>
+                          <label className="block text-[11px] font-bold text-neutral-700 mb-0.5">{txt(controls, 'form_phone', 'Phone / Mobile Number *')}</label>
+                          <input
+                            required
+                            type="tel"
+                            value={admInquiry?.phone || ''}
+                            onChange={(e) => setAdmInquiry?.({ ...admInquiry, phone: e.target.value })}
+                            className="w-full px-3 py-2 text-xs bg-white border border-neutral-200 rounded-lg focus:outline-none"
+                          />
                         </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-neutral-700 mb-0.5">{txt(controls, 'form_inquiry', 'Your Inquiry')}</label>
+                          <textarea
+                            rows={3}
+                            value={admInquiry?.message || ''}
+                            onChange={(e) => setAdmInquiry?.({ ...admInquiry, message: e.target.value })}
+                            placeholder={txt(controls, 'form_inquiry_placeholder', 'Class, session, fee structure or anything you want to ask…')}
+                            className="w-full px-3 py-2 text-xs bg-white border border-neutral-200 rounded-lg focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={sendingQuick}
+                          className="w-full py-2.5 rounded-lg text-white text-xs font-extrabold tracking-wide shadow-sm disabled:opacity-50"
+                          style={{ backgroundColor: pal.s600 }}
+                        >
+                          {sendingQuick ? txt(controls, 'btn_sending', 'Submitting...') : txt(controls, 'btn_submit_inquiry', 'Submit Inquiry')}
+                        </button>
                       </form>
                     )}
                   </div>
                 </div>
               </div>
             </section>
+            )}
 
             {/* CENTERED INTRODUCTION BLOCK */}
+            {sectionOn(controls, 'intro_block') && (
             <section className="max-w-5xl mx-auto px-5 py-12 text-center space-y-4">
               <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900">
                 Best {boardShort} School in {w.city || 'India'} — {w.brand_name}
@@ -444,25 +440,31 @@ export default function OrchidsThemeView({
                 </p>
               )}
             </section>
+            )}
 
             {/* TRUSTED BY PARENTS — BOLD BLACK SPLIT BANNER */}
+            {sectionOn(controls, 'trusted_banner') && (
             <section className="bg-black text-white">
               <div className="max-w-7xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-12 items-center gap-8">
                 <div className="lg:col-span-5 py-12 space-y-4">
                   <h2 className="text-3xl sm:text-4xl font-black uppercase leading-tight tracking-tight">
-                    TRUSTED BY PARENTS
+                    {txt(controls, 'trusted_title_1', 'TRUSTED BY PARENTS')}
                     <br />
-                    NATIONWIDE
+                    {txt(controls, 'trusted_title_2', 'NATIONWIDE')}
                   </h2>
                   <p className="text-xs sm:text-sm text-neutral-300 leading-relaxed">
-                    {w.brand_name} combines {w.years_excellence || 'proven academic excellence'} with future-ready classrooms and holistic mentorship.
+                    {txt(
+                      controls,
+                      'trusted_body',
+                      `${w.brand_name} combines ${w.years_excellence || 'proven academic excellence'} with future-ready classrooms and holistic mentorship.`
+                    )}
                   </p>
                   <Link
                     to={`/school/${slug}/admissions${qs}`}
                     className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-lg text-white text-xs font-bold hover:opacity-90"
                     style={{ backgroundColor: pal.s600 }}
                   >
-                    Enquire Now <ChevronRight className="w-4 h-4" />
+                    {txt(controls, 'hero_cta_secondary', 'Enquire Now')} <ChevronRight className="w-4 h-4" />
                   </Link>
                 </div>
                 <div className="lg:col-span-7 relative h-64 sm:h-80 overflow-hidden">
@@ -482,12 +484,14 @@ export default function OrchidsThemeView({
                 </div>
               </div>
             </section>
+            )}
 
             {/* EXPLORE OUR CAMPUS CARD (Orchids Branch Card Style) */}
+            {sectionOn(controls, 'campus_explore') && (
             <section className="max-w-5xl mx-auto px-5 py-14 space-y-6">
               <div className="text-center space-y-2">
                 <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900">
-                  Explore Our Campus{w.city ? ` in ${w.city}` : ''}
+                  {txt(controls, 'campus_explore_title', `Explore Our Campus${w.city ? ` in ${w.city}` : ''}`)}
                 </h2>
                 <div className="inline-block px-6 py-1.5 rounded-md text-white text-xs font-bold" style={{ backgroundColor: pal.s600 }}>
                   {w.board || 'All Grades'}
@@ -515,7 +519,7 @@ export default function OrchidsThemeView({
                         className="px-5 py-2.5 rounded-lg text-white text-xs font-bold"
                         style={{ backgroundColor: pal.s600 }}
                       >
-                        Apply now
+                        {txt(controls, 'btn_apply_now', 'Apply now')}
                       </Link>
                       {w.phone && (
                         <a
@@ -543,13 +547,13 @@ export default function OrchidsThemeView({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 py-3 border-y border-neutral-200 text-center">
                     <div>
-                      <span className="block text-xs font-bold text-neutral-800">Grades</span>
+                      <span className="block text-xs font-bold text-neutral-800">{txt(controls, 'grades_label', 'Grades')}</span>
                       <span className="text-xs font-semibold" style={{ color: pal.s600 }}>
                         {w.classes_offered || 'Pre-Nursery – Grade XII'}
                       </span>
                     </div>
                     <div className="sm:border-l sm:border-neutral-200">
-                      <span className="block text-xs font-bold text-neutral-800">School Timings</span>
+                      <span className="block text-xs font-bold text-neutral-800">{txt(controls, 'timings_label', 'School Timings')}</span>
                       <span className="text-xs font-semibold" style={{ color: pal.s600 }}>
                         {w.school_hours || '08:00 AM – 02:30 PM'}
                       </span>
@@ -558,16 +562,17 @@ export default function OrchidsThemeView({
                 </div>
               </div>
             </section>
+            )}
 
             {/* INTERACTIVE LEARNING — 2x2 CRIMSON-BORDERED LAB CARDS */}
-            {labCards.length > 0 && (
+            {sectionOn(controls, 'labs') && labCards.length > 0 && (
               <section className="max-w-6xl mx-auto px-5 py-10 space-y-6">
                 <div className="text-center max-w-3xl mx-auto space-y-2">
                   <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900">
-                    Interactive Learning at {w.brand_name}
+                    {txt(controls, 'labs_title', `Interactive Learning at ${w.brand_name}`)}
                   </h2>
                   <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed">
-                    Hands-on learning across modern classrooms, STEM labs, sports, and creative studios.
+                    {txt(controls, 'labs_sub', 'Hands-on learning across modern classrooms, STEM labs, sports, and creative studios.')}
                   </p>
                 </div>
 
@@ -598,14 +603,14 @@ export default function OrchidsThemeView({
             )}
 
             {/* PARENT & STUDENT REVIEWS — JET-BLACK ROUNDED CARDS */}
-            {reviewCards.length > 0 && (
+            {sectionOn(controls, 'reviews') && reviewCards.length > 0 && (
               <section className="max-w-6xl mx-auto px-5 py-14 space-y-6">
                 <div className="text-center space-y-1.5">
                   <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900">
-                    {w.brand_name} Reviews by Parents &amp; Students
+                    {sectionTitle(controls, 'reviews_title', `${w.brand_name} Reviews by Parents & Students`)}
                   </h2>
                   <p className="text-xs text-neutral-500">
-                    Real stories from our school community.
+                    {txt(controls, 'reviews_sub', 'Real stories from our school community.')}
                   </p>
                 </div>
 
@@ -635,9 +640,10 @@ export default function OrchidsThemeView({
             )}
 
             {/* FREQUENTLY ASKED QUESTIONS (CRIMSON DIVIDER ACCORDION) */}
+            {sectionOn(controls, 'faq') && (
             <section className="max-w-5xl mx-auto px-5 py-12 space-y-6">
               <h2 className="text-xl sm:text-2xl font-extrabold text-neutral-900 text-center">
-                Frequently Asked Questions
+                {txt(controls, 'faq_title', 'Frequently Asked Questions')}
               </h2>
               <div className="border-t" style={{ borderColor: `${pal.s600}40` }}>
                 {faqs.map((item, idx) => {
@@ -663,6 +669,7 @@ export default function OrchidsThemeView({
                 })}
               </div>
             </section>
+            )}
           </>
         )}
 
@@ -673,72 +680,56 @@ export default function OrchidsThemeView({
               <p className="text-xs font-bold uppercase tracking-wider text-white/80">
                 Session {w.admission_session} · {w.admissions_open ? 'Admissions Open' : 'Closed'}
               </p>
-              <h1 className="text-2xl sm:text-3xl font-black mt-1">Online Admission Application</h1>
+              <h1 className="text-2xl sm:text-3xl font-black mt-1">{txt(controls, 'online_admission_application', 'Online Admission Application')}</h1>
               {w.classes_offered && <p className="text-xs text-white/85 mt-1">{w.classes_offered}</p>}
             </div>
 
-            {submittedRef && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-sm font-bold text-emerald-900">Application Submitted · Ref: {submittedRef}</p>
-                  <p className="text-xs text-emerald-800 mt-0.5">Our admissions office will contact you shortly.</p>
-                </div>
-              </div>
-            )}
-
-            {w.admissions_open ? (
-              <form onSubmit={handleAdmissionSubmit} className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 space-y-4">
+            {w.admissions_open && sectionOn(controls, 'admission_form') ? (
+              <form onSubmit={handleAdmissionInquirySubmit} className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Student Full Name *</label>
-                    <input required value={admForm.student_name} onChange={(e) => setAdmForm({ ...admForm, student_name: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_name', 'Your Name *')}</label>
+                    <input
+                      required
+                      value={admInquiry.name}
+                      onChange={(e) => setAdmInquiry({ ...admInquiry, name: e.target.value })}
+                      className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg"
+                    />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Applying for Class *</label>
-                    <select value={admForm.applying_class} onChange={(e) => setAdmForm({ ...admForm, applying_class: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg bg-white">
-                      {CLASSES.map((c) => <option key={c}>{c}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Date of Birth</label>
-                    <input type="date" value={admForm.dob} onChange={(e) => setAdmForm({ ...admForm, dob: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Gender</label>
-                    <select value={admForm.gender} onChange={(e) => setAdmForm({ ...admForm, gender: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg bg-white">
-                      <option>Male</option><option>Female</option><option>Other</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Parent / Guardian Name *</label>
-                    <input required value={admForm.parent_name} onChange={(e) => setAdmForm({ ...admForm, parent_name: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Mobile / WhatsApp *</label>
-                    <input required value={admForm.phone} onChange={(e) => setAdmForm({ ...admForm, phone: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Email</label>
-                    <input type="email" value={admForm.email} onChange={(e) => setAdmForm({ ...admForm, email: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Previous School</label>
-                    <input value={admForm.previous_school} onChange={(e) => setAdmForm({ ...admForm, previous_school: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_phone', 'Phone / Mobile Number *')}</label>
+                    <input
+                      required
+                      type="tel"
+                      value={admInquiry.phone}
+                      onChange={(e) => setAdmInquiry({ ...admInquiry, phone: e.target.value })}
+                      className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg"
+                    />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-600 mb-1">Address</label>
-                  <input value={admForm.address} onChange={(e) => setAdmForm({ ...admForm, address: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
+                  <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_inquiry', 'Your Inquiry')}</label>
+                  <textarea
+                    rows={4}
+                    value={admInquiry.message}
+                    onChange={(e) => setAdmInquiry({ ...admInquiry, message: e.target.value })}
+                    placeholder={txt(controls, 'form_inquiry_placeholder', 'Class, session, fee structure or anything you want to ask…')}
+                    className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg"
+                  />
                 </div>
-                <button type="submit" disabled={submittingAdm} className="inline-flex items-center gap-2 px-6 py-3 rounded-lg text-white text-xs font-bold disabled:opacity-50" style={{ backgroundColor: pal.s600 }}>
+                <button
+                  type="submit"
+                  disabled={sendingAdmInquiry}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-lg text-white text-xs font-bold disabled:opacity-50"
+                  style={{ backgroundColor: pal.s600 }}
+                >
                   <Send className="w-4 h-4" />
-                  {submittingAdm ? 'Submitting...' : 'Submit Application'}
+                  {sendingAdmInquiry ? txt(controls, 'btn_sending', 'Submitting...') : txt(controls, 'btn_submit_inquiry', 'Submit Inquiry')}
                 </button>
               </form>
             ) : (
               <div className="rounded-2xl border border-neutral-200 p-8 text-center text-sm text-neutral-600">
-                Admissions are currently closed. Please contact <strong>{w.phone}</strong>.
+                {txt(controls, 'adm_closed_note', 'Admissions are currently closed.')} {w.phone && <strong>{w.phone}</strong>}
               </div>
             )}
           </section>
@@ -748,7 +739,7 @@ export default function OrchidsThemeView({
         {activePage === 'academics' && (
           <section className="max-w-6xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
-              <h1 className="text-2xl sm:text-3xl font-black">Curriculum &amp; Programs</h1>
+              <h1 className="text-2xl sm:text-3xl font-black">{txt(controls, 'curriculum_page_title', 'Curriculum & Programs')}</h1>
               {w.classes_offered && <p className="text-xs text-white/85 mt-1">{w.classes_offered}</p>}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -767,9 +758,22 @@ export default function OrchidsThemeView({
         {activePage === 'gallery' && (
           <section className="max-w-6xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
-              <h1 className="text-2xl sm:text-3xl font-black">Campus Life &amp; Achievers</h1>
+              <h1 className="text-2xl sm:text-3xl font-black">{sectionTitle(controls, 'site_gallery_title', 'Campus Life & Achievers')}</h1>
             </div>
-            {galleryCategories.length > 1 && (
+
+            {sectionOn(controls, 'site_gallery') && (
+            <GalleryShowcase
+              photos={w.photos}
+              videos={w.videos}
+              pal={pal}
+              accent={pal.s400}
+              brand={w.brand_name}
+              heading="Campus Photo Gallery"
+              videoHeading="Campus Video Gallery"
+              radius={16}
+            />
+            )}
+            {!isPlainGallery && galleryCategories.length > 1 && (
               <div className="flex flex-wrap gap-2">
                 {galleryCategories.map((cat) => (
                   <button
@@ -788,7 +792,8 @@ export default function OrchidsThemeView({
                 ))}
               </div>
             )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {sectionOn(controls, 'achievers') && (
+            <div className={isPlainGallery ? 'grid grid-cols-1 gap-4' : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5'}>
               {filteredGallery.map((g, idx) => (
                 <article key={idx} className="rounded-2xl border border-neutral-200 overflow-hidden bg-white flex flex-col">
                   <div className="h-48 flex items-center justify-center bg-neutral-100 overflow-hidden">
@@ -809,6 +814,7 @@ export default function OrchidsThemeView({
                 </article>
               ))}
             </div>
+            )}
           </section>
         )}
 
@@ -820,13 +826,13 @@ export default function OrchidsThemeView({
             </div>
             <p className="text-sm text-neutral-700 leading-7">{w.about_description}</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">Board</span><strong className="mt-1 block">{w.board || 'CBSE'}</strong></div>
-              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">Affiliation No.</span><strong className="mt-1 block">{w.affiliation_no || 'Verified'}</strong></div>
-              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">School Code</span><strong className="mt-1 block">{w.school_code || 'Verified'}</strong></div>
+              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'board_label', 'Board')}</span><strong className="mt-1 block">{w.board || txt(controls, 'board_label_fallback', 'CBSE')}</strong></div>
+              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'affiliation_label', 'Affiliation No.')}</span><strong className="mt-1 block">{w.affiliation_no || txt(controls, 'verified_label', 'Verified')}</strong></div>
+              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'school_code_label', 'School Code')}</span><strong className="mt-1 block">{w.school_code || txt(controls, 'verified_label', 'Verified')}</strong></div>
             </div>
             {w.principal_message && (
               <div className="rounded-2xl p-7 bg-black text-white space-y-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-neutral-400">Principal's Message</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-neutral-400">{txt(controls, 'principal_message_title', "Principal's Message")}</p>
                 <p className="text-base italic leading-relaxed">"{w.principal_message}"</p>
                 {w.principal_name && <p className="text-xs font-bold pt-1">— {w.principal_name}</p>}
               </div>
@@ -834,34 +840,42 @@ export default function OrchidsThemeView({
           </section>
         )}
 
-        {/* -------- SUBPAGE: CONTACT -------- */}
+        {/* -------- SUBPAGE: CONTACT (details + map only, no form) -------- */}
         {activePage === 'contact' && (
-          <section className="max-w-5xl mx-auto px-5 py-12 grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-5 rounded-2xl border border-neutral-200 p-6 space-y-4">
-              <h1 className="text-xl font-black text-neutral-900">Contact Campus</h1>
-              <div className="space-y-3 text-xs text-neutral-600">
-                {w.address && <p className="flex items-start gap-2"><MapPin className="w-4 h-4 shrink-0 mt-0.5" style={{ color: pal.s600 }} /> <span>{w.address}</span></p>}
-                {w.phone && <p className="flex items-center gap-2"><Phone className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <span>{w.phone}</span></p>}
-                {w.email && <p className="flex items-center gap-2"><Mail className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <span>{w.email}</span></p>}
-                {w.school_hours && <p className="flex items-center gap-2"><Clock className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <span>{w.school_hours}</span></p>}
-              </div>
+          <section className="max-w-5xl mx-auto px-5 py-12 space-y-6">
+            <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
+              <h1 className="text-2xl sm:text-3xl font-black">{txt(controls, 'contact_title', 'Contact Campus')}</h1>
+              <p className="text-xs text-white/85 mt-1">{txt(controls, 'contact_subtitle', 'Reach out to our campus office for visits, admissions or general queries.')}</p>
             </div>
-            <form onSubmit={handleContactSubmit} className="lg:col-span-7 rounded-2xl border border-neutral-200 p-6 space-y-4">
-              <h2 className="text-base font-bold text-neutral-900">Send an Enquiry</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <input required placeholder="Your Name *" value={contact.name} onChange={(e) => setContact({ ...contact, name: e.target.value })} className="px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
-                <input required placeholder="Phone Number *" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} className="px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
+
+            {sectionOn(controls, 'contact_page') && (
+            <div className="rounded-2xl border border-neutral-200 p-6 space-y-3 text-sm text-neutral-700">
+              {w.address && <p className="flex items-start gap-2"><MapPin className="w-4 h-4 shrink-0 mt-0.5" style={{ color: pal.s600 }} /> <span>{w.address}</span></p>}
+              {w.phone && <p className="flex items-center gap-2"><Phone className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <a href={`tel:${w.phone}`} className="hover:underline">{w.phone}</a></p>}
+              {w.whatsapp && <p className="flex items-center gap-2"><MessageCircle className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <a href={waHref} target="_blank" rel="noreferrer" className="hover:underline">{w.whatsapp}</a></p>}
+              {w.email && <p className="flex items-center gap-2"><Mail className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <a href={`mailto:${w.email}`} className="hover:underline">{w.email}</a></p>}
+              {w.school_hours && <p className="flex items-center gap-2"><Clock className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <span>{w.school_hours}</span></p>}
+            </div>
+            )}
+
+            {mapUrl && sectionOn(controls, 'map') && (
+              <div className="rounded-2xl border border-neutral-200 overflow-hidden">
+                <iframe
+                  title={`${w.brand_name} location map`}
+                  src={mapUrl}
+                  className="w-full h-[360px]"
+                  loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
+                  allowFullScreen
+                />
               </div>
-              <textarea rows={3} placeholder="Message" value={contact.message} onChange={(e) => setContact({ ...contact, message: e.target.value })} className="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
-              <button type="submit" disabled={sendingContact} className="px-6 py-2.5 rounded-lg text-white text-xs font-bold" style={{ backgroundColor: pal.s600 }}>
-                {sendingContact ? 'Sending...' : 'Send Message'}
-              </button>
-            </form>
+            )}
           </section>
         )}
       </main>
 
       {/* SLEEK JET-BLACK FOOTER (Orchids Style) */}
+      {sectionOn(controls, 'footer') && (
       <footer className="bg-black text-neutral-300">
         <div className="max-w-7xl mx-auto px-5 sm:px-8 py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 text-xs">
           <div className="space-y-4">
@@ -883,28 +897,27 @@ export default function OrchidsThemeView({
             <div className="bg-white rounded-xl p-3.5 text-center inline-flex flex-col items-center gap-1 shadow">
               <Award className="w-5 h-5 text-neutral-900" />
               <span className="font-black text-xs leading-tight uppercase" style={{ color: pal.s600 }}>
-                Award Winning School
+                {txt(controls, 'footer_badge', 'Award Winning School')}
               </span>
             </div>
           </div>
 
           <div className="space-y-2.5">
-            <h3 className="font-bold text-white text-sm">Quick Links</h3>
+            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col1_title', 'Quick Links')}</h3>
             <ul className="space-y-2 text-neutral-400">
-              <li><Link to={`/school/${slug}${qs}`} className="hover:text-white">Home</Link></li>
-              <li><Link to={`/school/${slug}/admissions${qs}`} className="hover:text-white">Admission Procedure</Link></li>
-              <li><Link to={`/school/${slug}/academics${qs}`} className="hover:text-white">Curriculum</Link></li>
-              <li><Link to={`/school/${slug}/gallery${qs}`} className="hover:text-white">Campus Life</Link></li>
-              <li><Link to={`/school/${slug}/about${qs}`} className="hover:text-white">About Us</Link></li>
-              <li><Link to={`/school/${slug}/contact${qs}`} className="hover:text-white">Contact Us</Link></li>
+              {nav.map((l) => (
+                <li key={l.id}>
+                  <Link to={l.to} className="hover:text-white">{l.label}</Link>
+                </li>
+              ))}
               {!isSample && (
-                <li><Link to="/login" className="hover:text-white">Parent &amp; Staff Portal</Link></li>
+                <li><Link to="/login" className="hover:text-white">{txt(controls, 'footer_login_label', 'Parent & Staff Portal')}</Link></li>
               )}
             </ul>
           </div>
 
           <div className="space-y-2.5">
-            <h3 className="font-bold text-white text-sm">Academic Wings</h3>
+            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col2_title', 'Academic Wings')}</h3>
             <ul className="space-y-2 text-neutral-400">
               {(w.programs || []).slice(0, 6).map((p, i) => (
                 <li key={i}>
@@ -917,12 +930,12 @@ export default function OrchidsThemeView({
           </div>
 
           <div className="space-y-3">
-            <h3 className="font-bold text-white text-sm">Campus Office</h3>
+            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col3_title', 'Campus Office')}</h3>
             {w.address && <p className="text-neutral-400 leading-relaxed">{w.address}</p>}
             {w.school_hours && <p className="text-neutral-400">{w.school_hours}</p>}
             {notices.length > 0 && (
               <div className="pt-2 space-y-1">
-                <p className="font-bold text-white">Latest Notice</p>
+                <p className="font-bold text-white">{txt(controls, 'latest_notice_label', 'Latest Notice')}</p>
                 <p className="text-neutral-400">{notices[0].title}</p>
               </div>
             )}
@@ -931,11 +944,12 @@ export default function OrchidsThemeView({
 
         <div className="border-t border-white/15">
           <div className="max-w-7xl mx-auto px-5 sm:px-8 py-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-neutral-400">
-            <span>© {new Date().getFullYear()} {w.brand_name}. All rights reserved.</span>
+            <span>© {new Date().getFullYear()} {w.brand_name}. {txt(controls, 'footer_rights', 'All rights reserved.')}</span>
             <span>{w.board || 'Official School Portal'}</span>
           </div>
         </div>
       </footer>
+      )}
     </div>
   );
 }
