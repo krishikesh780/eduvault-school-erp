@@ -118,3 +118,27 @@ caused an outage) and no longer seeds demo data unless `RUN_DB_SEED=1`.
 * Local dev: SQLite keeps `create_all` + seeding automatic.
 * Production: `RUN_DB_SEED=0`, schema owned by Alembic, `SECRET_KEY` required
   (`ENVIRONMENT=production` raises at startup if it is missing).
+
+## 8. Live production state
+
+| Item | Value |
+|---|---|
+| Repo | `github.com/krishikesh780/eduvault-school-erp` (private) |
+| WIF provider | `projects/542303252965/locations/global/workloadIdentityPools/github/providers/github-oidc` |
+| Deployer SA | `github-deployer@eduvault-school-erp.iam.gserviceaccount.com` |
+| Artifact Registry | `asia-south1-docker.pkg.dev/eduvault-school-erp/eduvault` (keep 15, delete >90d) |
+| Migration job | `eduvault-migrate` |
+| App | `https://erp.selectionaim.com` → `eduvault-api` (`asia-south1`) |
+
+**Branch protection** on `main` is not enabled: GitHub requires Pro/Team for protected branches
+on private repos (API returns 403). Enable it once the plan is upgraded — require the `CI`
+status check and disallow direct pushes.
+
+## 9. Artifact Registry retention
+
+```powershell
+gcloud artifacts repositories set-cleanup-policies eduvault `
+  --location=asia-south1 --project=eduvault-school-erp `
+  --policy=scripts/ar-cleanup-policy.json --no-dry-run
+```
+
