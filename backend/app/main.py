@@ -54,10 +54,23 @@ if getattr(cfg, "GCS_BUCKET", ""):
         from fastapi import Response
         from fastapi.responses import JSONResponse, RedirectResponse
 
-        from app.core.storage import local_path, read_bytes
+        from app.core import storage
 
         rel = rel_path.lstrip("/")
-        data = read_bytes(rel)
+        # Redirect to the CDN/GCS edge so the container never ships image bytes.
+        # Any storage hiccup falls through to the streaming path below.
+        try:
+            if storage.object_exists(rel):
+                target = storage.public_url(rel)
+                if target.startswith("http"):
+                    return RedirectResponse(
+                        url=target,
+                        status_code=301,
+                        headers={"Cache-Control": "public, max-age=31536000"},
+                    )
+        except Exception:
+            pass
+        data = storage.read_bytes(rel)
         if data is not None:
             suffix = rel.rsplit(".", 1)[-1].lower()
             media = {
@@ -71,7 +84,7 @@ if getattr(cfg, "GCS_BUCKET", ""):
             return Response(content=data, media_type=media, headers={"Cache-Control": "public, max-age=31536000"})
         # Study materials are written to container-local disk, so serve those
         # directly instead of sending the browser to a missing bucket object.
-        local_file = local_path(rel)
+        local_file = storage.local_path(rel)
         if local_file.is_file():
             return FileResponse(local_file, headers={"Cache-Control": "public, max-age=3600"})
         # Never break a page over a missing upload: website/gallery images fall
