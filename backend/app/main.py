@@ -1,9 +1,9 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1 import (
@@ -51,39 +51,39 @@ if getattr(cfg, "GCS_BUCKET", ""):
 
     @app.get("/uploads/{rel_path:path}", include_in_schema=False)
     def uploads_from_gcs(rel_path: str):
-        from fastapi import Response
-        from fastapi.responses import JSONResponse, RedirectResponse
+        from fastapi.responses import RedirectResponse
 
-        from app.core.storage import read_bytes
+        from app.core.storage import local_path, object_exists, public_url
 
-        data = read_bytes(rel_path)
-        if data is None:
-            # Never break a page over a missing upload: website/gallery images
-            # fall back to the bundled campus photo instead of a hard 404.
-            rel_low = rel_path.lower()
-            if rel_low.startswith(("website_images/", "gallery_photos/")):
-                return RedirectResponse(
-                    url="/images/hero-campus.jpg",
-                    status_code=302,
-                    headers={"Cache-Control": "no-store"},
-                )
-            # no-store keeps the CDN from pinning this miss for minutes after the
-            # object is uploaded (Firebase Hosting caches 404s by default).
-            return JSONResponse(
-                {"detail": "File not found."},
-                status_code=404,
+        rel = rel_path.lstrip("/")
+        if object_exists(rel):
+            # Hand the browser straight to the CDN/GCS edge. The container never
+            # ships image bytes, so pages stay fast and cold starts stop mattering.
+            return RedirectResponse(
+                url=public_url(rel),
+                status_code=301,
+                headers={"Cache-Control": "public, max-age=31536000"},
+            )
+        # Study materials are written to container-local disk, so serve those
+        # directly instead of sending the browser to a missing bucket object.
+        local_file = local_path(rel)
+        if local_file.is_file():
+            return FileResponse(local_file, headers={"Cache-Control": "public, max-age=3600"})
+        # Never break a page over a missing upload: website/gallery images fall
+        # back to the bundled campus photo instead of a hard 404.
+        if rel.lower().startswith(("website_images/", "gallery_photos/")):
+            return RedirectResponse(
+                url="/images/hero-campus.jpg",
+                status_code=302,
                 headers={"Cache-Control": "no-store"},
             )
-        suffix = rel_path.rsplit(".", 1)[-1].lower()
-        media = {
-            "webp": "image/webp",
-            "png": "image/png",
-            "jpg": "image/jpeg",
-            "jpeg": "image/jpeg",
-            "svg": "image/svg+xml",
-            "gif": "image/gif",
-        }.get(suffix, "application/octet-stream")
-        return Response(content=data, media_type=media, headers={"Cache-Control": "public, max-age=31536000"})
+        # no-store keeps the CDN from pinning this miss for minutes after the
+        # object is uploaded (Firebase Hosting caches 404s by default).
+        return JSONResponse(
+            {"detail": "File not found."},
+            status_code=404,
+            headers={"Cache-Control": "no-store"},
+        )
 
 else:
     app.mount("/uploads", StaticFiles(directory=str(uploads_root())), name="uploads")
