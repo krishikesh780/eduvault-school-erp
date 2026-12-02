@@ -32,6 +32,15 @@ body {
   color: #1d2b4f;
 }
 
+/* Public school sites use a fixed navbar — keep hash targets clear of it. */
+[id] {
+  scroll-margin-top: 5.5rem;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
 h1, h2, h3, h4, .font-display {
   font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }

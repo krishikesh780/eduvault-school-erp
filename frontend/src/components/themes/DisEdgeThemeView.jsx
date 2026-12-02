@@ -1,6 +1,7 @@
 import GalleryShowcase from '../GalleryShowcase';
 import { onMediaError } from '../../lib/mediaFallback';
-import { getThemeControls, plainGallery, sectionOn, sectionTitle, themeNav, txt, visibleGallery } from '../../lib/themeControls';
+import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
+import { siteNav } from '../../lib/siteNav';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -68,17 +69,7 @@ export default function DisEdgeThemeView({
     { title: txt(controls, 'campus_card_3', 'Sports Arena'), image: imgs.hero_campus },
   ];
 
-  const navLinks = [
-    { id: 'home', label: 'HOME', to: `/school/${slug}${qs}` },
-    { id: 'about', label: 'ABOUT', to: `/school/${slug}/about${qs}` },
-    { id: 'academics', label: 'ACADEMICS', to: `/school/${slug}/academics${qs}` },
-    { id: 'gallery', label: 'CAMPUS LIFE', to: `/school/${slug}/gallery${qs}` },
-    { id: 'admissions', label: 'ADMISSIONS', to: `/school/${slug}/admissions${qs}` },
-    { id: 'contact', label: 'CONTACT', to: `/school/${slug}/contact${qs}` },
-  ];
-
-  // Super Admin → Client Control → Content
-  const nav = themeNav(controls, navLinks, Object.fromEntries(navLinks.map((l) => [l.id, l.to])));
+  const nav = siteNav(controls, slug, qs);
   const isPlainGallery = plainGallery(controls);
 
   const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
@@ -122,25 +113,9 @@ export default function DisEdgeThemeView({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {!isSample && (
-              <Link
-                to="/login"
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold transition"
-              >
-                <User className="w-3.5 h-3.5" />
-                {txt(controls, 'btn_parent_login', 'Parent Login')}
-              </Link>
-            )}
             <Link
               to={`/school/${slug}/admissions${qs}`}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold transition"
-            >
-              <Building2 className="w-3.5 h-3.5" />
-              {txt(controls, 'btn_admission', 'Admission')}
-            </Link>
-            <Link
-              to={`/school/${slug}/admissions${qs}`}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f5b82e] hover:bg-[#eab308] text-neutral-900 text-[11px] font-bold transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f5b82e] hover:bg-[#eab308] text-neutral-900 text-[11px] font-bold transition"
             >
               <CreditCard className="w-3.5 h-3.5" />
               {txt(controls, 'btn_enquire_now', 'Enquire Now')}
@@ -151,7 +126,7 @@ export default function DisEdgeThemeView({
       )}
 
       {/* 2. Institutional Soft-White Sticky Navbar */}
-      <header className="sticky top-0 z-40 bg-[#f4f5f7] border-b border-neutral-200">
+      <header className="sticky top-0 z-50 bg-[#f4f5f7]/95 backdrop-blur border-b border-neutral-200 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
           <Link to={`/school/${slug}${qs}`} className="flex items-center gap-3 min-w-0">
             <div className="w-11 h-11 rounded-full bg-white border-2 border-[#1c7c54] flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
@@ -165,11 +140,6 @@ export default function DisEdgeThemeView({
               <span className="block font-serif font-bold text-base sm:text-lg text-[#1c7c54] leading-tight truncate max-w-[240px] sm:max-w-[340px]">
                 {w.brand_name}
               </span>
-              {w.tagline && (
-                <span className="block text-[11px] italic text-[#1c7c54]/85 truncate max-w-[260px]">
-                  {w.tagline}
-                </span>
-              )}
             </div>
           </Link>
 
@@ -606,9 +576,6 @@ export default function DisEdgeThemeView({
               {txt(controls, 'footer_col2_title', 'Parent Section')}
             </h3>
             <ul className="space-y-2 text-neutral-700">
-              {!isSample && (
-                <li><Link to="/login" className="hover:text-[#1c7c54]">{txt(controls, 'footer_login_label', 'Parent Login')}</Link></li>
-              )}
               <li><Link to={`/school/${slug}/admissions${qs}`} className="hover:text-[#1c7c54]">{txt(controls, 'footer_admission_label', 'Admission')}</Link></li>
               <li><Link to={`/school/${slug}/gallery${qs}`} className="hover:text-[#1c7c54]">{txt(controls, 'footer_achievers_label', 'Achievers & Alumni')}</Link></li>
               <li><Link to={`/school/${slug}/contact${qs}`} className="hover:text-[#1c7c54]">{txt(controls, 'footer_help_label', 'Helpdesk')}</Link></li>

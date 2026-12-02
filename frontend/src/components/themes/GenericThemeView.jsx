@@ -17,7 +17,8 @@ import {
 } from 'lucide-react';
 import { resolveMediaUrl } from '../../api/client';
 import { SLOT_KEYS, stockImageSlots } from '../../lib/themeStockImages';
-import { getThemeControls, plainGallery, sectionOn, sectionTitle, themeNav, txt, visibleGallery } from '../../lib/themeControls';
+import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
+import { siteAnchorNav } from '../../lib/siteNav';
 
 // AI-generated theme renderer.
 // Layout, section order, colour tokens and copy all come from the theme record
@@ -109,17 +110,11 @@ export default function GenericThemeView({
   });
   const hero = imgs.hero_campus;
   const stockGallery = SLOT_KEYS.slice(1).map((key) => imgs[key]);
-  const nav = useMemo(
-    () => (Array.isArray(content.nav) && content.nav.length ? content.nav : ['Home', 'About', 'Programmes', 'Admissions', 'Gallery', 'Contact']),
-    [content.nav]
-  );
   // Super Admin → Client Control → Content overrides
   const controls = getThemeControls(w);
   const isPlainGallery = plainGallery(controls);
-  const controlledNav = useMemo(() => {
-    if (!controls.nav.length) return nav;
-    return themeNav(controls).map((r) => r.label);
-  }, [controls.nav, nav]);
+  // Fixed public navigation: Home · About · Academics · Gallery · Admissions · Contact
+  const pageNav = useMemo(() => siteAnchorNav(slug, qs), [slug, qs]);
   const controlKeys = {
     hero: 'hero',
     about: 'intro_block',
@@ -513,7 +508,7 @@ export default function GenericThemeView({
 
   return (
     <div style={shellStyle}>
-      <header className="sticky top-0 z-30 border-b backdrop-blur" style={{ background: '#ffffffdd', borderColor: `${primary}1f` }}>
+      <header className="sticky top-0 z-50 border-b backdrop-blur shadow-sm" style={{ background: '#ffffffdd', borderColor: `${primary}1f` }}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <a href={`/school/${slug}${qs}`} className="flex items-center gap-2 min-w-0">
             {w?.logo_url ? (
@@ -527,9 +522,9 @@ export default function GenericThemeView({
           </a>
 
           <nav className={`hidden lg:flex items-center gap-5 ${navStyle === 'pill' ? 'px-4 py-1.5 rounded-full' : ''}`} style={navStyle === 'pill' ? { background: `${primary}0f` } : undefined}>
-            {controlledNav.slice(0, 6).map((n) => (
-              <a key={n} href={`/school/${slug}${qs}`} className="text-[11px] font-bold uppercase tracking-wide opacity-70 hover:opacity-100">
-                {n}
+            {pageNav.map((l) => (
+              <a key={l.id} href={l.to} className="text-[11px] font-bold uppercase tracking-wide opacity-70 hover:opacity-100">
+                {l.label}
               </a>
             ))}
           </nav>
@@ -545,9 +540,9 @@ export default function GenericThemeView({
         </div>
         {menu && (
           <div className="lg:hidden border-t px-4 py-3 space-y-2" style={{ borderColor: `${primary}1f` }}>
-            {controlledNav.map((n) => (
-              <a key={n} href={`/school/${slug}${qs}`} onClick={() => setMenu(false)} className="block text-xs font-bold py-1.5" style={{ color: ink }}>
-                {n}
+            {pageNav.map((l) => (
+              <a key={l.id} href={l.to} onClick={() => setMenu(false)} className="block text-xs font-bold py-1.5" style={{ color: ink }}>
+                {l.label}
               </a>
             ))}
           </div>
@@ -583,7 +578,7 @@ export default function GenericThemeView({
       <footer className="px-5 sm:px-10 py-8 text-white/70" style={{ background: '#0b1220' }}>
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px]">
           <span>© {new Date().getFullYear()} {brand}</span>
-          <span>{content.footer_note || `${brand} · ${w?.city || ''}`}</span>
+          <span>{content.footer_note || brand}</span>
         </div>
       </footer>
       )}

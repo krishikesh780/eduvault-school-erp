@@ -5,7 +5,7 @@ export const NAV_DEFAULTS = [
   { id: 'home', label: 'HOME' },
   { id: 'about', label: 'ABOUT' },
   { id: 'academics', label: 'ACADEMICS' },
-  { id: 'gallery', label: 'CAMPUS LIFE' },
+  { id: 'gallery', label: 'GALLERY' },
   { id: 'admissions', label: 'ADMISSIONS' },
   { id: 'contact', label: 'CONTACT' },
 ];

@@ -1,6 +1,7 @@
 import GalleryShowcase from '../GalleryShowcase';
 import { onMediaError } from '../../lib/mediaFallback';
-import { getThemeControls, plainGallery, sectionOn, sectionTitle, themeNav, txt, visibleGallery } from '../../lib/themeControls';
+import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
+import { siteNav } from '../../lib/siteNav';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -107,18 +108,9 @@ export default function GoenkaThemeView({
     }
   }
 
-  const navLinks = [
-    { id: 'home', label: 'HOME', to: `/school/${slug}${qs}` },
-    { id: 'about', label: 'ABOUT US', to: `/school/${slug}/about${qs}` },
-    { id: 'academics', label: 'ACADEMIC', to: `/school/${slug}/academics${qs}` },
-    { id: 'admissions', label: 'ADMISSION', to: `/school/${slug}/admissions${qs}` },
-    { id: 'gallery', label: 'GALLERY', to: `/school/${slug}/gallery${qs}` },
-    { id: 'contact', label: 'CONTACT US', to: `/school/${slug}/contact${qs}` },
-  ];
-
   // Super Admin → Client Control → Content
   const controls = getThemeControls(w);
-  const nav = themeNav(controls, navLinks, Object.fromEntries(navLinks.map((l) => [l.id, l.to])));
+  const nav = siteNav(controls, slug, qs);
   const isPlainGallery = plainGallery(controls);
 
   const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
@@ -219,11 +211,6 @@ export default function GoenkaThemeView({
             )}
           </div>
           <div className="flex items-center gap-4">
-            {!isSample && (
-              <Link to="/login" className="font-bold text-white/95 hover:underline">
-                ERP Login
-              </Link>
-            )}
             {waHref && (
               <a href={waHref} target="_blank" rel="noreferrer" className="hover:opacity-80" aria-label="WhatsApp">
                 <MessageCircle className="w-3.5 h-3.5" />
@@ -235,26 +222,23 @@ export default function GoenkaThemeView({
       )}
 
       {/* 2. White Sticky Navbar with Signature Navy Crest Block */}
-      <header className="sticky top-0 z-40 bg-white border-b border-neutral-200 shadow-sm">
+      <header className="sticky top-0 z-50 bg-white/95 backdrop-blur border-b border-neutral-200 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4">
-          <Link to={`/school/${slug}${qs}`} className="shrink-0">
+          <Link to={`/school/${slug}${qs}`} className="shrink-0 min-w-0">
             {w.logo_url ? (
               <div className="flex items-center gap-2.5">
-                <img src={resolveMediaUrl(w.logo_url)} alt={w.brand_name} className="h-12 w-auto object-contain" />
-                <span className="font-extrabold text-xs uppercase text-[#0b3c63] max-w-[180px] leading-tight hidden sm:block">
+                <img src={resolveMediaUrl(w.logo_url)} alt={w.brand_name} className="h-10 sm:h-11 w-auto object-contain" />
+                <span className="font-extrabold text-xs uppercase text-[#0b3c63] max-w-[180px] leading-tight hidden sm:block truncate">
                   {w.brand_name}
                 </span>
               </div>
             ) : (
               <div
-                className="px-3.5 py-2 text-white leading-tight shadow-sm"
+                className="px-3 py-2 text-white leading-tight shadow-sm"
                 style={{ backgroundColor: pal.s600 }}
               >
                 <span className="block font-black text-xs sm:text-sm uppercase tracking-wide max-w-[200px] truncate">
                   {w.brand_name}
-                </span>
-                <span className="block text-[9px] uppercase tracking-widest text-white/80 mt-0.5">
-                  {w.city || w.board || 'Campus Portal'}
                 </span>
               </div>
             )}
@@ -274,14 +258,6 @@ export default function GoenkaThemeView({
                 </Link>
               );
             })}
-            {!isSample && (
-              <Link
-                to="/login"
-                className="text-[11px] font-bold uppercase tracking-wider whitespace-nowrap text-[#b91c1c] hover:underline"
-              >
-                ERP
-              </Link>
-            )}
           </nav>
 
           <button
@@ -312,11 +288,6 @@ export default function GoenkaThemeView({
                     {l.label}
                   </Link>
                 ))}
-                {!isSample && (
-                  <Link to="/login" onClick={() => setMobileMenu(false)} className="px-3 py-2 text-xs font-bold uppercase text-[#b91c1c]">
-                    ERP Login
-                  </Link>
-                )}
               </div>
             </div>
             <Link
