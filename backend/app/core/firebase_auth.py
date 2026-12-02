@@ -159,6 +159,20 @@ def set_password(uid: str, password: str) -> bool:
         return False
 
 
+def set_email(uid: str, email: str) -> bool:
+    """Change the Firebase identity email (keeps sign-in working after a rename)."""
+    if not _ensure_app():
+        return False
+    try:
+        from firebase_admin import auth as fb_auth
+
+        fb_auth.update_user(uid, email=email)
+        return True
+    except Exception as exc:
+        log.warning("Firebase set_email failed for %s: %s", uid, exc)
+        return False
+
+
 def set_disabled(uid: str, disabled: bool) -> bool:
     if not _ensure_app():
         return False

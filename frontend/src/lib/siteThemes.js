@@ -1,10 +1,14 @@
-// Single source of truth for the 4 portfolio website designs
-// (matches backend WEBSITE_SAMPLE_THEMES + /public/website-samples).
+// Fallback catalog for the shipped website designs. The live list always comes
+// from the backend registry (`/public/website-samples`), so Super Admin can add
+// or retire themes without a frontend change.
+export const SITE_LAYOUT_IDS = ['emerald', 'crimson', 'royal', 'indigo'];
+
 export const SITE_SAMPLE_THEMES = [
   {
     id: 'emerald',
     label: 'Theme 1',
     tag: 'Theme 1 · CBSE',
+    layout: 'emerald',
     hex: '#00703c',
     accent: '#facc15',
     image: '/samples/school-emerald.png',
@@ -14,6 +18,7 @@ export const SITE_SAMPLE_THEMES = [
     id: 'crimson',
     label: 'Theme 2',
     tag: 'Theme 2 · ICSE',
+    layout: 'crimson',
     hex: '#9b0c29',
     accent: '#facc15',
     image: '/samples/school-crimson.png',
@@ -23,6 +28,7 @@ export const SITE_SAMPLE_THEMES = [
     id: 'royal',
     label: 'Theme 3',
     tag: 'Theme 3 · CBSE',
+    layout: 'royal',
     hex: '#0d2d52',
     accent: '#ea9c46',
     image: '/samples/school-royal.png',
@@ -32,6 +38,7 @@ export const SITE_SAMPLE_THEMES = [
     id: 'indigo',
     label: 'Theme 4',
     tag: 'Theme 4 · IB',
+    layout: 'indigo',
     hex: '#0b3c63',
     accent: '#b91c1c',
     image: '/samples/school-indigo.png',
@@ -41,14 +48,27 @@ export const SITE_SAMPLE_THEMES = [
 
 export const SITE_THEME_IDS = SITE_SAMPLE_THEMES.map((t) => t.id);
 
-export function normalizeSiteTheme(value) {
-  const id = String(value || '').trim().toLowerCase();
-  return SITE_THEME_IDS.includes(id) ? id : 'emerald';
+function normalizeLayout(value, fallback = 'emerald') {
+  const key = String(value || '').trim().toLowerCase();
+  return SITE_LAYOUT_IDS.includes(key) ? key : fallback;
 }
 
-export function siteThemeById(id) {
-  const key = normalizeSiteTheme(id);
-  return SITE_SAMPLE_THEMES.find((t) => t.id === key) || SITE_SAMPLE_THEMES[0];
+export function normalizeSiteTheme(value, allowedIds = SITE_THEME_IDS) {
+  const id = String(value || '').trim().toLowerCase();
+  const list = Array.isArray(allowedIds) && allowedIds.length ? allowedIds : SITE_THEME_IDS;
+  if (list.includes(id)) return id;
+  return list[0] || 'emerald';
+}
+
+export function siteThemeById(id, samples = SITE_SAMPLE_THEMES) {
+  const list = Array.isArray(samples) && samples.length ? samples : SITE_SAMPLE_THEMES;
+  const key = String(id || '').trim().toLowerCase();
+  return (
+    list.find((t) => t.id === key) ||
+    SITE_SAMPLE_THEMES.find((t) => t.id === key) ||
+    list[0] ||
+    SITE_SAMPLE_THEMES[0]
+  );
 }
 
 export function mergeLiveSamples(samples) {
@@ -63,7 +83,9 @@ export function mergeLiveSamples(samples) {
         id: s.id,
         label: s.label || s.name || base.label || `Theme ${i + 1}`,
         tag: s.tag || base.tag,
+        layout: normalizeLayout(s.layout || s.id, base.layout || 'emerald'),
         hex: s.swatch || s.hex || base.hex,
+        accent: s.accent || base.accent,
         image: s.image || base.image,
         desc: s.desc || base.desc,
       };

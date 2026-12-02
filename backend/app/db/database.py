@@ -25,7 +25,7 @@ from app.models.models import (
     SchoolWebsite,
     Student,
 )
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import sessionmaker
 
 cfg = get_settings()
@@ -294,6 +294,17 @@ def _seed_erp_extras(db, hash_password):
 logger = logging.getLogger("eduvault.db")
 
 
+def _ensure_column(table: str, column: str, ddl: str) -> None:
+    """Additive, dialect-safe column add. Safe to run on every boot."""
+    try:
+        with engine.begin() as conn:
+            cols = {c["name"] for c in inspect(conn).get_columns(table)}
+            if column not in cols:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not ensure %s.%s: %s", table, column, exc)
+
+
 def _sqlite_ai_builder_columns() -> None:
     """Dev-only additive migration for new AI builder columns.
 
@@ -308,12 +319,31 @@ def _sqlite_ai_builder_columns() -> None:
         "completeness": "INTEGER DEFAULT 0",
         "language": "VARCHAR(20) DEFAULT 'English'",
         "tone": "VARCHAR(20) DEFAULT 'warm'",
+        "unlock_requested_at": "VARCHAR",
+        "unlock_request_note": "TEXT DEFAULT ''",
     }
     with engine.begin() as conn:
         existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(ai_website_builds)")}
         for column, ddl in wanted.items():
             if column not in existing:
                 conn.exec_driver_sql(f"ALTER TABLE ai_website_builds ADD COLUMN {column} {ddl}")
+
+    if "school_websites" in _sqlite_tables():
+        with engine.begin() as conn:
+            existing = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(school_websites)")}
+            if "photos_json" not in existing:
+                conn.exec_driver_sql("ALTER TABLE school_websites ADD COLUMN photos_json TEXT DEFAULT '[]'")
+            if "theme_controls_json" not in existing:
+                conn.exec_driver_sql("ALTER TABLE school_websites ADD COLUMN theme_controls_json TEXT DEFAULT '{}'")
+
+    # Per-module settings (AI quota lock/limit, lock-after-publish, enabled themes).
+    _ensure_column("feature_modules", "config_json", "TEXT DEFAULT '{}'")
+
+
+def _sqlite_tables() -> set:
+    with engine.begin() as conn:
+        rows = conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    return {r[0] for r in rows}
 
 
 def init_db():
@@ -330,6 +360,17 @@ def init_db():
     if IS_SQLITE or seed_enabled:
         Base.metadata.create_all(bind=engine)
     _sqlite_ai_builder_columns()
+    # Additive columns (all dialects) for social profiles & video gallery.
+    _ensure_column("school_websites", "social_json", "TEXT DEFAULT '{}'")
+    _ensure_column("school_websites", "videos_json", "TEXT DEFAULT '[]'")
+    # New tables added after the initial schema (website enquiry inbox).
+    try:
+        from app.models.models import WebsiteInquiry
+
+        WebsiteInquiry.__table__.create(bind=engine, checkfirst=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not ensure website_inquiries table: %s", exc)
+    _ensure_column("school_websites", "theme_controls_json", "TEXT DEFAULT '{}'")
 
     db = SessionLocal()
     try:
@@ -340,6 +381,13 @@ def init_db():
             from app.api.v1.features import seed_feature_modules
 
             seed_feature_modules(db)
+        except Exception:
+            pass
+
+        try:
+            from app.api.v1.website import seed_website_themes
+
+            seed_website_themes(db)
         except Exception:
             pass
 
@@ -586,5 +634,8 @@ def init_db():
         from app.db.auth_seed import seed_rbac
 
         seed_rbac(db)
+        from app.api.v1.website import seed_website_themes
+
+        seed_website_themes(db)
     finally:
         db.close()

@@ -14,7 +14,8 @@ export default function WebsiteGalleryManager({ website, photos, onChange, compa
   const list = photos ?? galleryPhotosOf(website);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef(null);
-  const remaining = Math.max(0, MAX_GALLERY_PHOTOS - list.length);
+  const limit = Math.max(1, Math.min(50, Number(website?.gallery_photo_limit) || MAX_GALLERY_PHOTOS));
+  const remaining = Math.max(0, limit - list.length);
 
   async function persist(next) {
     const res = await apiFetch('/website/me/gallery', {
@@ -28,7 +29,7 @@ export default function WebsiteGalleryManager({ website, photos, onChange, compa
     const picked = Array.from(files || []).filter(Boolean);
     if (!picked.length) return;
     if (remaining <= 0) {
-      toast.error(`Gallery limit is ${MAX_GALLERY_PHOTOS} photos.`);
+      toast.error(`Gallery limit is ${limit} photos.`);
       return;
     }
     setBusy(true);
@@ -69,7 +70,7 @@ export default function WebsiteGalleryManager({ website, photos, onChange, compa
     <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
       <div className="px-3 py-2 border-b border-slate-200 flex items-center justify-between gap-2">
         <h3 className="text-xs font-black text-slate-900">Gallery Photos</h3>
-        <span className="text-[10px] font-bold text-slate-500 tabular-nums">{list.length} / {MAX_GALLERY_PHOTOS}</span>
+        <span className="text-[10px] font-bold text-slate-500 tabular-nums">{list.length} / {limit}</span>
       </div>
 
       <div className="p-2.5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
@@ -110,7 +111,7 @@ export default function WebsiteGalleryManager({ website, photos, onChange, compa
         onChange={(e) => handleFiles(e.target.files)}
       />
       <div className="px-3 py-2 border-t border-slate-200 bg-slate-50 text-[10px] font-semibold text-slate-500">
-        {GALLERY_HINT} · max {MAX_GALLERY_PHOTOS} photos
+        {GALLERY_HINT} · max {limit} photos
       </div>
     </div>
   );

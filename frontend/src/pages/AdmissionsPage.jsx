@@ -10,6 +10,7 @@ import {
   Eye,
   FileText,
   IndianRupee,
+  Inbox,
   Pencil,
   Phone,
   Plus,
@@ -22,6 +23,7 @@ import {
 import { toast } from 'sonner';
 import { apiFetch, getToken, resolveMediaUrl } from '../api/client';
 import OfficialAdmissionForm from '../components/OfficialAdmissionForm';
+import WebsiteInquiriesPanel from '../components/WebsiteInquiriesPanel';
 
 const STATUS_META = {
   new: { label: 'New', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
@@ -37,7 +39,7 @@ function fmtCurrency(n) {
 }
 
 export default function AdmissionsPage() {
-  const [view, setView] = useState('database'); // 'database' | 'entry' | 'print'
+  const [view, setView] = useState('database'); // 'database' | 'entry' | 'print' | 'inquiries'
   const [selectedApp, setSelectedApp] = useState(null);
   const [formKey, setFormKey] = useState(0);
 
@@ -238,6 +240,16 @@ export default function AdmissionsPage() {
             </button>
             <button
               type="button"
+              onClick={() => setView('inquiries')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                view === 'inquiries' ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Inbox className="w-3.5 h-3.5" />
+              Website Inquiries
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 if (view === 'database' && !selectedApp && data.items[0]) {
                   setSelectedApp(data.items[0]);
@@ -292,6 +304,9 @@ export default function AdmissionsPage() {
           onCancel={() => setView('database')}
         />
       )}
+
+      {/* VIEW 4: WEBSITE ENQUIRY INBOX (LEADS FROM EVERY PUBLIC THEME) */}
+      {view === 'inquiries' && <WebsiteInquiriesPanel />}
 
       {/* VIEW 1: ADMISSION LIST DATABASE (CRUD DATA GRID) */}
       {view === 'database' && (

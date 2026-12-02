@@ -1,3 +1,5 @@
+import GalleryShowcase from '../GalleryShowcase';
+import { getThemeControls, plainGallery, sectionOn, sectionTitle, themeNav, txt, visibleGallery } from '../../lib/themeControls';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -20,6 +22,7 @@ import {
 } from 'lucide-react';
 import { resolveMediaUrl } from '../../api/client';
 import { getThemeImages } from '../../lib/themeImages';
+import SocialLinks from './SocialLinks';
 
 const CLASSES = [
   'Nursery', 'LKG', 'UKG', 'Class I', 'Class II', 'Class III', 'Class IV', 'Class V',
@@ -45,14 +48,23 @@ export default function DisEdgeThemeView({
   setContact,
   handleContactSubmit,
   sendingContact,
+  admInquiry,
+  setAdmInquiry,
+  handleAdmissionInquirySubmit,
+  sendingAdmInquiry,
+  mapUrl,
 }) {
   const [mobileMenu, setMobileMenu] = useState(false);
   const [galleryCat, setGalleryCat] = useState('All');
   const imgs = getThemeImages(w);
+
+  // Super Admin → Client Control → Edit Theme (content controls)
+  const controls = getThemeControls(w);
+
   const CAMPUS_LIFE_CARDS = [
-    { title: 'Community Events', image: imgs.classroom },
-    { title: 'Cultural Events', image: imgs.campus_life },
-    { title: 'Sports Arena', image: imgs.hero_campus },
+    { title: txt(controls, 'campus_card_1', 'Community Events'), image: imgs.classroom },
+    { title: txt(controls, 'campus_card_2', 'Cultural Events'), image: imgs.campus_life },
+    { title: txt(controls, 'campus_card_3', 'Sports Arena'), image: imgs.hero_campus },
   ];
 
   const navLinks = [
@@ -64,9 +76,22 @@ export default function DisEdgeThemeView({
     { id: 'contact', label: 'CONTACT', to: `/school/${slug}/contact${qs}` },
   ];
 
-  const galleryItems = Array.isArray(w.gallery) ? w.gallery : [];
-  const galleryCategories = ['All', ...Array.from(new Set(galleryItems.map((g) => g.category).filter(Boolean)))];
-  const filteredGallery = galleryCat === 'All' ? galleryItems : galleryItems.filter((g) => g.category === galleryCat);
+  // Super Admin → Client Control → Content
+  const nav = themeNav(controls, navLinks, Object.fromEntries(navLinks.map((l) => [l.id, l.to])));
+  const isPlainGallery = plainGallery(controls);
+
+  const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
+    student_name: p.caption || `School Photo ${i + 1}`,
+    class_or_batch: '',
+    achievement: '',
+    category: 'Campus Life',
+    quote: '',
+    photo_url: p.url,
+  }));
+  const achieverItems = visibleGallery(controls, Array.isArray(w.gallery) ? w.gallery : []);
+  const galleryItems = [...photoCards, ...achieverItems];
+  const galleryCategories = ['All', ...Array.from(new Set(achieverItems.map((g) => g.category).filter(Boolean)))];
+  const filteredGallery = galleryCat === 'All' ? achieverItems : achieverItems.filter((g) => g.category === galleryCat);
 
   const initials = (name) =>
     (name || 'S')
@@ -83,6 +108,7 @@ export default function DisEdgeThemeView({
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-800 relative">
       {/* 1. Deep Navy Top Utility Bar (DIS Edge Style) */}
+      {sectionOn(controls, 'header_bar') && (
       <div style={{ backgroundColor: pal.s600 }} className="text-white text-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4 min-w-0 overflow-hidden">
@@ -101,7 +127,7 @@ export default function DisEdgeThemeView({
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold transition"
               >
                 <User className="w-3.5 h-3.5" />
-                Parent Login
+                {txt(controls, 'btn_parent_login', 'Parent Login')}
               </Link>
             )}
             <Link
@@ -109,18 +135,19 @@ export default function DisEdgeThemeView({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-semibold transition"
             >
               <Building2 className="w-3.5 h-3.5" />
-              Admission
+              {txt(controls, 'btn_admission', 'Admission')}
             </Link>
             <Link
               to={`/school/${slug}/admissions${qs}`}
               className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#f5b82e] hover:bg-[#eab308] text-neutral-900 text-[11px] font-bold transition"
             >
               <CreditCard className="w-3.5 h-3.5" />
-              Enquire Now
+              {txt(controls, 'btn_enquire_now', 'Enquire Now')}
             </Link>
           </div>
         </div>
       </div>
+      )}
 
       {/* 2. Institutional Soft-White Sticky Navbar */}
       <header className="sticky top-0 z-40 bg-[#f4f5f7] border-b border-neutral-200">
@@ -146,7 +173,7 @@ export default function DisEdgeThemeView({
           </Link>
 
           <nav className="hidden lg:flex items-center gap-6">
-            {navLinks.map((l) => {
+            {nav.map((l) => {
               const active = activePage === l.id;
               return (
                 <Link
@@ -184,7 +211,7 @@ export default function DisEdgeThemeView({
                 </button>
               </div>
               <div className="flex flex-col space-y-1">
-                {navLinks.map((l) => (
+                {nav.map((l) => (
                   <Link
                     key={l.id}
                     to={l.to}
@@ -212,6 +239,7 @@ export default function DisEdgeThemeView({
         {activePage === 'home' && (
           <>
             {/* FULL-WIDTH HERO PHOTO BANNER */}
+            {sectionOn(controls, 'hero') && (
             <section className="w-full h-[320px] sm:h-[420px] lg:h-[470px] bg-neutral-200 overflow-hidden">
               <img
                 src={imgs.hero_campus}
@@ -219,8 +247,10 @@ export default function DisEdgeThemeView({
                 className="w-full h-full object-cover object-center"
               />
             </section>
+            )}
 
             {/* SIGNATURE WARM AMBER-ORANGE VISION RIBBON (Screenshot 2) */}
+            {sectionOn(controls, 'intro_block') && (
             <section className="max-w-7xl mx-auto px-4 sm:px-6 py-5">
               <div className="relative rounded-2xl overflow-hidden bg-gradient-to-r from-[#ea8f37] via-[#e6842c] to-[#d97724] text-white px-6 sm:px-12 py-10 sm:py-12">
                 <div className="max-w-3xl space-y-3 relative z-10">
@@ -238,30 +268,32 @@ export default function DisEdgeThemeView({
                       to={`/school/${slug}/admissions${qs}`}
                       className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#0d2d52] text-white text-xs font-bold hover:opacity-90"
                     >
-                      Apply for {w.admission_session || '2026–27'} <ArrowUpRight className="w-4 h-4" />
+                      {txt(controls, 'hero_cta_primary', `Apply for ${w.admission_session || '2026–27'}`)} <ArrowUpRight className="w-4 h-4" />
                     </Link>
                     <Link
                       to={`/school/${slug}/about${qs}`}
                       className="inline-flex items-center gap-1 text-xs font-bold underline underline-offset-4 text-white"
                     >
-                      Read About Us
+                      {txt(controls, 'hero_cta_secondary', 'Read About Us')}
                     </Link>
                   </div>
                 </div>
               </div>
             </section>
+            )}
 
             {/* WARM AMBER "CAMPUS LIFE" EDITORIAL SECTION (Screenshot 1) */}
+            {sectionOn(controls, 'campus_life') && (
             <section className="bg-[#ea9c46] text-white py-16 sm:py-20 px-4 sm:px-6 mt-4">
               <div className="max-w-6xl mx-auto space-y-10">
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-10">
                   <p className="text-xs sm:text-sm text-white/95 max-w-xs leading-relaxed text-center sm:text-left">
-                    Building a vibrant community of creative and accomplished learners ready for the world.
+                    {txt(controls, 'campus_life_intro', 'Building a vibrant community of creative and accomplished learners ready for the world.')}
                   </p>
                   <h2 className="font-serif text-4xl sm:text-6xl font-normal leading-[0.95] tracking-tight text-center sm:text-left">
-                    Campus
+                    {txt(controls, 'campus_life_heading_1', 'Campus')}
                     <br />
-                    Life
+                    {txt(controls, 'campus_life_heading_2', 'Life')}
                   </h2>
                 </div>
 
@@ -288,20 +320,21 @@ export default function DisEdgeThemeView({
                 </div>
               </div>
             </section>
+            )}
 
             {/* CLEAN WHITE ACADEMICS & LATEST UPDATES */}
             <section className="max-w-6xl mx-auto px-4 sm:px-6 py-16 space-y-12">
-              {(w.programs || []).length > 0 && (
+              {sectionOn(controls, 'academics') && (w.programs || []).length > 0 && (
                 <div className="space-y-6">
                   <div className="flex flex-wrap items-end justify-between gap-3">
                     <div>
-                      <p className="text-xs font-bold uppercase tracking-widest text-[#ea8f37]">Academics</p>
+                      <p className="text-xs font-bold uppercase tracking-widest text-[#ea8f37]">{txt(controls, 'academics_kicker', 'Academics')}</p>
                       <h2 className="font-serif text-2xl sm:text-3xl font-bold text-[#0d2d52] mt-1">
-                        Academic Wings &amp; Facilities
+                        {sectionTitle(controls, 'academics_title', txt(controls, 'academics_heading', 'Academic Wings & Facilities'))}
                       </h2>
                     </div>
                     <Link to={`/school/${slug}/academics${qs}`} className="text-xs font-bold text-[#1c7c54] hover:underline">
-                      Explore Academics →
+                      {txt(controls, 'academics_cta', 'Explore Academics →')}
                     </Link>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -316,9 +349,9 @@ export default function DisEdgeThemeView({
                 </div>
               )}
 
-              {notices.length > 0 && (
+              {sectionOn(controls, 'notices') && notices.length > 0 && (
                 <div className="rounded-2xl bg-[#f4f5f7] p-6 sm:p-8 space-y-4">
-                  <h2 className="font-serif text-xl font-bold text-[#0d2d52]">Latest Campus Updates</h2>
+                  <h2 className="font-serif text-xl font-bold text-[#0d2d52]">{sectionTitle(controls, 'notices_title', 'Latest Campus Updates')}</h2>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     {notices.slice(0, 3).map((n) => (
                       <div key={n.id} className="bg-white rounded-xl p-4 border border-neutral-200/80 space-y-1.5">
@@ -341,72 +374,56 @@ export default function DisEdgeThemeView({
               <p className="text-xs font-bold uppercase tracking-wider text-[#f5b82e]">
                 Session {w.admission_session} · {w.admissions_open ? 'Admissions Open' : 'Closed'}
               </p>
-              <h1 className="font-serif text-2xl sm:text-3xl font-bold mt-1">Online Admission Form</h1>
+              <h1 className="font-serif text-2xl sm:text-3xl font-bold mt-1">{txt(controls, 'admissions_page_title', 'Online Admission Form')}</h1>
               {w.classes_offered && <p className="text-xs text-white/80 mt-1">{w.classes_offered}</p>}
             </div>
 
-            {submittedRef && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-5 flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-sm font-bold text-emerald-900">Application Submitted · Ref: {submittedRef}</p>
-                  <p className="text-xs text-emerald-800 mt-0.5">Our admissions team will contact you shortly.</p>
-                </div>
-              </div>
-            )}
-
-            {w.admissions_open ? (
-              <form onSubmit={handleAdmissionSubmit} className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 space-y-4">
+            {w.admissions_open && sectionOn(controls, 'admission_form') ? (
+              <form onSubmit={handleAdmissionInquirySubmit} className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Student Full Name *</label>
-                    <input required value={admForm.student_name} onChange={(e) => setAdmForm({ ...admForm, student_name: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_name', 'Your Name *')}</label>
+                    <input
+                      required
+                      value={admInquiry.name}
+                      onChange={(e) => setAdmInquiry({ ...admInquiry, name: e.target.value })}
+                      className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg"
+                    />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Applying for Class *</label>
-                    <select value={admForm.applying_class} onChange={(e) => setAdmForm({ ...admForm, applying_class: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg bg-white">
-                      {CLASSES.map((c) => <option key={c}>{c}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Date of Birth</label>
-                    <input type="date" value={admForm.dob} onChange={(e) => setAdmForm({ ...admForm, dob: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Gender</label>
-                    <select value={admForm.gender} onChange={(e) => setAdmForm({ ...admForm, gender: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg bg-white">
-                      <option>Male</option><option>Female</option><option>Other</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Parent / Guardian Name *</label>
-                    <input required value={admForm.parent_name} onChange={(e) => setAdmForm({ ...admForm, parent_name: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Mobile / WhatsApp *</label>
-                    <input required value={admForm.phone} onChange={(e) => setAdmForm({ ...admForm, phone: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Email</label>
-                    <input type="email" value={admForm.email} onChange={(e) => setAdmForm({ ...admForm, email: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Previous School</label>
-                    <input value={admForm.previous_school} onChange={(e) => setAdmForm({ ...admForm, previous_school: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_phone', 'Phone / Mobile Number *')}</label>
+                    <input
+                      required
+                      type="tel"
+                      value={admInquiry.phone}
+                      onChange={(e) => setAdmInquiry({ ...admInquiry, phone: e.target.value })}
+                      className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg"
+                    />
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-600 mb-1">Address</label>
-                  <input value={admForm.address} onChange={(e) => setAdmForm({ ...admForm, address: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg" />
+                  <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_inquiry', 'Your Inquiry')}</label>
+                  <textarea
+                    rows={4}
+                    value={admInquiry.message}
+                    onChange={(e) => setAdmInquiry({ ...admInquiry, message: e.target.value })}
+                    placeholder={txt(controls, 'form_inquiry_placeholder', 'Class, session, fee structure or anything you want to ask…')}
+                    className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg"
+                  />
                 </div>
-                <button type="submit" disabled={submittingAdm} className="inline-flex items-center gap-2 px-6 py-3 rounded-full text-white text-xs font-bold disabled:opacity-50" style={{ backgroundColor: pal.s600 }}>
+                <button
+                  type="submit"
+                  disabled={sendingAdmInquiry}
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-full text-white text-xs font-bold disabled:opacity-50"
+                  style={{ backgroundColor: pal.s600 }}
+                >
                   <Send className="w-4 h-4" />
-                  {submittingAdm ? 'Submitting...' : 'Submit Application'}
+                  {sendingAdmInquiry ? txt(controls, 'btn_sending', 'Submitting...') : txt(controls, 'btn_submit_inquiry', 'Submit Inquiry')}
                 </button>
               </form>
             ) : (
               <div className="rounded-2xl border border-neutral-200 p-8 text-center text-sm text-neutral-600">
-                Admissions are currently closed. Contact <strong>{w.phone}</strong>.
+                {txt(controls, 'adm_closed_note', 'Admissions are currently closed.')} {w.phone && <strong>{w.phone}</strong>}
               </div>
             )}
           </section>
@@ -416,7 +433,7 @@ export default function DisEdgeThemeView({
         {activePage === 'academics' && (
           <section className="max-w-6xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
-              <h1 className="font-serif text-2xl sm:text-3xl font-bold">Academics</h1>
+              <h1 className="font-serif text-2xl sm:text-3xl font-bold">{txt(controls, 'academics_page_title', 'Academics')}</h1>
               {w.classes_offered && <p className="text-xs text-white/80 mt-1">{w.classes_offered}</p>}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -435,9 +452,24 @@ export default function DisEdgeThemeView({
         {activePage === 'gallery' && (
           <section className="max-w-6xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl bg-[#ea9c46] text-white p-7">
-              <h1 className="font-serif text-2xl sm:text-3xl font-bold">Campus Life &amp; Student Achievers</h1>
+              <h1 className="font-serif text-2xl sm:text-3xl font-bold">
+                {sectionTitle(controls, 'site_gallery_title', 'Campus Life & Student Achievers')}
+              </h1>
             </div>
-            {galleryCategories.length > 1 && (
+
+            {sectionOn(controls, 'site_gallery') && (
+            <GalleryShowcase
+              photos={w.photos}
+              videos={w.videos}
+              pal={pal}
+              accent={pal.s400}
+              brand={w.brand_name}
+              heading="Campus Photo Gallery"
+              videoHeading="Campus Video Gallery"
+              radius={14}
+            />
+            )}
+            {!isPlainGallery && galleryCategories.length > 1 && (
               <div className="flex flex-wrap gap-2">
                 {galleryCategories.map((cat) => (
                   <button
@@ -456,7 +488,8 @@ export default function DisEdgeThemeView({
                 ))}
               </div>
             )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {sectionOn(controls, 'achievers') && (
+            <div className={isPlainGallery ? 'grid grid-cols-1 gap-4' : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5'}>
               {filteredGallery.map((g, idx) => (
                 <article key={idx} className="rounded-xl border border-neutral-200 overflow-hidden bg-white flex flex-col">
                   <div className="h-48 flex items-center justify-center bg-neutral-100 overflow-hidden">
@@ -477,6 +510,7 @@ export default function DisEdgeThemeView({
                 </article>
               ))}
             </div>
+            )}
           </section>
         )}
 
@@ -488,13 +522,13 @@ export default function DisEdgeThemeView({
             </div>
             <p className="text-sm text-neutral-700 leading-7">{w.about_description}</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">Board</span><strong className="mt-1 block">{w.board || 'CBSE'}</strong></div>
-              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">Affiliation No.</span><strong className="mt-1 block">{w.affiliation_no || 'Verified'}</strong></div>
-              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">School Code</span><strong className="mt-1 block">{w.school_code || 'Verified'}</strong></div>
+              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'board_label', 'Board')}</span><strong className="mt-1 block">{w.board || txt(controls, 'board_label_fallback', 'CBSE')}</strong></div>
+              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'affiliation_label', 'Affiliation No.')}</span><strong className="mt-1 block">{w.affiliation_no || txt(controls, 'verified_label', 'Verified')}</strong></div>
+              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'school_code_label', 'School Code')}</span><strong className="mt-1 block">{w.school_code || txt(controls, 'verified_label', 'Verified')}</strong></div>
             </div>
             {w.principal_message && (
               <div className="rounded-2xl p-7 bg-[#ea9c46] text-white space-y-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-white/80">Principal's Message</p>
+                <p className="text-xs font-bold uppercase tracking-wider text-white/80">{txt(controls, 'principal_message_title', "Principal's Message")}</p>
                 <p className="text-base italic leading-relaxed">"{w.principal_message}"</p>
                 {w.principal_name && <p className="text-xs font-bold pt-1">— {w.principal_name}</p>}
               </div>
@@ -502,34 +536,42 @@ export default function DisEdgeThemeView({
           </section>
         )}
 
-        {/* -------- SUBPAGE: CONTACT -------- */}
+        {/* -------- SUBPAGE: CONTACT (details + map only, no form) -------- */}
         {activePage === 'contact' && (
-          <section className="max-w-5xl mx-auto px-5 py-12 grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-5 rounded-2xl border border-neutral-200 p-6 space-y-4">
-              <h1 className="font-serif text-xl font-bold text-[#0d2d52]">Contact Campus</h1>
-              <div className="space-y-3 text-xs text-neutral-600">
-                {w.address && <p className="flex items-start gap-2"><MapPin className="w-4 h-4 shrink-0 mt-0.5 text-[#1c7c54]" /> <span>{w.address}</span></p>}
-                {w.phone && <p className="flex items-center gap-2"><Phone className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <span>{w.phone}</span></p>}
-                {w.email && <p className="flex items-center gap-2"><Mail className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <span>{w.email}</span></p>}
-                {w.school_hours && <p className="flex items-center gap-2"><Clock className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <span>{w.school_hours}</span></p>}
-              </div>
+          <section className="max-w-5xl mx-auto px-5 py-12 space-y-6">
+            <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
+              <h1 className="font-serif text-2xl sm:text-3xl font-bold">{txt(controls, 'contact_title', 'Contact Campus')}</h1>
+              <p className="text-xs text-white/80 mt-1">{txt(controls, 'contact_subtitle', 'Reach out to our campus office for visits, admissions or general queries.')}</p>
             </div>
-            <form onSubmit={handleContactSubmit} className="lg:col-span-7 rounded-2xl border border-neutral-200 p-6 space-y-4">
-              <h2 className="text-base font-bold text-[#0d2d52]">Send an Enquiry</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <input required placeholder="Your Name *" value={contact.name} onChange={(e) => setContact({ ...contact, name: e.target.value })} className="px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
-                <input required placeholder="Phone Number *" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} className="px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
+
+            {sectionOn(controls, 'contact_page') && (
+            <div className="rounded-2xl border border-neutral-200 p-6 space-y-3 text-sm text-neutral-700">
+              {w.address && <p className="flex items-start gap-2"><MapPin className="w-4 h-4 shrink-0 mt-0.5 text-[#1c7c54]" /> <span>{w.address}</span></p>}
+              {w.phone && <p className="flex items-center gap-2"><Phone className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <a href={`tel:${w.phone}`} className="hover:underline">{w.phone}</a></p>}
+              {w.whatsapp && <p className="flex items-center gap-2"><MessageCircle className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <a href={waHref} target="_blank" rel="noreferrer" className="hover:underline">{w.whatsapp}</a></p>}
+              {w.email && <p className="flex items-center gap-2"><Mail className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <a href={`mailto:${w.email}`} className="hover:underline">{w.email}</a></p>}
+              {w.school_hours && <p className="flex items-center gap-2"><Clock className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <span>{w.school_hours}</span></p>}
+            </div>
+            )}
+
+            {mapUrl && sectionOn(controls, 'map') && (
+              <div className="rounded-2xl border border-neutral-200 overflow-hidden">
+                <iframe
+                  title={`${w.brand_name} location map`}
+                  src={mapUrl}
+                  className="w-full h-[360px]"
+                  loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
+                  allowFullScreen
+                />
               </div>
-              <textarea rows={3} placeholder="Message" value={contact.message} onChange={(e) => setContact({ ...contact, message: e.target.value })} className="w-full px-3 py-2 text-sm border border-neutral-300 rounded-lg" />
-              <button type="submit" disabled={sendingContact} className="px-6 py-2.5 rounded-full text-white text-xs font-bold" style={{ backgroundColor: pal.s600 }}>
-                {sendingContact ? 'Sending...' : 'Send Message'}
-              </button>
-            </form>
+            )}
           </section>
         )}
       </main>
 
       {/* CLEAN CRISP WHITE FOOTER (DIS Edge Style - Screenshot 3) */}
+      {sectionOn(controls, 'footer') && (
       <footer className="bg-white border-t border-neutral-200 relative overflow-hidden">
         <div className="max-w-7xl mx-auto px-5 sm:px-8 py-14 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 text-xs">
           {/* Left Campus Visual Accent */}
@@ -543,36 +585,38 @@ export default function DisEdgeThemeView({
           {/* Quick Links */}
           <div className="lg:col-span-3 space-y-3 sm:text-center">
             <h3 className="inline-block font-bold text-sm text-[#1c7c54] border-b-2 border-[#1c7c54] pb-0.5">
-              Quick Links
+              {txt(controls, 'footer_col1_title', 'Quick Links')}
             </h3>
             <ul className="space-y-2 text-neutral-700">
-              <li><Link to={`/school/${slug}${qs}`} className="hover:text-[#1c7c54]">Home</Link></li>
-              <li><Link to={`/school/${slug}/about${qs}`} className="hover:text-[#1c7c54]">About</Link></li>
-              <li><Link to={`/school/${slug}/academics${qs}`} className="hover:text-[#1c7c54]">Academics</Link></li>
-              <li><Link to={`/school/${slug}/gallery${qs}`} className="hover:text-[#1c7c54]">Campus Life</Link></li>
-              <li><Link to={`/school/${slug}/contact${qs}`} className="hover:text-[#1c7c54]">Contact</Link></li>
+              {nav.map((l) => (
+                <li key={l.id}>
+                  <Link to={l.to} className="hover:text-[#1c7c54]">
+                    {l.label.charAt(0) + l.label.slice(1).toLowerCase()}
+                  </Link>
+                </li>
+              ))}
             </ul>
           </div>
 
           {/* Parent Section */}
           <div className="lg:col-span-3 space-y-3 sm:text-center">
             <h3 className="inline-block font-bold text-sm text-[#1c7c54] border-b-2 border-[#1c7c54] pb-0.5">
-              Parent Section
+              {txt(controls, 'footer_col2_title', 'Parent Section')}
             </h3>
             <ul className="space-y-2 text-neutral-700">
               {!isSample && (
-                <li><Link to="/login" className="hover:text-[#1c7c54]">Parent Login</Link></li>
+                <li><Link to="/login" className="hover:text-[#1c7c54]">{txt(controls, 'footer_login_label', 'Parent Login')}</Link></li>
               )}
-              <li><Link to={`/school/${slug}/admissions${qs}`} className="hover:text-[#1c7c54]">Admission</Link></li>
-              <li><Link to={`/school/${slug}/gallery${qs}`} className="hover:text-[#1c7c54]">Achievers &amp; Alumni</Link></li>
-              <li><Link to={`/school/${slug}/contact${qs}`} className="hover:text-[#1c7c54]">Helpdesk</Link></li>
+              <li><Link to={`/school/${slug}/admissions${qs}`} className="hover:text-[#1c7c54]">{txt(controls, 'footer_admission_label', 'Admission')}</Link></li>
+              <li><Link to={`/school/${slug}/gallery${qs}`} className="hover:text-[#1c7c54]">{txt(controls, 'footer_achievers_label', 'Achievers & Alumni')}</Link></li>
+              <li><Link to={`/school/${slug}/contact${qs}`} className="hover:text-[#1c7c54]">{txt(controls, 'footer_help_label', 'Helpdesk')}</Link></li>
             </ul>
           </div>
 
           {/* Information */}
           <div className="lg:col-span-3 space-y-3">
             <h3 className="inline-block font-bold text-sm text-[#1c7c54] border-b-2 border-[#1c7c54] pb-0.5">
-              Information
+              {txt(controls, 'footer_col3_title', 'Information')}
             </h3>
             <div className="space-y-2.5 text-neutral-700">
               {w.address && (
@@ -621,6 +665,7 @@ export default function DisEdgeThemeView({
                     <Mail className="w-4 h-4" />
                   </a>
                 )}
+                <SocialLinks w={w} style={{ borderColor: '#1c7c54', color: '#ea8f37' }} />
               </div>
             )}
           </div>
@@ -636,6 +681,7 @@ export default function DisEdgeThemeView({
           <ArrowUp className="w-4 h-4" />
         </button>
       </footer>
+      )}
     </div>
   );
 }

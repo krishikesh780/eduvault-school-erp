@@ -16,12 +16,17 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import GalleryShowcase from '../components/GalleryShowcase';
 import { resolveMediaUrl } from '../api/client';
+import { appLoginUrl } from '../lib/tenantHost';
 import { buildThemePalette } from '../lib/brandTheme';
 import { getThemeImages } from '../lib/themeImages';
+import { mapEmbedUrl } from '../lib/mapEmbed';
 import OrchidsThemeView from '../components/themes/OrchidsThemeView';
 import DisEdgeThemeView from '../components/themes/DisEdgeThemeView';
 import GoenkaThemeView from '../components/themes/GoenkaThemeView';
+import GenericThemeView from '../components/themes/GenericThemeView';
+import SocialLinks from '../components/themes/SocialLinks';
 
 const CLASSES = [
   'Nursery', 'LKG', 'UKG', 'Class I', 'Class II', 'Class III', 'Class IV', 'Class V',
@@ -50,8 +55,47 @@ export const SAMPLE_IDENTITY = {
   school_code: 'School Code: 00000',
 };
 
+// Admin "create client" live draft preview: any `pv_*` query param overrides the
+// identity fields of the rendered theme, so typed data appears on the real theme.
+function draftIdentity(site, sp) {
+  const get = (k) => (sp.get(`pv_${k}`) || '').trim();
+  const name = get('name') || site.brand_name;
+  const city = get('city') || site.city || SAMPLE_IDENTITY.city;
+  const board = (get('board') || String(site.board || 'CBSE').split('·')[0].replace(/affiliat(ed|ion)/gi, '').trim() || 'CBSE');
+  const phone = get('phone');
+  const email = get('email');
+  const address = get('address') || site.address || SAMPLE_IDENTITY.address;
+  const classes = get('classes');
+  const hours = get('hours');
+  const fb = get('fb');
+  const tagline = get('tagline');
+  const gallery = Array.isArray(site.gallery) ? site.gallery : [];
+  return {
+    ...site,
+    logo_url: '',
+    brand_name: name,
+    board,
+    city,
+    phone: phone || SAMPLE_IDENTITY.phone,
+    whatsapp: phone || SAMPLE_IDENTITY.phone,
+    email: email || SAMPLE_IDENTITY.email,
+    facebook_url: fb,
+    address,
+    school_hours: hours || site.school_hours,
+    classes_offered: classes || site.classes_offered,
+    gallery: gallery.map((g, idx) => ({
+      ...g,
+      photo_url: `/samples/students/student-${(idx % 6) + 1}.svg`,
+    })),
+    tagline: tagline || `Inspiring Excellence in Education · ${city}`,
+    hero_title: `Shaping Bright Futures at ${name}`,
+    hero_subtitle: `${board}-affiliated campus in ${city} offering smart classrooms, holistic academics, sports & online admissions for Session ${site.admission_session || '2026–27'}.`,
+    about_title: `About ${name}`,
+    about_description: `A modern co-educational campus committed to strong academic foundations, modern classrooms, dedicated mentorship, and all-round student development at ${name}.`,
+  };
+}
+
 function sampleIdentity(site) {
-  const name = SAMPLE_IDENTITY.brand_name;
   const board = String(site.board || 'CBSE')
     .split('·')[0]
     .replace(/affiliat(ed|ion)/gi, '')
@@ -74,12 +118,23 @@ function sampleIdentity(site) {
   };
 }
 
-export default function PublicSchoolWebsitePage() {
-  const { slug, section } = useParams();
+export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
+  const params = useParams();
+  const section = params.section;
+  const slug = (slugOverride || params.slug || '').toLowerCase();
   const [searchParams] = useSearchParams();
   const previewTheme = searchParams.get('preview_theme') || '';
   const previewToken = searchParams.get('preview_token') || '';
-  const activePage = ['admissions', 'academics', 'gallery', 'about', 'contact'].includes(section) ? section : 'home';
+  // `own=1` keeps the school's real data while previewing another theme
+  // (client dashboard). Without it, portfolio previews use sample identity.
+  const ownPreview = searchParams.get('own') === '1';
+  const activePage = ['admissions', 'academics', 'gallery', 'about', 'contact'].includes(section)
+    ? section
+    : ['admissions', 'academics', 'gallery', 'about', 'contact'].includes(
+        slugOverride ? window.location.pathname.split('/').filter(Boolean)[0] : ''
+      )
+      ? window.location.pathname.split('/').filter(Boolean)[0]
+      : 'home';
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -108,6 +163,8 @@ export default function PublicSchoolWebsitePage() {
 
   const [contact, setContact] = useState({ name: '', phone: '', message: '' });
   const [sendingContact, setSendingContact] = useState(false);
+  const [admInquiry, setAdmInquiry] = useState({ name: '', phone: '', message: '' });
+  const [sendingAdmInquiry, setSendingAdmInquiry] = useState(false);
 
   useEffect(() => {
     setMobileMenu(false);
@@ -165,6 +222,43 @@ export default function PublicSchoolWebsitePage() {
     }
   }
 
+  /**
+   * Admissions page form is a short enquiry: Name + Phone + Inquiry.
+   * Every submission lands in the school dashboard under Website Inquiries.
+   */
+  async function handleAdmissionInquirySubmit(e) {
+    e.preventDefault();
+    if (previewTheme) {
+      toast.info('This is a sample preview — demo enquiries are disabled.');
+      return;
+    }
+    if (!admInquiry.name.trim() || !admInquiry.phone.trim()) {
+      toast.error('Please add your name and phone number.');
+      return;
+    }
+    setSendingAdmInquiry(true);
+    try {
+      const res = await fetch(`/api/v1/public/school/${slug}/inquiry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: admInquiry.name,
+          phone: admInquiry.phone,
+          message: admInquiry.message,
+          source_page: 'admission',
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || 'Unable to send enquiry');
+      toast.success(json.message);
+      setAdmInquiry({ name: '', phone: '', message: '' });
+    } catch (err) {
+      toast.error(err.message || 'Unable to send enquiry');
+    } finally {
+      setSendingAdmInquiry(false);
+    }
+  }
+
   async function handleContactSubmit(e) {
     e.preventDefault();
     if (previewTheme) {
@@ -173,10 +267,17 @@ export default function PublicSchoolWebsitePage() {
     }
     setSendingContact(true);
     try {
+      // Track which theme/page the lead came from (same 3 fields on every theme).
+      const payload = {
+        name: contact.name,
+        phone: contact.phone,
+        message: contact.message,
+        source_page: activePage === 'contact' ? 'contact' : 'school_website',
+      };
       const res = await fetch(`/api/v1/public/school/${slug}/inquiry`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(contact),
+        body: JSON.stringify(payload),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Unable to send');
@@ -204,10 +305,15 @@ export default function PublicSchoolWebsitePage() {
     );
   }
 
-  const w = previewTheme ? sampleIdentity(data.website) : data.website;
+  const isDraftPreview = Boolean(searchParams.get('pv_name') || searchParams.get('pv_draft'));
+  const w = previewTheme && !ownPreview
+    ? (isDraftPreview ? draftIdentity(data.website, searchParams) : sampleIdentity(data.website))
+    : data.website;
   const notices = data.notices || [];
-  const pal = buildThemePalette(w.theme_color);
-  const qs = previewTheme ? `?preview_theme=${encodeURIComponent(previewTheme)}` : '';
+  const pal = buildThemePalette(w.theme_swatch || w.theme_color);
+  const qs = previewTheme
+    ? `?preview_theme=${encodeURIComponent(previewTheme)}${ownPreview ? '&own=1' : ''}`
+    : '';
 
   const navLinks = [
     { id: 'home', label: 'HOME', to: `/school/${slug}${qs}` },
@@ -218,16 +324,25 @@ export default function PublicSchoolWebsitePage() {
     { id: 'contact', label: 'CONTACT US', to: `/school/${slug}/contact${qs}` },
   ];
 
-  const galleryItems = Array.isArray(w.gallery) ? w.gallery : [];
-  const galleryCategories = ['All', ...Array.from(new Set(galleryItems.map((g) => g.category).filter(Boolean)))];
-  const filteredGallery = galleryCat === 'All' ? galleryItems : galleryItems.filter((g) => g.category === galleryCat);
+  const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
+    student_name: p.caption || `School Photo ${i + 1}`,
+    class_or_batch: '',
+    achievement: '',
+    category: 'Campus Life',
+    quote: '',
+    photo_url: p.url,
+  }));
+  const achieverItems = Array.isArray(w.gallery) ? w.gallery : [];
+  const galleryItems = [...photoCards, ...achieverItems];
+  const galleryCategories = ['All', ...Array.from(new Set(achieverItems.map((g) => g.category).filter(Boolean)))];
+  const filteredGallery = galleryCat === 'All' ? achieverItems : achieverItems.filter((g) => g.category === galleryCat);
 
   const waHref = whatsappLink(
     w.whatsapp || w.phone,
     `Hello ${w.brand_name}, I would like information about admissions for ${w.admission_session}.`,
   );
 
-  const themeKey = (w.theme_color || '').toLowerCase();
+  const themeKey = (w.theme_layout || w.theme_color || '').toLowerCase();
   const sharedThemeProps = {
     slug,
     qs,
@@ -246,8 +361,21 @@ export default function PublicSchoolWebsitePage() {
     setContact,
     handleContactSubmit,
     sendingContact,
+    admInquiry,
+    setAdmInquiry,
+    handleAdmissionInquirySubmit,
+    sendingAdmInquiry,
+    mapUrl: mapEmbedUrl(w.google_maps_url),
+    hasAdmissionForm: true,
+    hasEnquiryForm: false,
   };
 
+  // AI-designed themes carry their own layout spec + copy → data-driven renderer.
+  // Must be checked BEFORE the base-layout branches: an AI theme also stores a
+  // base layout, but its section order/palette must win.
+  if (w.theme_design && Array.isArray(w.theme_design.sections) && w.theme_design.sections.length) {
+    return <GenericThemeView {...sharedThemeProps} />;
+  }
   if (themeKey === 'crimson') {
     return <OrchidsThemeView {...sharedThemeProps} />;
   }
@@ -311,18 +439,25 @@ export default function PublicSchoolWebsitePage() {
     },
   ];
 
-  // Clean 6-photo home gallery grid
-  const homeGalleryPhotos = [
-    imgs.hero_campus,
-    imgs.classroom,
-    imgs.admissions,
-    imgs.campus_life,
-    imgs.stats_banner,
-    imgs.enquiry_banner,
-  ].map((src, i) => ({
-    src,
-    caption: ['Campus View', 'Smart Classroom', 'Student Collaboration', 'Early Learning', 'Academic Hall', 'Campus Seminar'][i],
-  }));
+  // Home gallery grid: uploaded school photos first, then theme images.
+  const uploadedPhotos = (Array.isArray(w.photos) ? w.photos : []).filter((p) => p && p.url).slice(0, 6);
+  const homeGalleryPhotos = (uploadedPhotos.length
+    ? uploadedPhotos.map((p, i) => ({
+        src: resolveMediaUrl(p.url),
+        caption: p.caption || `School Photo ${i + 1}`,
+      }))
+    : [
+        imgs.hero_campus,
+        imgs.classroom,
+        imgs.admissions,
+        imgs.campus_life,
+        imgs.stats_banner,
+        imgs.enquiry_banner,
+      ].map((src, i) => ({
+        src,
+        caption: ['Campus View', 'Smart Classroom', 'Student Collaboration', 'Early Learning', 'Academic Hall', 'Campus Seminar'][i],
+      }))
+  );
 
   const visibleNotices = showAllNotices ? notices : notices.slice(0, 3);
 
@@ -404,13 +539,13 @@ export default function PublicSchoolWebsitePage() {
               );
             })}
             {!previewTheme && (
-              <Link
-                to="/login"
+              <a
+                href={appLoginUrl()}
                 className="py-2 text-[11px] font-bold uppercase tracking-wider whitespace-nowrap border-b-2 border-transparent hover:opacity-75"
                 style={{ color: pal.s700 }}
               >
                 LOGIN
-              </Link>
+              </a>
             )}
           </nav>
 
@@ -454,9 +589,9 @@ export default function PublicSchoolWebsitePage() {
                   </Link>
                 ))}
                 {!previewTheme && (
-                  <Link to="/login" className="px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-neutral-600">
+                  <a href={appLoginUrl()} className="px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-neutral-600">
                     LOGIN
-                  </Link>
+                  </a>
                 )}
               </div>
             </div>
@@ -756,7 +891,7 @@ export default function PublicSchoolWebsitePage() {
                   Session {w.admission_session} · {w.admissions_open ? 'Admissions Open' : 'Closed'}
                 </p>
                 <h1 className="text-2xl sm:text-4xl font-black uppercase tracking-tight mt-1">
-                  Online Admission Form
+                  Admission Enquiry
                 </h1>
                 {w.classes_offered && (
                   <p className="text-xs sm:text-sm text-white/85 mt-2">{w.classes_offered}</p>
@@ -765,82 +900,52 @@ export default function PublicSchoolWebsitePage() {
             </div>
 
             <section className="max-w-4xl mx-auto px-5 py-12 space-y-6">
-              {submittedRef && (
-                <div className="bg-emerald-50 border border-emerald-200 p-5 flex items-start gap-3">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-sm font-bold text-emerald-900">Application Submitted · Ref: {submittedRef}</p>
-                    <p className="text-xs text-emerald-800 mt-0.5">Our admissions office will contact you shortly.</p>
-                  </div>
-                </div>
-              )}
-
               {w.admissions_open ? (
-                <form onSubmit={handleAdmissionSubmit} className="bg-white border border-neutral-200 p-6 sm:p-8 space-y-5">
-                  <h2 className="text-base font-extrabold uppercase tracking-wide text-neutral-800">
-                    Student &amp; Parent Information
-                  </h2>
+                <form onSubmit={handleAdmissionInquirySubmit} className="bg-white border border-neutral-200 p-6 sm:p-8 space-y-5">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Student Full Name *</label>
-                      <input required value={admForm.student_name} onChange={(e) => setAdmForm({ ...admForm, student_name: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none focus:border-neutral-600" />
+                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Your Name *</label>
+                      <input
+                        required
+                        value={admInquiry.name}
+                        onChange={(e) => setAdmInquiry({ ...admInquiry, name: e.target.value })}
+                        className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none"
+                      />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Applying for Class *</label>
-                      <select value={admForm.applying_class} onChange={(e) => setAdmForm({ ...admForm, applying_class: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 bg-white focus:outline-none">
-                        {CLASSES.map((c) => <option key={c}>{c}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Date of Birth</label>
-                      <input type="date" value={admForm.dob} onChange={(e) => setAdmForm({ ...admForm, dob: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Gender</label>
-                      <select value={admForm.gender} onChange={(e) => setAdmForm({ ...admForm, gender: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 bg-white focus:outline-none">
-                        <option>Male</option>
-                        <option>Female</option>
-                        <option>Other</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Parent / Guardian Name *</label>
-                      <input required value={admForm.parent_name} onChange={(e) => setAdmForm({ ...admForm, parent_name: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Mobile / WhatsApp *</label>
-                      <input required value={admForm.phone} onChange={(e) => setAdmForm({ ...admForm, phone: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Email Address</label>
-                      <input type="email" value={admForm.email} onChange={(e) => setAdmForm({ ...admForm, email: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Previous School</label>
-                      <input value={admForm.previous_school} onChange={(e) => setAdmForm({ ...admForm, previous_school: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none" />
+                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Phone / Mobile Number *</label>
+                      <input
+                        required
+                        type="tel"
+                        value={admInquiry.phone}
+                        onChange={(e) => setAdmInquiry({ ...admInquiry, phone: e.target.value })}
+                        className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none"
+                      />
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Residential Address</label>
-                    <input value={admForm.address} onChange={(e) => setAdmForm({ ...admForm, address: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Notes</label>
-                    <textarea rows={2} value={admForm.notes} onChange={(e) => setAdmForm({ ...admForm, notes: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none" />
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Your Inquiry</label>
+                    <textarea
+                      rows={4}
+                      value={admInquiry.message}
+                      onChange={(e) => setAdmInquiry({ ...admInquiry, message: e.target.value })}
+                      placeholder="Class, session, fee structure or anything you want to ask…"
+                      className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none"
+                    />
                   </div>
                   <button
                     type="submit"
-                    disabled={submittingAdm}
+                    disabled={sendingAdmInquiry}
                     className="inline-flex items-center gap-2 px-7 py-3 text-white text-xs font-extrabold uppercase tracking-wider disabled:opacity-50"
                     style={{ backgroundColor: pal.s600 }}
                   >
                     <Send className="w-4 h-4" />
-                    {submittingAdm ? 'Submitting...' : 'Submit Application'}
+                    {sendingAdmInquiry ? 'Submitting...' : 'Submit Inquiry'}
                   </button>
                 </form>
               ) : (
                 <div className="border border-neutral-200 p-8 text-center text-sm text-neutral-600">
-                  Online admissions are currently closed. Please contact <strong>{w.phone}</strong>.
+                  Online admissions are currently closed. {w.phone && <strong>{w.phone}</strong>}
                 </div>
               )}
             </section>
@@ -883,6 +988,16 @@ export default function PublicSchoolWebsitePage() {
             </div>
 
             <section className="max-w-6xl mx-auto px-5 py-12 space-y-8">
+              <GalleryShowcase
+                photos={w.photos}
+                videos={w.videos}
+                pal={pal}
+                accent={pal.s400}
+                brand={w.brand_name}
+                heading="Campus Photo Gallery"
+                videoHeading="Campus Video Gallery"
+              />
+
               {galleryCategories.length > 1 && (
                 <div className="flex flex-wrap items-center gap-2">
                   {galleryCategories.map((cat) => {
@@ -973,10 +1088,10 @@ export default function PublicSchoolWebsitePage() {
                 <h1 className="text-2xl sm:text-4xl font-black uppercase tracking-tight">Contact Us</h1>
               </div>
             </div>
-            <section className="max-w-5xl mx-auto px-5 py-14 grid grid-cols-1 lg:grid-cols-12 gap-8">
-              <div className="lg:col-span-5 border border-neutral-200 p-6 space-y-4">
+            <section className="max-w-5xl mx-auto px-5 py-14 space-y-8">
+              <div className="border border-neutral-200 p-6 space-y-4">
                 <h2 className="text-sm font-extrabold uppercase tracking-wider text-neutral-900">Campus Office</h2>
-                <div className="space-y-3 text-xs text-neutral-600">
+                <div className="space-y-3 text-sm text-neutral-600">
                   {w.address && (
                     <p className="flex items-start gap-2.5">
                       <MapPin className="w-4 h-4 shrink-0 mt-0.5" style={{ color: pal.s600 }} />
@@ -986,8 +1101,8 @@ export default function PublicSchoolWebsitePage() {
                       </span>
                     </p>
                   )}
-                  {w.phone && <p className="flex items-center gap-2.5"><Phone className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <span>{w.phone}</span></p>}
-                  {w.email && <p className="flex items-center gap-2.5"><Mail className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <span>{w.email}</span></p>}
+                  {w.phone && <p className="flex items-center gap-2.5"><Phone className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <a href={`tel:${w.phone}`} className="hover:underline">{w.phone}</a></p>}
+                  {w.email && <p className="flex items-center gap-2.5"><Mail className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <a href={`mailto:${w.email}`} className="hover:underline">{w.email}</a></p>}
                   {w.school_hours && <p className="flex items-center gap-2.5"><Clock className="w-4 h-4 shrink-0" style={{ color: pal.s600 }} /> <span>{w.school_hours}</span></p>}
                 </div>
                 {waHref && (
@@ -995,7 +1110,7 @@ export default function PublicSchoolWebsitePage() {
                     href={waHref}
                     target="_blank"
                     rel="noreferrer"
-                    className="w-full py-2.5 text-white text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2"
+                    className="inline-flex px-5 py-2.5 text-white text-xs font-bold uppercase tracking-wider items-center justify-center gap-2"
                     style={{ backgroundColor: pal.s600 }}
                   >
                     <MessageCircle className="w-4 h-4" /> WhatsApp Desk
@@ -1003,31 +1118,18 @@ export default function PublicSchoolWebsitePage() {
                 )}
               </div>
 
-              <form onSubmit={handleContactSubmit} className="lg:col-span-7 border border-neutral-200 p-6 space-y-4">
-                <h2 className="text-sm font-extrabold uppercase tracking-wider text-neutral-900">Send an Enquiry</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Your Name *</label>
-                    <input required value={contact.name} onChange={(e) => setContact({ ...contact, name: e.target.value })} className="w-full px-3 py-2 text-sm border border-neutral-300 focus:outline-none" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Phone Number *</label>
-                    <input required value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} className="w-full px-3 py-2 text-sm border border-neutral-300 focus:outline-none" />
-                  </div>
+              {mapEmbedUrl(w.google_maps_url) && (
+                <div className="border border-neutral-200 overflow-hidden">
+                  <iframe
+                    title={`${w.brand_name} location map`}
+                    src={mapEmbedUrl(w.google_maps_url)}
+                    className="w-full h-[360px]"
+                    loading="lazy"
+                    referrerPolicy="no-referrer-when-downgrade"
+                    allowFullScreen
+                  />
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-neutral-600 mb-1">Message</label>
-                  <textarea rows={3} value={contact.message} onChange={(e) => setContact({ ...contact, message: e.target.value })} className="w-full px-3 py-2 text-sm border border-neutral-300 focus:outline-none" />
-                </div>
-                <button
-                  type="submit"
-                  disabled={sendingContact}
-                  className="px-6 py-2.5 text-white text-xs font-extrabold uppercase tracking-wider"
-                  style={{ backgroundColor: pal.s600 }}
-                >
-                  {sendingContact ? 'Sending...' : 'Send Message'}
-                </button>
-              </form>
+              )}
             </section>
           </>
         )}
@@ -1116,6 +1218,7 @@ export default function PublicSchoolWebsitePage() {
                 >
                   <MessageCircle className="w-4 h-4" />
                 </a>
+                <SocialLinks w={w} className="ml-2" style={{ borderColor: pal.s600, color: pal.s600 }} />
               </div>
             )}
           </div>

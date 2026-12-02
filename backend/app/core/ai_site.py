@@ -296,3 +296,128 @@ async def rewrite_section(
         return match.group(1).strip()[:900]
 
     return text.strip().strip('"').strip()[:900]
+
+
+# ================= AI THEME DESIGNER (category → layout + colours + copy) =================
+
+THEME_SYSTEM_PROMPT = (
+    "You are a senior product designer and brand strategist for Indian schools and coaching "
+    "institutes. You design complete website themes: section layout, colour tokens, typography "
+    "pairing and publish-ready copy. Colours must be accessible (WCAG AA contrast on white). "
+    "Reply with valid JSON only."
+)
+
+CATEGORY_PRESETS: Dict[str, Dict[str, str]] = {
+    "school": {
+        "label": "K-12 School",
+        "audience": "parents of nursery to class XII students",
+        "sections": "hero, trust-stats, about, programmes, admissions, gallery, testimonials, faq, contact",
+        "tone": "warm, trustworthy, achievement-led",
+        "sample_brand": "Your School Name",
+    },
+    "coaching": {
+        "label": "Coaching / Test Prep",
+        "audience": "students and parents preparing for JEE, NEET, CUET, board exams",
+        "sections": "hero, result-stats, toppers, courses, faculty, demo-class, testimonials, faq, contact",
+        "tone": "high-energy, result-focused, aspirational",
+        "sample_brand": "Your Coaching Institute",
+    },
+}
+
+THEME_SCHEMA_HINT = """{
+  "label": "<Theme N · a fresh, category-appropriate design name you invent>",
+  "tag": "<Theme N · short category tag>",
+  "category": "<one of: school, coaching>",
+  "design": {
+    "layout": "<one of: emerald, crimson, royal, indigo>",
+    "hero_style": "<one of: split, full-image, gradient, minimal>",
+    "nav_style": "<one of: topbar, pill, centered>",
+    "card_style": "<one of: soft, sharp, glass>",
+    "density": "<one of: airy, balanced, compact>",
+    "font_pair": "<one of: modern, classic, editorial, geometric>",
+    "radius": "<integer 6-28>",
+    "sections": ["<ordered section ids, allowed: hero, trust-stats, about, programmes, gallery, testimonials, faq, contact, admissions, results>"]
+  },
+  "colors": {"primary": "<#hex you design>", "accent": "<#hex you design>", "surface": "<#hex>", "ink": "<#hex>"},
+  "content": {
+    "brand_name": "<brand name — use the one provided, else a plausible placeholder>",
+    "tagline": "<max 12 words, unique to this brand>",
+    "hero_title": "<max 14 words, unique>",
+    "hero_subtitle": "<2 sentences>",
+    "primary_cta": "<category-appropriate CTA>",
+    "secondary_cta": "<category-appropriate CTA>",
+    "nav": ["<5-6 nav labels matching the sections>"],
+    "about_title": "<heading>",
+    "about": "<2-3 sentences>",
+    "section_titles": {"programmes": "<heading>", "gallery": "<heading>", "faq": "<heading>"},
+    "stats": [{"value": "<e.g. 98%>", "label": "<metric name>"}],
+    "programmes": [{"title": "<offering>", "description": "<1 sentence>", "meta": "<eligibility / duration / batch>"}],
+    "highlights": ["<4-6 short trust points, max 8 words each>"],
+    "faqs": [{"question": "<real buyer question>", "answer": "<1-2 sentences>"}],
+    "contact": {"phone": "+91 90000 00000", "email": "info@example.in", "address": "<city, state>"},
+    "footer_note": "<1 short line>"
+  }
+}"""
+
+
+def theme_prompt(
+    category: str,
+    brand_name: str = "",
+    notes: str = "",
+    language: str = "English",
+    base_layout: str = "",
+) -> str:
+    preset = CATEGORY_PRESETS.get((category or "").strip().lower(), CATEGORY_PRESETS["school"])
+    layout_hint = (
+        f"Use the '{base_layout}' base layout skeleton."
+        if base_layout
+        else "Choose the base layout that best fits this industry (emerald, crimson, royal or indigo)."
+    )
+    return (
+        f"Design a complete premium website theme for a {preset['label']} in India.\n"
+        f"Target audience: {preset['audience']}.\n"
+        f"Recommended section set: {preset['sections']}.\n"
+        f"Tone of voice: {preset['tone']}.\n"
+        f"Write all copy in {language}.\n"
+        f"{layout_hint}\n"
+        f"Brand / institute name: {brand_name or preset['sample_brand']}.\n"
+        f"Extra brief: {notes or 'none'}.\n\n"
+        "Design rules:\n"
+        "- Colours must be industry-appropriate, premium and readable (primary dark enough for white text).\n"
+        "- radius between 6 and 28.\n"
+        "- sections: ordered array using these allowed ids only: hero, trust-stats, about, programmes, "
+        "gallery, testimonials, faq, contact, admissions, results.\n"
+        "- 3 to 4 programmes/courses, 3 to 4 stats, 4 to 6 highlights, 3 faqs.\n"
+        "- Never invent real phone numbers of existing institutions; use placeholder demo values.\n\n"
+        f"Return JSON exactly in this shape:\n{THEME_SCHEMA_HINT}"
+    )
+
+
+async def generate_theme_design(
+    api_key: str,
+    base_url: Optional[str],
+    model: Optional[str],
+    category: str,
+    brand_name: str = "",
+    notes: str = "",
+    language: str = "English",
+    base_layout: str = "",
+) -> Dict[str, Any]:
+    if not api_key:
+        raise RuntimeError("AI API key is not configured.")
+    resolved_model = (model or "").strip() or "gpt-4o-mini"
+    raw = await call_ai(
+        api_key,
+        base_url or "https://api.openai.com/v1",
+        resolved_model,
+        theme_prompt(category, brand_name, notes, language, base_layout),
+        timeout=150.0,
+        max_tokens=4000,
+    )
+    data = _extract_json(raw)
+    if not data:
+        raise RuntimeError(
+            f"AI theme design could not be parsed as JSON. Try another model. (chars={len(raw)})"
+        )
+    return data
+

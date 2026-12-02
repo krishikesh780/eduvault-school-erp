@@ -1,15 +1,15 @@
 export const PRESET_THEME_HEX = {
-  emerald: '#00703c',  // Sample 1 · Classic Campus Green
-  crimson: '#9b0c29',  // Sample 2 · Orchids International Crimson
-  royal: '#0d2d52',    // Sample 3 · DIS Edge Deep Navy & Amber
-  indigo: '#0b3c63',   // Sample 4 · GD Goenka Navy & Crimson
+  emerald: '#00703c',  // Theme 1 · Classic Campus Green
+  crimson: '#9b0c29',  // Theme 2 · Orchids International Crimson
+  royal: '#0d2d52',    // Theme 3 · DIS Edge Deep Navy & Amber
+  indigo: '#0b3c63',   // Theme 4 · GD Goenka Navy & Crimson
 };
 
 export const SCHOOL_THEME_PRESETS = [
   {
     id: 'emerald',
-    name: 'Sample 1',
-    tag: 'Sample 1 · CBSE',
+    name: 'Theme 1',
+    tag: 'Theme 1 · CBSE',
     desc: 'Clean white & heritage green layout with announcement ticker, full-width campus slider, academics showcase & admissions banner.',
     image: '/samples/school-emerald.png',
     swatch: '#00703c',
@@ -17,8 +17,8 @@ export const SCHOOL_THEME_PRESETS = [
   },
   {
     id: 'crimson',
-    name: 'Sample 2',
-    tag: 'Sample 2 · ICSE',
+    name: 'Theme 2',
+    tag: 'Theme 2 · ICSE',
     desc: 'Bold crimson & black international school layout with hero admission form, interactive lab cards, parent reviews & FAQ accordion.',
     image: '/samples/school-crimson.png',
     swatch: '#9b0c29',
@@ -26,8 +26,8 @@ export const SCHOOL_THEME_PRESETS = [
   },
   {
     id: 'royal',
-    name: 'Sample 3',
-    tag: 'Sample 3 · CBSE',
+    name: 'Theme 3',
+    tag: 'Theme 3 · CBSE',
     desc: 'Deep navy portal bar, warm amber Campus Life showcase, serif institutional header & clean white footer.',
     image: '/samples/school-royal.png',
     swatch: '#0d2d52',
@@ -35,8 +35,8 @@ export const SCHOOL_THEME_PRESETS = [
   },
   {
     id: 'indigo',
-    name: 'Sample 4',
-    tag: 'Sample 4 · IB',
+    name: 'Theme 4',
+    tag: 'Theme 4 · IB',
     desc: 'Prussian navy & crimson campus portal with hero enquiry form, Principal & Vision/Mission grid, circulars, achievers & FAQ.',
     image: '/samples/school-indigo.png',
     swatch: '#0b3c63',

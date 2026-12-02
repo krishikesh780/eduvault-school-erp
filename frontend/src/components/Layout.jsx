@@ -1,21 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  BellRing,
   Building2,
-  ClipboardList,
   ExternalLink,
-  Globe,
   GraduationCap,
   HelpCircle,
-  IndianRupee,
   LayoutDashboard,
   LogOut,
+  Menu,
   Monitor,
+  Palette,
   Settings,
   Sparkles,
+  X,
 } from 'lucide-react';
-import { fetchMyFeatures } from '../lib/featureAccess';
+import { fetchMyFeatures, readCachedFeatures } from '../lib/featureAccess';
+import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import {
   applyDashboardTheme,
@@ -32,6 +32,7 @@ export default function Layout({ children }) {
   const isAdmin = school?.role === 'super_admin';
 
   const [platformTheme, setPlatformTheme] = useState(() => getCachedPlatformTheme());
+  const [navOpen, setNavOpen] = useState(false);
 
   // Apply the platform theme instantly (no flash), then verify against the CMS setting.
   useEffect(() => {
@@ -60,22 +61,49 @@ export default function Layout({ children }) {
     };
   }, [school?.id]);
 
+  // School's own public website (sidebar "View Your Site" shortcut).
+  const [siteUrl, setSiteUrl] = useState('');
+  useEffect(() => {
+    if (!school?.id || isAdmin) {
+      setSiteUrl('');
+      return undefined;
+    }
+    let alive = true;
+    apiFetch('/website/me')
+      .then((w) => {
+        if (!alive || !w?.exists || !w?.slug) return;
+        setSiteUrl(`/school/${w.slug}`);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [school?.id, isAdmin]);
+
   const isOwner = school?.account_type !== 'team' && school?.account_type !== 'staff';
   const adminPerms = school?.permissions || {};
   const canSee = (perm) => isOwner || Boolean(adminPerms[perm]);
 
   // Sidebar is driven by the Super Admin Feature Control registry (/features/my).
   const [featureModules, setFeatureModules] = useState(null);
+  const [navReady, setNavReady] = useState(false);
 
   useEffect(() => {
     if (!school?.id || isAdmin) {
       setFeatureModules(null);
+      setNavReady(true);
       return undefined;
     }
     let alive = true;
+    // Paint the last confirmed module list immediately — never guess.
+    const cached = readCachedFeatures(school.id);
+    setFeatureModules(cached);
+    setNavReady(Boolean(cached));
     const sync = () => {
-      fetchMyFeatures(true).then((mods) => {
-        if (alive) setFeatureModules(mods);
+      fetchMyFeatures(true, school.id).then((mods) => {
+        if (!alive) return;
+        if (mods) setFeatureModules(mods);
+        setNavReady(true);
       });
     };
     sync();
@@ -86,24 +114,24 @@ export default function Layout({ children }) {
     };
   }, [school?.id, isAdmin]);
 
+  // Error-state escape hatch only (features unreachable AND nothing cached).
   const fallbackSchoolNav = [
     { to: '/dashboard', label: 'Overview', icon: LayoutDashboard, perm: null, tour: 'nav-overview' },
-    { to: '/admissions', label: 'Admissions', icon: ClipboardList, perm: 'manage_students', tour: 'nav-admissions' },
-    { to: '/fees', label: 'Fee Management', icon: IndianRupee, perm: 'manage_fees', tour: 'nav-fees' },
-    { to: '/automation', label: 'Fee Automation', icon: BellRing, perm: 'manage_fees', tour: 'nav-automation' },
-    { to: '/ai-website-builder', label: 'School Website', icon: Globe, perm: 'manage_website', tour: 'nav-website' },
   ];
 
-  const schoolNav = (featureModules && featureModules.length
-    ? featureModules.map((m) => ({
-        to: m.path || `/module/${m.module_key}`,
-        label: m.label,
-        icon: resolveFeatureIcon(m.icon),
-        perm: m.permission || null,
-        tour: `nav-${m.module_key}`,
-        group: m.group_label,
-      }))
-    : fallbackSchoolNav
+  const schoolNav = (
+    !isAdmin && !navReady
+      ? []
+      : featureModules
+        ? featureModules.map((m) => ({
+            to: m.path || `/module/${m.module_key}`,
+            label: m.label,
+            icon: resolveFeatureIcon(m.icon),
+            perm: m.permission || null,
+            tour: `nav-${m.module_key}`,
+            group: m.group_label,
+          }))
+        : fallbackSchoolNav
   ).filter((item) => isOwner || !item.perm || canSee(item.perm));
 
   const navItems = isAdmin
@@ -111,6 +139,7 @@ export default function Layout({ children }) {
         ...(canSee('manage_saas_website') ? [{ to: '/admin/saas-website', label: 'My Website', icon: Monitor }] : []),
         ...(canSee('manage_schools') ? [{ to: '/admin/clients', label: 'Clients', icon: Building2, tour: 'nav-clients' }] : []),
         ...(canSee('manage_schools') ? [{ to: '/admin/ai-studio', label: 'AI Studio', icon: Sparkles }] : []),
+        ...(canSee('manage_schools') ? [{ to: '/admin/themes', label: 'Website Themes', icon: Palette }] : []),
         { to: '/admin/settings', label: 'Team & Settings', icon: Settings },
       ]
     : [
@@ -126,12 +155,21 @@ export default function Layout({ children }) {
 
   return (
     <div className={`min-h-screen flex ${isAdmin ? 'bg-[#FFFDF9] text-[#1D2B4F]' : 'bg-slate-50'}`}>
+      {navOpen && (
+        <button
+          type="button"
+          aria-label="Close menu"
+          onClick={() => setNavOpen(false)}
+          className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm lg:hidden"
+        />
+      )}
+
       <aside
-        className={`w-60 h-screen sticky top-0 text-slate-100 flex flex-col shrink-0 border-r ${
+        className={`w-64 h-screen fixed lg:sticky top-0 left-0 z-50 text-slate-100 flex flex-col shrink-0 border-r transition-transform duration-200 ${
           isAdmin
             ? 'bg-[#131E3A] border-white/10'
-            : 'w-64 bg-slate-950 border-slate-800/80'
-        }`}
+            : 'bg-slate-950 border-slate-800/80'
+        } ${navOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         <div
           className={`px-4 py-4 border-b flex items-center gap-2.5 ${
@@ -163,6 +201,14 @@ export default function Layout({ children }) {
                   : 'School Portal'}
             </div>
           </div>
+          <button
+            type="button"
+            aria-label="Close menu"
+            onClick={() => setNavOpen(false)}
+            className="ml-auto p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 lg:hidden"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         {!isAdmin && (
@@ -178,6 +224,13 @@ export default function Layout({ children }) {
         )}
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {!isAdmin && !navReady && (
+            <div className="space-y-1.5 px-1 pt-1">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-9 rounded-xl bg-slate-800/60 animate-pulse" />
+              ))}
+            </div>
+          )}
           {navItems.map(({ to, label, icon: Icon, tour }, idx) => {
             const prevGroup = idx > 0 ? navItems[idx - 1].group : null;
             const showGroup = !isAdmin && navItems[idx].group && navItems[idx].group !== prevGroup;
@@ -191,6 +244,7 @@ export default function Layout({ children }) {
                 <NavLink
                   to={to}
                   data-tour={tour || undefined}
+                  onClick={() => setNavOpen(false)}
                   className={({ isActive }) =>
                     `flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${
                       isActive
@@ -222,6 +276,21 @@ export default function Layout({ children }) {
         </nav>
 
         <div className={`p-3 border-t ${isAdmin ? 'border-white/10' : 'border-slate-800'} space-y-1.5`}>
+          {siteUrl && (
+            <a
+              href={siteUrl}
+              target="_blank"
+              rel="noreferrer"
+              className={`w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition ${
+                isAdmin
+                  ? 'bg-white/5 text-[#FBBF24] hover:bg-white/10'
+                  : 'bg-white/5 text-brand-200 hover:bg-white/10'
+              }`}
+            >
+              <ExternalLink className="w-4 h-4" />
+              View Your Site
+            </a>
+          )}
           <button
             type="button"
             onClick={() => window.dispatchEvent(new Event('eduvault:start-tour'))}
@@ -257,6 +326,14 @@ export default function Layout({ children }) {
               : 'bg-white/90 border-slate-200'
           }`}
         >
+          <button
+            type="button"
+            aria-label="Open menu"
+            onClick={() => setNavOpen(true)}
+            className="lg:hidden -ml-1 p-2 rounded-lg text-slate-600 hover:bg-slate-100 shrink-0"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
           <div className="min-w-0">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 truncate">
               {isAdmin ? 'Platform Console' : 'School Workspace'}
@@ -269,23 +346,19 @@ export default function Layout({ children }) {
           {showAiPill && (
           <NavLink
             to={isAdmin ? '/admin/ai-studio' : '/ai-website-builder'}
-            title={isAdmin ? 'AI website builder control' : 'Build and manage your school website'}
+            title={isAdmin ? 'AI website builder control' : 'Pick a theme, build your school website in 1 click'}
             className={({ isActive }) =>
-              `group relative inline-flex items-center gap-1.5 pl-3 pr-3.5 py-2 rounded-full text-[11px] sm:text-xs font-black text-white shadow-md transition-transform hover:-translate-y-0.5 shrink-0 ${
+              `group relative inline-flex items-center gap-2 pl-3 pr-3.5 py-2 rounded-full text-[11px] sm:text-xs font-black text-white shadow-md transition-all hover:-translate-y-0.5 shrink-0 ${
                 isActive
                   ? 'bg-gradient-to-r from-[#111C3A] to-[#7C2D12] ring-2 ring-amber-300'
                   : 'bg-gradient-to-r from-[#EE6330] via-[#F59E0B] to-[#EE6330]'
               }`
             }
           >
-            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-white/20">
-              <Sparkles className="w-3 h-3" />
-            </span>
-            <span className="whitespace-nowrap">
-              <span className="hidden sm:inline">Website Builder by AI · </span>1 Click
-            </span>
-            <span className="absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full bg-[#111C3A] text-[8px] font-black uppercase tracking-wider text-amber-300 ring-1 ring-white/40">
-              AI
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span className="whitespace-nowrap">AI Website Builder</span>
+            <span className="hidden sm:inline-flex items-center rounded-full bg-white/25 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide">
+              1 Click
             </span>
           </NavLink>
           )}

@@ -35,3 +35,7 @@ hosting-public/assets/
 # Misc
 .DS_Store
 Thumbs.db
+
+# Local scratch/debug files
+backend/_*.py
+!backend/__init__.py

@@ -1,3 +1,5 @@
+import GalleryShowcase from '../GalleryShowcase';
+import { getThemeControls, plainGallery, sectionOn, sectionTitle, themeNav, txt, visibleGallery } from '../../lib/themeControls';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -50,6 +52,11 @@ export default function GoenkaThemeView({
   setContact,
   handleContactSubmit,
   sendingContact,
+  admInquiry,
+  setAdmInquiry,
+  handleAdmissionInquirySubmit,
+  sendingAdmInquiry,
+  mapUrl,
 }) {
   const [mobileMenu, setMobileMenu] = useState(false);
   const imgs = getThemeImages(w);
@@ -61,43 +68,37 @@ export default function GoenkaThemeView({
   const [openFaqRight, setOpenFaqRight] = useState(0);
   const [galleryCat, setGalleryCat] = useState('All');
 
-  // Hero Live Enquiry Form
-  const [enquiry, setEnquiry] = useState({
-    parent_name: '',
-    student_name: '',
-    email: '',
-    phone: '',
-    applying_class: 'Class I',
-    city: w.city || '',
-  });
+  // Hero enquiry card (Name + Phone + Inquiry) — same lead flow as every theme.
   const [sendingEnq, setSendingEnq] = useState(false);
-  const [enqRef, setEnqRef] = useState('');
+  const [enqDone, setEnqDone] = useState(false);
 
   async function submitHeroEnquiry(e) {
     e.preventDefault();
+    if (isSample) {
+      toast.info('This is a sample preview — demo enquiries are disabled.');
+      return;
+    }
+    if (!admInquiry?.name?.trim() || !admInquiry?.phone?.trim()) {
+      toast.error('Please add your name and phone number.');
+      return;
+    }
     setSendingEnq(true);
     try {
-      const res = await fetch(`/api/v1/public/school/${slug}/admission`, {
+      const res = await fetch(`/api/v1/public/school/${slug}/inquiry`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          student_name: enquiry.student_name,
-          parent_name: enquiry.parent_name,
-          email: enquiry.email,
-          phone: enquiry.phone,
-          applying_class: enquiry.applying_class,
-          gender: 'Male',
-          dob: '',
-          previous_school: '',
-          address: enquiry.city,
-          notes: 'Hero Enquiry Form',
+          name: admInquiry.name,
+          phone: admInquiry.phone,
+          message: admInquiry.message,
+          source_page: 'admission',
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Submission failed');
-      setEnqRef(json.application_no);
       toast.success(json.message);
-      setEnquiry({ parent_name: '', student_name: '', email: '', phone: '', applying_class: 'Class I', city: w.city || '' });
+      setAdmInquiry({ name: '', phone: '', message: '' });
+      setEnqDone(true);
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -114,9 +115,23 @@ export default function GoenkaThemeView({
     { id: 'contact', label: 'CONTACT US', to: `/school/${slug}/contact${qs}` },
   ];
 
-  const galleryItems = Array.isArray(w.gallery) ? w.gallery : [];
-  const galleryCategories = ['All', ...Array.from(new Set(galleryItems.map((g) => g.category).filter(Boolean)))];
-  const filteredGallery = galleryCat === 'All' ? galleryItems : galleryItems.filter((g) => g.category === galleryCat);
+  // Super Admin → Client Control → Content
+  const controls = getThemeControls(w);
+  const nav = themeNav(controls, navLinks, Object.fromEntries(navLinks.map((l) => [l.id, l.to])));
+  const isPlainGallery = plainGallery(controls);
+
+  const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
+    student_name: p.caption || `School Photo ${i + 1}`,
+    class_or_batch: '',
+    achievement: '',
+    category: 'Campus Life',
+    quote: '',
+    photo_url: p.url,
+  }));
+  const achieverItems = visibleGallery(controls, Array.isArray(w.gallery) ? w.gallery : []);
+  const galleryItems = [...photoCards, ...achieverItems];
+  const galleryCategories = ['All', ...Array.from(new Set(achieverItems.map((g) => g.category).filter(Boolean)))];
+  const filteredGallery = galleryCat === 'All' ? achieverItems : achieverItems.filter((g) => g.category === galleryCat);
 
   const topAchiever = galleryItems[0] || null;
   const achieverHighlights = galleryItems.slice(0, 4);
@@ -143,7 +158,7 @@ export default function GoenkaThemeView({
   const faqsLeft = [
     {
       q: `What curriculum does ${w.brand_name} follow?`,
-      a: `${w.brand_name} follows the ${w.board || 'CBSE'} curriculum for ${w.classes_offered || 'Nursery to Class XII'}, blending strong academics with co-curricular growth.`,
+      a: `${w.brand_name} follows the ${w.board || txt(controls, 'board_label_fallback', 'CBSE')} curriculum for ${w.classes_offered || 'Nursery to Class XII'}, blending strong academics with co-curricular growth.`,
     },
     {
       q: `Does ${w.brand_name} offer transport facilities?`,
@@ -185,6 +200,7 @@ export default function GoenkaThemeView({
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-800 relative">
       {/* 1. Deep Prussian Navy Top Info Bar */}
+      {sectionOn(controls, 'header_bar') && (
       <div style={{ backgroundColor: pal.s600 }} className="text-white text-[11px] py-2">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-4">
@@ -215,6 +231,7 @@ export default function GoenkaThemeView({
           </div>
         </div>
       </div>
+      )}
 
       {/* 2. White Sticky Navbar with Signature Navy Crest Block */}
       <header className="sticky top-0 z-40 bg-white border-b border-neutral-200 shadow-sm">
@@ -243,7 +260,7 @@ export default function GoenkaThemeView({
           </Link>
 
           <nav className="hidden lg:flex items-center gap-5">
-            {navLinks.map((l) => {
+            {nav.map((l) => {
               const active = activePage === l.id;
               return (
                 <Link
@@ -289,7 +306,7 @@ export default function GoenkaThemeView({
                 </button>
               </div>
               <div className="flex flex-col space-y-1">
-                {navLinks.map((l) => (
+                {nav.map((l) => (
                   <Link key={l.id} to={l.to} onClick={() => setMobileMenu(false)} className="px-3 py-2 text-xs font-bold uppercase text-neutral-700">
                     {l.label}
                   </Link>
@@ -318,6 +335,7 @@ export default function GoenkaThemeView({
         {activePage === 'home' && (
           <>
             {/* 1. HERO CAMPUS SLIDER + FLOATING "ENQUIRY NOW" CARD (Screenshot 1) */}
+            {sectionOn(controls, 'hero') && (
             <section className="relative w-full min-h-[470px] lg:min-h-[520px] bg-neutral-900 overflow-hidden flex items-center">
               <img
                 src={HERO_SLIDES[heroIdx % HERO_SLIDES.length]}
@@ -345,7 +363,7 @@ export default function GoenkaThemeView({
 
               <div className="relative z-10 max-w-7xl mx-auto w-full px-5 sm:px-14 py-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
                 <div className="lg:col-span-7 text-white space-y-3">
-                  <p className="text-xl sm:text-3xl font-extrabold uppercase tracking-tight">WELCOME TO</p>
+                  <p className="text-xl sm:text-3xl font-extrabold uppercase tracking-tight">{txt(controls, 'welcome_kicker', 'WELCOME TO')}</p>
                   <h1 className="text-3xl sm:text-5xl font-black uppercase leading-tight tracking-tight text-[#ef4444] drop-shadow">
                     {w.brand_name}
                   </h1>
@@ -363,69 +381,48 @@ export default function GoenkaThemeView({
                 <div className="lg:col-span-5">
                   <div className="bg-white shadow-2xl overflow-hidden max-w-md ml-auto">
                     <div className="py-3 px-5 text-center text-white font-bold text-sm" style={{ backgroundColor: pal.s600 }}>
-                      Enquiry Now
+                      {txt(controls, 'enquiry_form_title', 'Enquiry Now')}
                     </div>
                     <div className="p-5">
-                      {enqRef ? (
+                      {enqDone ? (
                         <div className="bg-emerald-50 border border-emerald-200 p-4 space-y-1.5 text-center">
                           <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto" />
-                          <p className="text-xs font-bold text-emerald-900">Enquiry Submitted · {enqRef}</p>
-                          <button type="button" onClick={() => setEnqRef('')} className="text-[11px] font-bold underline text-[#0b3c63]">
-                            New Enquiry
+                          <p className="text-xs font-bold text-emerald-900">{txt(controls, 'adm_success_title', 'Enquiry Submitted')}</p>
+                          <button type="button" onClick={() => setEnqDone(false)} className="text-[11px] font-bold underline text-[#0b3c63]">
+                            {txt(controls, 'btn_submit_another', 'New Enquiry')}
                           </button>
                         </div>
                       ) : (
                         <form onSubmit={submitHeroEnquiry} className="space-y-3">
                           <input
                             required
-                            placeholder="Parent's Name *"
-                            value={enquiry.parent_name}
-                            onChange={(e) => setEnquiry({ ...enquiry, parent_name: e.target.value })}
+                            placeholder={txt(controls, 'form_name', 'Your Name *')}
+                            value={admInquiry?.name || ''}
+                            onChange={(e) => setAdmInquiry?.({ ...admInquiry, name: e.target.value })}
                             className="w-full px-3 py-2 text-xs border border-neutral-200 focus:outline-none focus:border-[#0b3c63]"
                           />
                           <input
                             required
-                            placeholder="Student's Name *"
-                            value={enquiry.student_name}
-                            onChange={(e) => setEnquiry({ ...enquiry, student_name: e.target.value })}
+                            type="tel"
+                            placeholder={txt(controls, 'form_phone', 'Phone / Mobile Number *')}
+                            value={admInquiry?.phone || ''}
+                            onChange={(e) => setAdmInquiry?.({ ...admInquiry, phone: e.target.value })}
                             className="w-full px-3 py-2 text-xs border border-neutral-200 focus:outline-none focus:border-[#0b3c63]"
                           />
-                          <input
-                            type="email"
-                            placeholder="Your Email"
-                            value={enquiry.email}
-                            onChange={(e) => setEnquiry({ ...enquiry, email: e.target.value })}
+                          <textarea
+                            rows={3}
+                            placeholder={txt(controls, 'form_inquiry_placeholder', 'Your inquiry — class, session, fees…')}
+                            value={admInquiry?.message || ''}
+                            onChange={(e) => setAdmInquiry?.({ ...admInquiry, message: e.target.value })}
                             className="w-full px-3 py-2 text-xs border border-neutral-200 focus:outline-none focus:border-[#0b3c63]"
                           />
-                          <input
-                            required
-                            placeholder="Mobile Number *"
-                            value={enquiry.phone}
-                            onChange={(e) => setEnquiry({ ...enquiry, phone: e.target.value })}
-                            className="w-full px-3 py-2 text-xs border border-neutral-200 focus:outline-none focus:border-[#0b3c63]"
-                          />
-                          <div className="grid grid-cols-2 gap-2.5">
-                            <select
-                              value={enquiry.applying_class}
-                              onChange={(e) => setEnquiry({ ...enquiry, applying_class: e.target.value })}
-                              className="w-full px-2.5 py-2 text-xs border border-neutral-200 bg-white focus:outline-none"
-                            >
-                              {CLASSES.map((c) => <option key={c}>{c}</option>)}
-                            </select>
-                            <input
-                              placeholder="City"
-                              value={enquiry.city}
-                              onChange={(e) => setEnquiry({ ...enquiry, city: e.target.value })}
-                              className="w-full px-3 py-2 text-xs border border-neutral-200 focus:outline-none"
-                            />
-                          </div>
                           <button
                             type="submit"
                             disabled={sendingEnq}
                             className="w-full py-2.5 text-white text-xs font-bold uppercase tracking-wider disabled:opacity-50"
                             style={{ backgroundColor: pal.s600 }}
                           >
-                            {sendingEnq ? 'Submitting...' : 'Submit Enquiry'}
+                            {sendingEnq ? txt(controls, 'btn_sending', 'Submitting...') : txt(controls, 'btn_submit_inquiry', 'Submit Inquiry')}
                           </button>
                         </form>
                       )}
@@ -434,8 +431,10 @@ export default function GoenkaThemeView({
                 </div>
               </div>
             </section>
+            )}
 
             {/* 2. PRINCIPAL MESSAGE + VISION & MISSION STACK + SESSION TOPPER (Screenshot 2) */}
+            {sectionOn(controls, 'principal_message') && (
             <section className="max-w-7xl mx-auto px-5 py-14 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
               {/* Left: Principal's Message */}
               <div className="lg:col-span-4 border border-neutral-200 p-6 flex flex-col justify-between bg-white">
@@ -452,7 +451,7 @@ export default function GoenkaThemeView({
                     <p className="text-xs font-extrabold uppercase text-[#b91c1c]">
                       {w.principal_name || 'Principal'}
                     </p>
-                    <p className="text-[11px] font-semibold text-[#b91c1c]">Principal</p>
+                    <p className="text-[11px] font-semibold text-[#b91c1c]">{txt(controls, 'principal_label', 'Principal')}</p>
                   </div>
                 </div>
                 <Link
@@ -468,7 +467,7 @@ export default function GoenkaThemeView({
               <div className="lg:col-span-5 flex flex-col gap-5">
                 <div className="flex-1 rounded-md p-6 text-white flex flex-col justify-between" style={{ backgroundColor: pal.s600 }}>
                   <div className="space-y-2.5">
-                    <h2 className="text-2xl font-extrabold">Vision</h2>
+                    <h2 className="text-2xl font-extrabold">{txt(controls, 'vision_title', 'Vision')}</h2>
                     <p className="text-xs text-white/85 leading-relaxed">
                       In our vision for the school, each and every student develops curiosity, character, and moulds their ambitions toward excellence.
                     </p>
@@ -483,7 +482,7 @@ export default function GoenkaThemeView({
 
                 <div className="flex-1 rounded-md p-6 text-white flex flex-col justify-between" style={{ backgroundColor: pal.s600 }}>
                   <div className="space-y-2.5">
-                    <h2 className="text-2xl font-extrabold">Mission</h2>
+                    <h2 className="text-2xl font-extrabold">{txt(controls, 'mission_title', 'Mission')}</h2>
                     <p className="text-xs text-white/85 leading-relaxed">
                       Our school motto <strong className="text-white uppercase">HIGHER STRONGER BRIGHTER</strong> inspires a lifelong quest for knowledge, discipline, and global readiness.
                     </p>
@@ -520,11 +519,13 @@ export default function GoenkaThemeView({
                 </div>
               </div>
             </section>
+            )}
 
             {/* 3. ABOUT US SPLIT SECTION WITH GEOMETRIC ACCENT (Screenshot 3) */}
+            {sectionOn(controls, 'intro_block') && (
             <section className="max-w-7xl mx-auto px-5 py-12 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
               <div className="lg:col-span-6 space-y-4">
-                <h2 className="text-3xl font-extrabold" style={{ color: pal.s600 }}>About Us</h2>
+                <h2 className="text-3xl font-extrabold" style={{ color: pal.s600 }}>{txt(controls, 'about_heading', 'About Us')}</h2>
                 <p className="text-xs sm:text-sm text-neutral-600 leading-7">
                   {w.about_description}
                 </p>
@@ -546,6 +547,7 @@ export default function GoenkaThemeView({
                 </div>
               </div>
             </section>
+            )}
 
             {/* 4. SPLIT DARK BLUE "WHY [SCHOOL]" BANNER (Screenshot 4) */}
             <section className="grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
@@ -578,11 +580,11 @@ export default function GoenkaThemeView({
             </section>
 
             {/* 5. SCHOOL CIRCULARS ACCORDION (Screenshot 5) */}
-            {notices.length > 0 && (
+            {sectionOn(controls, 'notices') && notices.length > 0 && (
               <section className="max-w-5xl mx-auto px-5 py-14 space-y-6">
                 <h2 className="text-2xl sm:text-3xl font-black uppercase text-center tracking-tight">
                   <span className="text-[#b91c1c] border-b-2 border-[#b91c1c] pb-0.5">{shortBrand}</span>{' '}
-                  <span style={{ color: pal.s600 }}>- CIRCULAR</span>
+                  <span style={{ color: pal.s600 }}>- {txt(controls, 'circular_label', 'CIRCULAR')}</span>
                 </h2>
                 <div className="border border-neutral-200 divide-y divide-neutral-200 bg-white">
                   {notices.map((n, idx) => {
@@ -616,13 +618,14 @@ export default function GoenkaThemeView({
             )}
 
             {/* 6. SCHOOL INTEGRATED PROGRAMME & ACHIEVERS (Screenshots 6 & 7) */}
+            {sectionOn(controls, 'academics') && (
             <section className="max-w-6xl mx-auto px-5 pb-14 space-y-12">
               <div className="text-center space-y-2">
                 <h2 className="text-xl sm:text-2xl font-extrabold uppercase text-neutral-900">
-                  SCHOOL INTEGRATED PROGRAMME (SIP)
+                  {txt(controls, 'sip_title', 'SCHOOL INTEGRATED PROGRAMME (SIP)')}
                 </h2>
                 <p className="text-xs sm:text-sm font-bold" style={{ color: pal.s600 }}>
-                  IIT-JEE | NEET | CUET | OLYMPIADS | BOARDS · {w.classes_offered}
+                  {txt(controls, 'sip_sub', 'IIT-JEE | NEET | CUET | OLYMPIADS | BOARDS')} · {w.classes_offered}
                 </p>
                 <div className="pt-4 grid grid-cols-2 md:grid-cols-4 gap-3">
                   {SIP_PHOTOS.map((src, i) => (
@@ -637,7 +640,7 @@ export default function GoenkaThemeView({
                 <div className="space-y-4">
                   <div className="text-center">
                     <h2 className="text-lg sm:text-xl font-extrabold" style={{ color: pal.s600 }}>
-                      Achievement Highlights &amp; Student Achievers
+                      {txt(controls, 'achievers_title', 'Achievement Highlights & Student Achievers')}
                     </h2>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -658,16 +661,17 @@ export default function GoenkaThemeView({
                 </div>
               )}
             </section>
+            )}
 
             {/* 7. DARK NAVY "WHAT PARENTS SAY" OVERLAY BANNER (Screenshot 8) */}
-            {parentReviews.length > 0 && (
+            {sectionOn(controls, 'reviews') && parentReviews.length > 0 && (
               <section className="relative text-white py-14 px-5 overflow-hidden" style={{ backgroundColor: pal.s600 }}>
                 <img src={imgs.enquiry_banner} alt="" className="absolute inset-0 w-full h-full object-cover opacity-15" />
                 <div className="relative z-10 max-w-6xl mx-auto space-y-8">
                   <div className="space-y-1.5">
-                    <p className="text-xs font-bold uppercase tracking-wider text-white/80">Feedback</p>
+                    <p className="text-xs font-bold uppercase tracking-wider text-white/80">{txt(controls, 'reviews_kicker', 'Feedback')}</p>
                     <div className="w-8 h-0.5 bg-[#dc2626]" />
-                    <h2 className="text-2xl sm:text-3xl font-extrabold">What Parents Say</h2>
+                    <h2 className="text-2xl sm:text-3xl font-extrabold">{sectionTitle(controls, 'reviews_title', txt(controls, 'reviews_heading', 'What Parents Say'))}</h2>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
@@ -696,8 +700,9 @@ export default function GoenkaThemeView({
             )}
 
             {/* 8. 2-COLUMN BOXED FAQ ACCORDION (Screenshot 9) */}
+            {sectionOn(controls, 'faq') && (
             <section className="max-w-6xl mx-auto px-5 py-14 space-y-6">
-              <h2 className="text-2xl font-extrabold text-neutral-900">Frequently asked questions (FAQ)</h2>
+              <h2 className="text-2xl font-extrabold text-neutral-900">{txt(controls, 'faq_title', 'Frequently asked questions (FAQ)')}</h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                 {[
                   { items: faqsLeft, open: openFaqLeft, setOpen: setOpenFaqLeft },
@@ -734,6 +739,7 @@ export default function GoenkaThemeView({
                 ))}
               </div>
             </section>
+            )}
           </>
         )}
 
@@ -742,45 +748,56 @@ export default function GoenkaThemeView({
           <section className="max-w-4xl mx-auto px-5 py-12 space-y-6">
             <div className="p-7 text-white" style={{ backgroundColor: pal.s600 }}>
               <p className="text-xs font-bold uppercase text-[#facc15]">Session {w.admission_session}</p>
-              <h1 className="text-2xl sm:text-3xl font-extrabold mt-1">Online Admission Form</h1>
+              <h1 className="text-2xl sm:text-3xl font-extrabold mt-1">{txt(controls, 'admissions_page_title', 'Online Admission Form')}</h1>
               {w.classes_offered && <p className="text-xs text-white/80 mt-1">{w.classes_offered}</p>}
             </div>
 
-            {submittedRef && (
-              <div className="bg-emerald-50 border border-emerald-200 p-5 flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-sm font-bold text-emerald-900">Application Submitted · Ref: {submittedRef}</p>
-                  <p className="text-xs text-emerald-800 mt-0.5">Our admissions office will contact you shortly.</p>
-                </div>
-              </div>
-            )}
-
-            {w.admissions_open ? (
-              <form onSubmit={handleAdmissionSubmit} className="bg-white border border-neutral-200 p-6 sm:p-8 space-y-4">
+            {w.admissions_open && sectionOn(controls, 'admission_form') ? (
+              <form onSubmit={handleAdmissionInquirySubmit} className="bg-white border border-neutral-200 p-6 sm:p-8 space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <input required placeholder="Student Full Name *" value={admForm.student_name} onChange={(e) => setAdmForm({ ...admForm, student_name: e.target.value })} className="px-3 py-2.5 text-sm border border-neutral-300" />
-                  <select value={admForm.applying_class} onChange={(e) => setAdmForm({ ...admForm, applying_class: e.target.value })} className="px-3 py-2.5 text-sm border border-neutral-300 bg-white">
-                    {CLASSES.map((c) => <option key={c}>{c}</option>)}
-                  </select>
-                  <input type="date" value={admForm.dob} onChange={(e) => setAdmForm({ ...admForm, dob: e.target.value })} className="px-3 py-2.5 text-sm border border-neutral-300" />
-                  <select value={admForm.gender} onChange={(e) => setAdmForm({ ...admForm, gender: e.target.value })} className="px-3 py-2.5 text-sm border border-neutral-300 bg-white">
-                    <option>Male</option><option>Female</option><option>Other</option>
-                  </select>
-                  <input required placeholder="Parent / Guardian Name *" value={admForm.parent_name} onChange={(e) => setAdmForm({ ...admForm, parent_name: e.target.value })} className="px-3 py-2.5 text-sm border border-neutral-300" />
-                  <input required placeholder="Mobile Number *" value={admForm.phone} onChange={(e) => setAdmForm({ ...admForm, phone: e.target.value })} className="px-3 py-2.5 text-sm border border-neutral-300" />
-                  <input type="email" placeholder="Email" value={admForm.email} onChange={(e) => setAdmForm({ ...admForm, email: e.target.value })} className="px-3 py-2.5 text-sm border border-neutral-300" />
-                  <input placeholder="Previous School" value={admForm.previous_school} onChange={(e) => setAdmForm({ ...admForm, previous_school: e.target.value })} className="px-3 py-2.5 text-sm border border-neutral-300" />
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_name', 'Your Name *')}</label>
+                    <input
+                      required
+                      value={admInquiry.name}
+                      onChange={(e) => setAdmInquiry({ ...admInquiry, name: e.target.value })}
+                      className="w-full px-3 py-2.5 text-sm border border-neutral-300"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_phone', 'Phone / Mobile Number *')}</label>
+                    <input
+                      required
+                      type="tel"
+                      value={admInquiry.phone}
+                      onChange={(e) => setAdmInquiry({ ...admInquiry, phone: e.target.value })}
+                      className="w-full px-3 py-2.5 text-sm border border-neutral-300"
+                    />
+                  </div>
                 </div>
-                <input placeholder="Residential Address" value={admForm.address} onChange={(e) => setAdmForm({ ...admForm, address: e.target.value })} className="w-full px-3 py-2.5 text-sm border border-neutral-300" />
-                <button type="submit" disabled={submittingAdm} className="inline-flex items-center gap-2 px-6 py-3 text-white text-xs font-bold uppercase disabled:opacity-50" style={{ backgroundColor: pal.s600 }}>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_inquiry', 'Your Inquiry')}</label>
+                  <textarea
+                    rows={4}
+                    value={admInquiry.message}
+                    onChange={(e) => setAdmInquiry({ ...admInquiry, message: e.target.value })}
+                    placeholder={txt(controls, 'form_inquiry_placeholder', 'Class, session, fee structure or anything you want to ask…')}
+                    className="w-full px-3 py-2.5 text-sm border border-neutral-300"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={sendingAdmInquiry}
+                  className="inline-flex items-center gap-2 px-6 py-3 text-white text-xs font-bold uppercase disabled:opacity-50"
+                  style={{ backgroundColor: pal.s600 }}
+                >
                   <Send className="w-4 h-4" />
-                  {submittingAdm ? 'Submitting...' : 'Submit Application'}
+                  {sendingAdmInquiry ? txt(controls, 'btn_sending', 'Submitting...') : txt(controls, 'btn_submit_inquiry', 'Submit Inquiry')}
                 </button>
               </form>
             ) : (
               <div className="border border-neutral-200 p-8 text-center text-sm text-neutral-600">
-                Admissions are closed. Contact <strong>{w.phone}</strong>.
+                {txt(controls, 'adm_closed_note', 'Admissions are currently closed.')} {w.phone && <strong>{w.phone}</strong>}
               </div>
             )}
           </section>
@@ -790,7 +807,7 @@ export default function GoenkaThemeView({
         {activePage === 'academics' && (
           <section className="max-w-6xl mx-auto px-5 py-12 space-y-6">
             <div className="p-7 text-white" style={{ backgroundColor: pal.s600 }}>
-              <h1 className="text-2xl sm:text-3xl font-extrabold">Academics &amp; Facilities</h1>
+              <h1 className="text-2xl sm:text-3xl font-extrabold">{txt(controls, 'academics_facilities_title', 'Academics & Facilities')}</h1>
               {w.classes_offered && <p className="text-xs text-white/80 mt-1">{w.classes_offered}</p>}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -809,9 +826,21 @@ export default function GoenkaThemeView({
         {activePage === 'gallery' && (
           <section className="max-w-6xl mx-auto px-5 py-12 space-y-6">
             <div className="p-7 text-white" style={{ backgroundColor: pal.s600 }}>
-              <h1 className="text-2xl sm:text-3xl font-extrabold">Student Gallery &amp; Achievers</h1>
+              <h1 className="text-2xl sm:text-3xl font-extrabold">{sectionTitle(controls, 'site_gallery_title', 'Student Gallery & Achievers')}</h1>
             </div>
-            {galleryCategories.length > 1 && (
+
+            {sectionOn(controls, 'site_gallery') && (
+            <GalleryShowcase
+              photos={w.photos}
+              videos={w.videos}
+              pal={pal}
+              accent={pal.s400}
+              brand={w.brand_name}
+              heading="Campus Photo Gallery"
+              videoHeading="Campus Video Gallery"
+            />
+            )}
+            {!isPlainGallery && galleryCategories.length > 1 && (
               <div className="flex flex-wrap gap-2">
                 {galleryCategories.map((cat) => (
                   <button
@@ -830,7 +859,8 @@ export default function GoenkaThemeView({
                 ))}
               </div>
             )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+            {sectionOn(controls, 'achievers') && (
+            <div className={isPlainGallery ? 'grid grid-cols-1 gap-4' : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5'}>
               {filteredGallery.map((g, idx) => (
                 <article key={idx} className="border border-neutral-200 bg-white overflow-hidden">
                   <div className="h-48 flex items-center justify-center bg-neutral-100 overflow-hidden">
@@ -851,6 +881,7 @@ export default function GoenkaThemeView({
                 </article>
               ))}
             </div>
+            )}
           </section>
         )}
 
@@ -862,41 +893,49 @@ export default function GoenkaThemeView({
             </div>
             <p className="text-sm text-neutral-700 leading-7">{w.about_description}</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-              <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">Board</span><strong className="mt-1 block">{w.board || 'CBSE'}</strong></div>
-              <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">Affiliation No.</span><strong className="mt-1 block">{w.affiliation_no || 'Verified'}</strong></div>
-              <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">School Code</span><strong className="mt-1 block">{w.school_code || 'Verified'}</strong></div>
+              <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'board_label', 'Board')}</span><strong className="mt-1 block">{w.board || txt(controls, 'board_label_fallback', 'CBSE')}</strong></div>
+              <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'affiliation_label', 'Affiliation No.')}</span><strong className="mt-1 block">{w.affiliation_no || txt(controls, 'verified_label', 'Verified')}</strong></div>
+              <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'school_code_label', 'School Code')}</span><strong className="mt-1 block">{w.school_code || txt(controls, 'verified_label', 'Verified')}</strong></div>
             </div>
           </section>
         )}
 
-        {/* -------- SUBPAGE: CONTACT -------- */}
+        {/* -------- SUBPAGE: CONTACT (details + map only, no form) -------- */}
         {activePage === 'contact' && (
-          <section className="max-w-5xl mx-auto px-5 py-12 grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-5 border border-neutral-200 p-6 space-y-4">
-              <h1 className="text-xl font-extrabold" style={{ color: pal.s600 }}>Contact Campus</h1>
-              <div className="space-y-3 text-xs text-neutral-600">
-                {w.address && <p className="flex items-start gap-2"><MapPin className="w-4 h-4 shrink-0 mt-0.5 text-[#b91c1c]" /> <span>{w.address}</span></p>}
-                {w.phone && <p className="flex items-center gap-2"><Phone className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <span>{w.phone}</span></p>}
-                {w.email && <p className="flex items-center gap-2"><Mail className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <span>{w.email}</span></p>}
-                {w.school_hours && <p className="flex items-center gap-2"><Clock className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <span>{w.school_hours}</span></p>}
-              </div>
+          <section className="max-w-5xl mx-auto px-5 py-12 space-y-6">
+            <div className="p-7 text-white" style={{ backgroundColor: pal.s600 }}>
+              <h1 className="text-2xl sm:text-3xl font-extrabold">{txt(controls, 'contact_title', 'Contact Campus')}</h1>
+              <p className="text-xs text-white/80 mt-1">{txt(controls, 'contact_subtitle', 'Reach out to our campus office for visits, admissions or general queries.')}</p>
             </div>
-            <form onSubmit={handleContactSubmit} className="lg:col-span-7 border border-neutral-200 p-6 space-y-4">
-              <h2 className="text-base font-bold" style={{ color: pal.s600 }}>Send an Enquiry</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <input required placeholder="Your Name *" value={contact.name} onChange={(e) => setContact({ ...contact, name: e.target.value })} className="px-3 py-2 text-sm border border-neutral-300" />
-                <input required placeholder="Phone Number *" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} className="px-3 py-2 text-sm border border-neutral-300" />
+
+            {sectionOn(controls, 'contact_page') && (
+            <div className="border border-neutral-200 p-6 space-y-3 text-sm text-neutral-700">
+              {w.address && <p className="flex items-start gap-2"><MapPin className="w-4 h-4 shrink-0 mt-0.5 text-[#b91c1c]" /> <span>{w.address}</span></p>}
+              {w.phone && <p className="flex items-center gap-2"><Phone className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <a href={`tel:${w.phone}`} className="hover:underline">{w.phone}</a></p>}
+              {w.whatsapp && <p className="flex items-center gap-2"><MessageCircle className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <a href={waHref} target="_blank" rel="noreferrer" className="hover:underline">{w.whatsapp}</a></p>}
+              {w.email && <p className="flex items-center gap-2"><Mail className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <a href={`mailto:${w.email}`} className="hover:underline">{w.email}</a></p>}
+              {w.school_hours && <p className="flex items-center gap-2"><Clock className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <span>{w.school_hours}</span></p>}
+            </div>
+            )}
+
+            {mapUrl && sectionOn(controls, 'map') && (
+              <div className="border border-neutral-200 overflow-hidden">
+                <iframe
+                  title={`${w.brand_name} location map`}
+                  src={mapUrl}
+                  className="w-full h-[360px]"
+                  loading="lazy"
+                  referrerPolicy="no-referrer-when-downgrade"
+                  allowFullScreen
+                />
               </div>
-              <textarea rows={3} placeholder="Message" value={contact.message} onChange={(e) => setContact({ ...contact, message: e.target.value })} className="w-full px-3 py-2 text-sm border border-neutral-300" />
-              <button type="submit" disabled={sendingContact} className="px-6 py-2.5 text-white text-xs font-bold uppercase" style={{ backgroundColor: pal.s600 }}>
-                {sendingContact ? 'Sending...' : 'Send Message'}
-              </button>
-            </form>
+            )}
           </section>
         )}
       </main>
 
       {/* DEEP PRUSSIAN NAVY FOOTER (GD Goenka Style - Screenshot 10) */}
+      {sectionOn(controls, 'footer') && (
       <footer className="text-slate-300 text-xs" style={{ backgroundColor: pal.s700 }}>
         <div className="max-w-7xl mx-auto px-5 sm:px-8 py-12 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8">
           <div className="lg:col-span-4 space-y-4">
@@ -933,20 +972,13 @@ export default function GoenkaThemeView({
           </div>
 
           <div className="lg:col-span-3 space-y-3">
-            <h3 className="font-bold text-white text-sm">Feature Links</h3>
+            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col1_title', 'Feature Links')}</h3>
             <ul className="grid grid-cols-2 gap-y-2 gap-x-4">
-              {[
-                ['Home', `/school/${slug}${qs}`],
-                ['About Us', `/school/${slug}/about${qs}`],
-                ['Admissions', `/school/${slug}/admissions${qs}`],
-                ['Academics', `/school/${slug}/academics${qs}`],
-                ['Gallery', `/school/${slug}/gallery${qs}`],
-                ['Contact Us', `/school/${slug}/contact${qs}`],
-              ].map(([label, to]) => (
-                <li key={label}>
-                  <Link to={to} className="inline-flex items-center gap-1 hover:text-white">
+              {nav.map((l) => (
+                <li key={l.id}>
+                  <Link to={l.to} className="inline-flex items-center gap-1 hover:text-white">
                     <ChevronRight className="w-3 h-3 text-[#ef4444]" />
-                    {label}
+                    {l.label}
                   </Link>
                 </li>
               ))}
@@ -954,18 +986,18 @@ export default function GoenkaThemeView({
           </div>
 
           <div className="lg:col-span-2 space-y-3">
-            <h3 className="font-bold text-white text-sm">Support</h3>
+            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col2_title', 'Support')}</h3>
             <ul className="space-y-2">
               {!isSample && (
-                <li><Link to="/login" className="inline-flex items-center gap-1 hover:text-white"><ChevronRight className="w-3 h-3 text-[#ef4444]" /> ERP Portal</Link></li>
+                <li><Link to="/login" className="inline-flex items-center gap-1 hover:text-white"><ChevronRight className="w-3 h-3 text-[#ef4444]" /> {txt(controls, 'footer_login_label', 'ERP Portal')}</Link></li>
               )}
-              <li><Link to={`/school/${slug}/admissions${qs}`} className="inline-flex items-center gap-1 hover:text-white"><ChevronRight className="w-3 h-3 text-[#ef4444]" /> Admissions</Link></li>
-              <li><Link to={`/school/${slug}/contact${qs}`} className="inline-flex items-center gap-1 hover:text-white"><ChevronRight className="w-3 h-3 text-[#ef4444]" /> Helpdesk</Link></li>
+              <li><Link to={`/school/${slug}/admissions${qs}`} className="inline-flex items-center gap-1 hover:text-white"><ChevronRight className="w-3 h-3 text-[#ef4444]" /> {txt(controls, 'footer_admission_label', 'Admissions')}</Link></li>
+              <li><Link to={`/school/${slug}/contact${qs}`} className="inline-flex items-center gap-1 hover:text-white"><ChevronRight className="w-3 h-3 text-[#ef4444]" /> {txt(controls, 'footer_help_label', 'Helpdesk')}</Link></li>
             </ul>
           </div>
 
           <div className="lg:col-span-3 space-y-3">
-            <h3 className="font-bold text-white text-sm">Contact Us</h3>
+            <h3 className="font-bold text-white text-sm">{txt(controls, 'footer_col3_title', 'Contact Us')}</h3>
             {w.address && <p className="text-slate-300 leading-relaxed">{w.address}</p>}
             {w.phone && <p className="flex items-center gap-2"><Phone className="w-3.5 h-3.5 text-white" /> {w.phone}</p>}
             {w.email && <p className="flex items-center gap-2"><Mail className="w-3.5 h-3.5 text-white" /> <span className="break-all">{w.email}</span></p>}
@@ -973,7 +1005,7 @@ export default function GoenkaThemeView({
         </div>
 
         <div className="py-4 text-center text-[11px] text-slate-400" style={{ backgroundColor: pal.s900 }}>
-          © {new Date().getFullYear()} {w.brand_name}. All rights reserved.
+          © {new Date().getFullYear()} {w.brand_name}. {txt(controls, 'footer_rights', 'All rights reserved.')}
         </div>
 
         <button
@@ -986,6 +1018,7 @@ export default function GoenkaThemeView({
           <ArrowUp className="w-4 h-4" />
         </button>
       </footer>
+      )}
     </div>
   );
 }

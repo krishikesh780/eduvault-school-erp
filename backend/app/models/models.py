@@ -37,7 +37,7 @@ class SchoolWebsite(Base):
     school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), unique=True, nullable=False)
     slug = Column(String(100), unique=True, index=True, nullable=False)
     is_published = Column(Boolean, default=False)
-    theme_color = Column(String(24), default="royal")  # royal | emerald | crimson | indigo | #RRGGBB
+    theme_color = Column(String(80), default="royal")  # royal | emerald | crimson | indigo | #RRGGBB
 
     # Brand & Home Page
     brand_name = Column(String(180), nullable=False)
@@ -66,6 +66,19 @@ class SchoolWebsite(Base):
     # Custom Theme Images across Themes 1-4 (JSON dict of slot_key -> image_url)
     theme_images_json = Column(Text, default="{}")
 
+    # Per-theme content control (JSON: nav labels/hidden, section toggles, titles, gallery mode)
+    theme_controls_json = Column(Text, default="{}")
+
+    # School photo gallery uploaded by the client (JSON list of {url, caption})
+    photos_json = Column(Text, default="[]")
+
+    # Video gallery — embedded YouTube / Facebook / Instagram links (JSON list of {url, title})
+    videos_json = Column(Text, default="[]")
+
+    # Per-client gallery limits (editable from Super Admin → Client Control)
+    gallery_photo_limit = Column(Integer, default=10)
+    gallery_video_limit = Column(Integer, default=12)
+
     # About Us Page
     about_title = Column(String(200), default="")
     about_description = Column(Text, default="")
@@ -85,9 +98,12 @@ class SchoolWebsite(Base):
     transport_note = Column(String(240), default="GPS-enabled AC school buses covering all major city routes")
     google_maps_url = Column(String(400), default="")
 
+    # Social profiles (JSON dict: facebook / instagram / youtube / twitter)
+    social_json = Column(Text, default="{}")
+
     # Super Admin Managed Website & Domain Workflow
     request_status = Column(String(30), default="not_requested")  # not_requested | requested | in_progress | published
-    requested_theme = Column(String(24), default="royal")
+    requested_theme = Column(String(80), default="royal")
     requested_domain = Column(String(180), default="")
     client_notes = Column(Text, default="")
     custom_domain = Column(String(180), default="")
@@ -150,8 +166,29 @@ class Student(Base):
     created_at = Column(DateTime(timezone=True), default=_now)
 
 
+class WebsiteInquiry(Base):
+    """Enquiry submitted from a public school website (all themes share the same form)."""
+
+    __tablename__ = "website_inquiries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    website_id = Column(Integer, nullable=True)
+    theme_key = Column(String(60), default="")
+    name = Column(String(140), nullable=False)
+    phone = Column(String(40), nullable=False)
+    email = Column(String(160), default="")
+    message = Column(Text, default="")
+    source_page = Column(String(60), default="school_website")  # school_website | contact | admission
+    status = Column(String(30), default="new")  # new | contacted | admitted | closed
+    follow_up_notes = Column(Text, default="")
+    created_at = Column(DateTime(timezone=True), default=_now, index=True)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
 class SchoolNotice(Base):
     __tablename__ = "school_notices"
+
 
     id = Column(Integer, primary_key=True, index=True)
     school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
@@ -230,6 +267,35 @@ class AiProviderConfig(Base):
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
+class WebsiteTheme(Base):
+    """Super Admin-managed registry of school website designs.
+
+    `layout` points at one of the four shipped layout families so a new theme can
+    be added (label, colours, sample image, order) without a code change.
+    """
+
+    __tablename__ = "website_themes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    theme_key = Column(String(40), unique=True, index=True, nullable=False)
+    label = Column(String(80), nullable=False, default="Theme")
+    tag = Column(String(80), default="")
+    layout = Column(String(40), default="emerald")  # emerald | crimson | royal | indigo
+    swatch = Column(String(20), default="#00703c")  # primary brand colour
+    accent = Column(String(20), default="#facc15")
+    image = Column(String(300), default="")
+    description = Column(String(300), default="")
+    category = Column(String(40), default="school")
+    source = Column(String(20), default="manual")  # manual | ai
+    layout_spec_json = Column(Text, default="{}")
+    content_json = Column(Text, default="{}")
+    is_active = Column(Boolean, default=True)
+    is_system = Column(Boolean, default=False)
+    sort_order = Column(Integer, default=100)
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
 class AiWebsiteBuild(Base):
     """Per-school state for the 1-click AI website builder (draft → review → submit)."""
 
@@ -246,6 +312,8 @@ class AiWebsiteBuild(Base):
     is_locked = Column(Boolean, default=False)
     locked_by = Column(String(30), default="")  # system | super_admin
     locked_at = Column(DateTime(timezone=True), nullable=True)
+    unlock_requested_at = Column(DateTime(timezone=True), nullable=True)
+    unlock_request_note = Column(Text, default="")
     rewrites_used = Column(Integer, default=0)
     rewrite_date = Column(String(10), default="")
     completeness = Column(Integer, default=0)
@@ -406,6 +474,7 @@ class FeatureModule(Base):
     is_core = Column(Boolean, default=False)  # cannot be deleted
     default_enabled = Column(Boolean, default=True)  # enabled for new schools
     sort_order = Column(Integer, default=100)
+    config_json = Column(Text, default="{}")  # per-module settings (AI quota, themes, ...)
     created_at = Column(DateTime(timezone=True), default=_now)
 
 
