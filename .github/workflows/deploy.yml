@@ -261,19 +261,37 @@ jobs:
           gcloud run services update-traffic "$SERVICE_NAME" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" --to-latest --quiet
 
-      - name: Verify public endpoint
+      - name: Verify service origin
         id: verify
         run: |
           set -euo pipefail
-          TARGET="${PROD_URL:-https://erp.selectionaim.com}"
+          # The Cloud Run service URL is the real origin. Custom-domain or DNS
+          # problems are edge issues that app rollback cannot fix, so they are
+          # reported separately (see the next step) instead of failing here.
+          ORIGIN=$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(status.url)')
+          echo "Origin URL: $ORIGIN"
           for i in $(seq 1 30); do
-            if curl -fsS --max-time 5 "$TARGET/ready" | grep -q '"status":"ready"'; then
-              echo "Public endpoint healthy."; exit 0
+            if curl -fsS --max-time 5 "$ORIGIN/ready" | grep -q '"status":"ready"'; then
+              echo "Service origin healthy."; exit 0
             fi
             sleep 3
           done
-          echo "::error::Public /ready failed after deploy"
+          echo "::error::Service origin /ready failed after deploy"
           exit 1
+
+      - name: Check custom domain
+        if: success()
+        run: |
+          set -euo pipefail
+          TARGET="${PROD_URL:-https://erp.selectionaim.com}"
+          for i in $(seq 1 10); do
+            if curl -fsS --max-time 8 "$TARGET/ready" 2>/dev/null | grep -q '"status":"ready"'; then
+              echo "Custom domain healthy: $TARGET"; exit 0
+            fi
+            sleep 3
+          done
+          echo "::warning title=Custom domain unreachable::$TARGET did not answer /ready. The service itself is healthy, so traffic stays on the new revision. Check DNS (A/CNAME) for the domain and Firebase Hosting custom-domain status."
 
       - name: Rollback on failed verification
         if: failure() && steps.verify.outcome == 'failure'
