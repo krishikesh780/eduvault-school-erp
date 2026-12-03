@@ -476,10 +476,10 @@ RESERVED_SUBDOMAINS = {
 
 
 def _root_domain() -> str:
-    """Base SaaS domain, e.g. 'selectionm.com'. Clients get <slug>.<root>."""
+    """Base SaaS domain, e.g. 'selectionaim.com'. Clients get <slug>.<root>."""
     cfg = get_settings()
     raw = (getattr(cfg, "SAAS_ROOT_DOMAIN", "") or "").strip().lower()
-    return raw.lstrip(".") or "selectionm.com"
+    return raw.lstrip(".") or "selectionaim.com"
 
 
 def _public_scheme() -> str:
@@ -511,7 +511,7 @@ def _hosted_url(slug: Optional[str]) -> str:
 
 
 def _subdomain_from_host(host: str) -> str:
-    """'gd-school.selectionm.com:5176' -> 'gd-school'. '' when it is the apex host."""
+    """'gd-school.selectionaim.com:5176' -> 'gd-school'. '' when it is the apex host."""
     raw = (host or "").split(",")[0].strip().lower()
     raw = raw.split(":")[0].strip(".")
     if not raw:

@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str = ""
     PUBLIC_APP_URL: str = "http://localhost:5176"
     # ── Client hosting (wildcard subdomains) ──
-    SAAS_ROOT_DOMAIN: str = "selectionm.com"
+    SAAS_ROOT_DOMAIN: str = "selectionaim.com"
     SAAS_PUBLIC_SCHEME: str = "https"
     GCS_BUCKET: str = ""
     # CDN/edge base for public media, e.g. https://cdn.example.com (no trailing slash).

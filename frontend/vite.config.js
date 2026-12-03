@@ -31,8 +31,8 @@ export default defineConfig({
   plugins: [react(), siteUrlHtml()],
   server: {
     port: 5176,
-    // Allow wildcard client subdomains in dev (gd-school.localhost, gd-school.selectionm.com)
-    allowedHosts: ['localhost', '.localhost', '.selectionm.com', '.eduvault.in'],
+    // Allow wildcard client subdomains in dev (gd-school.localhost, gd-school.selectionaim.com)
+    allowedHosts: ['localhost', '.localhost', '.selectionaim.com', '.eduvault.in'],
     proxy: {
       '/api': { target: apiTarget, changeOrigin: true },
       '/uploads': { target: apiTarget, changeOrigin: true },
