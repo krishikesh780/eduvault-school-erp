@@ -25,9 +25,20 @@ import AdminClientsPage from './pages/AdminClientsPage';
 import AdminWebsitesPage from './pages/AdminWebsitesPage';
 import FeatureModulePage from './pages/FeatureModulePage';
 import PublicSchoolWebsitePage from './pages/PublicSchoolWebsitePage';
+import ThemePreviewPage from './pages/ThemePreviewPage';
 import PendingApprovalPage from './pages/PendingApprovalPage';
 import { tenantSlug, appLoginUrl } from './lib/tenantHost';
 import { homePathFor } from './lib/homePath';
+import { useBrandName } from './lib/brandName';
+
+function AppLoading() {
+  const brandName = useBrandName();
+  return (
+    <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
+      Loading {brandName}...
+    </div>
+  );
+}
 
 function TenantLoginRedirect() {
   useEffect(() => {
@@ -39,7 +50,7 @@ function TenantLoginRedirect() {
 function Protected({ children }) {
   const { school, loading } = useAuth();
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Loading EduVault AI...</div>;
+    return <AppLoading />;
   }
   if (!school) return <Navigate to="/login" replace />;
   // Self-registered tenants stay locked out of every module until a platform
@@ -57,7 +68,7 @@ function Protected({ children }) {
 function HomeRoute() {
   const { school, loading } = useAuth();
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Loading EduVault AI...</div>;
+    return <AppLoading />;
   }
   if (school) return <Navigate to={homePathFor(school)} replace />;
   return <LandingPage />;
@@ -126,6 +137,7 @@ export default function App() {
           <Route path="/module/:moduleKey" element={<Protected><FeatureModulePage /></Protected>} />
           <Route path="/school/:slug" element={<PublicSchoolWebsitePage />} />
           <Route path="/school/:slug/:section" element={<PublicSchoolWebsitePage />} />
+          <Route path="/theme-preview/:key" element={<ThemePreviewPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

@@ -4,9 +4,11 @@ import { admissionSession } from '../../lib/session';
 
 // One utility strip for every public theme, always above the navbar:
 // phone + email on the left, current admission session CTA on the right.
-export default function SiteTopBar({ w = {}, slug = '', qs = '', pal = {} }) {
+export default function SiteTopBar({ w = {}, slug = '', qs = '', pal = {}, ctaLabel = '' }) {
   const bar = pal.s600 || '#1e3a8a';
   const ink = pal.s700 || bar;
+  const href = slug ? `/school/${slug}/admissions${qs}` : '#contact';
+  const label = (ctaLabel || '').trim() || `Admissions ${admissionSession(w)}`;
   return (
     <div className="text-white text-[11px] sm:text-xs" style={{ backgroundColor: bar }}>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-9 flex items-center justify-between gap-3">
@@ -31,11 +33,11 @@ export default function SiteTopBar({ w = {}, slug = '', qs = '', pal = {} }) {
           )}
         </div>
         <Link
-          to={`/school/${slug}/admissions${qs}`}
+          to={href}
           className="shrink-0 inline-flex items-center px-3 py-1 rounded-md bg-white font-bold whitespace-nowrap hover:bg-white/90 transition"
           style={{ color: ink }}
         >
-          Admissions {admissionSession(w)}
+          {label}
         </Link>
       </div>
     </div>

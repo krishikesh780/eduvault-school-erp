@@ -32,6 +32,7 @@ class School(Base):
     affiliation_no = Column(String(80), default="")
     school_code = Column(String(60), default="")
     role = Column(String(30), default="school")  # "school" | "super_admin"
+    business_category = Column(String(40), default="school", index=True)
     is_active = Column(Boolean, default=True)
     # Self-registration is never trusted: pending → admin review → active.
     # pending | active | rejected | suspended
@@ -89,6 +90,10 @@ class SchoolWebsite(Base):
     # Per-client gallery limits (editable from Super Admin → Client Control)
     gallery_photo_limit = Column(Integer, default=50)
     gallery_video_limit = Column(Integer, default=50)
+
+    # Design Portfolio on the SaaS landing page (Super Admin picks per client)
+    portfolio_visible = Column(Boolean, default=True)
+    portfolio_theme = Column(String(80), default="")
 
     # About Us Page
     about_title = Column(String(200), default="")
@@ -350,6 +355,8 @@ class SaasDemoEnquiry(Base):
     school_name = Column(String(180), default="")
     phone = Column(String(40), nullable=False)
     email = Column(String(160), default="")
+    category = Column(String(40), default="")
+    country = Column(String(60), default="")
     status = Column(String(30), default="new")  # new | contacted | demo_done | closed
     notes = Column(Text, default="")
     created_at = Column(DateTime(timezone=True), default=_now)

@@ -266,21 +266,18 @@ export default function AdminWebsiteThemesPage() {
               }`}
             >
               <div className="relative h-44 bg-gray-100 overflow-hidden">
-                {previewSlug ? (
+                {(theme.design && theme.design.sections?.length) || !previewSlug ? (
+                  <ThemeLivePreview
+                    src={`/theme-preview/${encodeURIComponent(theme.key)}`}
+                    title={`${theme.label} live preview`}
+                    height={640}
+                  />
+                ) : (
                   <ThemeLivePreview
                     src={`/school/${previewSlug}?preview_theme=${encodeURIComponent(theme.key)}`}
                     title={`${theme.label} live preview`}
                     height={640}
                   />
-                ) : theme.image ? (
-                  <img src={resolveMediaUrl(theme.image)} alt={theme.label} className="w-full h-full object-cover" />
-                ) : (
-                  <div
-                    className="w-full h-full flex items-center justify-center text-white text-xs font-bold"
-                    style={{ background: `linear-gradient(135deg, ${theme.swatch}, ${theme.accent})` }}
-                  >
-                    {theme.label}
-                  </div>
                 )}
                 <span
                   className={`absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -295,6 +292,9 @@ export default function AdminWebsiteThemesPage() {
                 <div className="flex items-center gap-2">
                   <ThemeSwatches swatch={theme.swatch} accent={theme.accent} />
                   <span className="text-sm font-bold text-[#1D2B4F] truncate">{theme.label}</span>
+                  <span className="shrink-0 px-1.5 py-0.5 rounded bg-slate-100 text-[9px] font-bold uppercase tracking-wide text-slate-500">
+                    {String(theme.category || 'school').replace(/_/g, ' ')}
+                  </span>
                   {theme.source === 'ai' && (
                     <span className="ml-auto shrink-0 px-1.5 py-0.5 rounded bg-orange-100 text-[9px] font-black uppercase tracking-wide text-[#c2461c]">AI</span>
                   )}

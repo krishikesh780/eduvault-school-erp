@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
+import { SITE_CATEGORIES } from '../lib/siteCategories';
 import { useAuth } from '../context/AuthContext';
 import WebsiteVideoManager from '../components/WebsiteVideoManager';
 import AdminAiWebsiteBuilder from '../components/AdminAiWebsiteBuilder';
@@ -209,6 +210,7 @@ export default function AdminClientsPage() {
       board: selected.board || 'CBSE',
       affiliation_no: selected.affiliation_no || '',
       school_code: selected.school_code || '',
+      category: selected.category || selected.business_category || 'school',
     });
     const w = selected.website || {};
     setSite({
@@ -223,6 +225,8 @@ export default function AdminClientsPage() {
       dns_verified_at: w.dns_verified_at || null,
       gallery_photo_limit: Number(w.gallery_photo_limit) || 50,
       gallery_video_limit: Number(w.gallery_video_limit) || 50,
+      portfolio_visible: !!w.portfolio_visible,
+      portfolio_theme: w.portfolio_theme || w.theme_color || 'royal',
     });
     setDnsCheck(w.dns_last_check && w.dns_last_check.checked_at ? w.dns_last_check : null);
     setFeatDraft([...(selected.enabled_keys || [])]);
@@ -322,6 +326,30 @@ export default function AdminClientsPage() {
     }
   }
 
+  async function deleteClient() {
+    if (!selected) return;
+    const typed = window.prompt(
+      `Type the client name to permanently delete "${selected.school_name}". This removes its website, students, fees and staff.`,
+      ''
+    );
+    if (typed === null) return;
+    if (typed.trim() !== selected.school_name.trim()) {
+      toast.error('Name did not match — nothing deleted.');
+      return;
+    }
+    setBusy('delete');
+    try {
+      const res = await apiFetch(`/website/admin/clients/${selected.id}`, { method: 'DELETE' });
+      toast.success(`${res.school_name || selected.school_name} deleted`);
+      setSelectedId(null);
+      await load();
+    } catch (err) {
+      toast.error(err.message || 'Delete failed');
+    } finally {
+      setBusy('');
+    }
+  }
+
   async function resetOwnerPassword() {
     if (!selected) return;
     setBusy('password');
@@ -393,6 +421,43 @@ export default function AdminClientsPage() {
       toast.success(`Theme applied: ${res.theme_label || themeKey}`);
     } catch (err) {
       toast.error(err.message || 'Could not apply theme');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function savePortfolio() {
+    if (!selected) return;
+    setBusy('portfolio');
+    try {
+      const res = await apiFetch(`/website/admin/clients/${selected.id}/portfolio`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          visible: !!site.portfolio_visible,
+          theme_key: site.portfolio_theme || site.theme_color || 'royal',
+        }),
+      });
+      setSite((s) => ({
+        ...s,
+        portfolio_visible: res.portfolio_visible,
+        portfolio_theme: res.portfolio_theme,
+        slug: s.slug || res.slug,
+      }));
+      patchSelected({
+        website: {
+          ...(selected.website || {}),
+          slug: (selected.website || {}).slug || res.slug,
+          portfolio_visible: res.portfolio_visible,
+          portfolio_theme: res.portfolio_theme,
+        },
+      });
+      toast.success(
+        res.portfolio_visible
+          ? 'Client live in Design Portfolio'
+          : 'Client hidden from Design Portfolio'
+      );
+    } catch (err) {
+      toast.error(err.message || 'Could not update Design Portfolio');
     } finally {
       setBusy('');
     }
@@ -1041,6 +1106,19 @@ export default function AdminClientsPage() {
                     </button>
                     <button
                       type="button"
+                      onClick={deleteClient}
+                      disabled={busy === 'delete'}
+                      title="Delete this client permanently"
+                      className="p-2 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 disabled:opacity-50"
+                    >
+                      {busy === 'delete' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
                       onClick={toggleStatus}
                       disabled={busy === 'status'}
                       title={selected.is_active ? 'Suspend' : 'Activate'}
@@ -1101,6 +1179,20 @@ export default function AdminClientsPage() {
                           />
                         </label>
                       ))}
+                      <label className="block">
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Business Category</span>
+                        <select
+                          value={profile.category || 'school'}
+                          onChange={(e) => setProfile((p) => ({ ...p, category: e.target.value }))}
+                          className="mt-1 w-full px-3 py-2 text-xs border border-orange-200/80 rounded-lg bg-white"
+                        >
+                          {SITE_CATEGORIES.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                       <label className="block">
                         <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Board</span>
                         <select
@@ -1227,6 +1319,41 @@ export default function AdminClientsPage() {
                               ? 'Live'
                               : 'Draft'}
                       </span>
+                    </div>
+
+                    {/* ---- DESIGN PORTFOLIO (landing page) ---- */}
+                    <div className="rounded-xl border border-orange-100 bg-[#FFFDF9] px-3 py-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex items-center gap-2 text-[11px] font-bold text-[#1D2B4F]">
+                          <input
+                            type="checkbox"
+                            checked={!!site.portfolio_visible}
+                            onChange={(e) => setSite((s) => ({ ...s, portfolio_visible: e.target.checked }))}
+                            className="w-3.5 h-3.5 accent-[#EE6330]"
+                          />
+                          Show in Design Portfolio
+                        </label>
+                        <select
+                          value={site.portfolio_theme || site.theme_color || 'royal'}
+                          onChange={(e) => setSite((s) => ({ ...s, portfolio_theme: e.target.value }))}
+                          className="px-2 py-1 text-[11px] font-semibold border border-orange-200/80 rounded-md bg-white"
+                        >
+                          {themes.map((t) => (
+                            <option key={t.key} value={t.key}>{t.label}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={savePortfolio}
+                          disabled={busy === 'portfolio'}
+                          className="px-2.5 py-1 rounded-md bg-[#EE6330] text-white text-[10px] font-bold disabled:opacity-50"
+                        >
+                          {busy === 'portfolio' ? 'Saving…' : 'Save'}
+                        </button>
+                      </div>
+                      <p className="text-[10px] text-gray-500">
+                        Selected clients appear live on the landing page portfolio with this theme preview.
+                      </p>
                     </div>
 
                     {siteMode === 'ai' ? (

@@ -94,8 +94,11 @@ export default function WebsiteSetupPage() {
     apiFetch('/public/website-samples')
       .then((res) => {
         if (alive && res?.samples?.length) {
+          const myCat = school?.business_category || 'school';
+          const mine = res.samples.filter((s) => (s.category || 'school') === myCat);
+          const list = mine.length ? mine : res.samples.filter((s) => (s.category || 'school') === 'school');
           setSampleThemes(
-            res.samples.map((s, i) => ({
+            (list.length ? list : res.samples).map((s, i) => ({
               ...s,
               name: s.label || s.name || `Sample ${i + 1}`,
               tag: s.tag || `Sample ${i + 1}`,
@@ -107,7 +110,7 @@ export default function WebsiteSetupPage() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [school?.business_category]);
 
   const SAMPLE_SCHOOLS = sampleThemes;
 

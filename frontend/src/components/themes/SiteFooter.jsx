@@ -57,6 +57,7 @@ export default function SiteFooter({
   pal = {},
   variant = 'light',
   nav = null,
+  sampleNote = '',
   image = '',
 }) {
   const style = VARIANTS[variant] || VARIANTS.light;
@@ -94,7 +95,7 @@ export default function SiteFooter({
           </div>
           {w.tagline && <p className={`${style.text} leading-relaxed max-w-xs`}>{w.tagline}</p>}
           <p className={`${style.text} leading-relaxed max-w-xs`}>
-            {w.board || 'Co-educational'} · Admissions open for session {session}.
+            {sampleNote || `${w.board || 'Co-educational'} · Admissions open for session ${session}.`}
           </p>
           <SocialLinks w={w} style={style.social} />
         </div>

@@ -73,6 +73,7 @@ export default function GenericThemeView({
   handleAdmissionInquirySubmit,
   sendingAdmInquiry,
   mapUrl,
+  navItems,
 }) {
   const design = w?.theme_design || {};
   const rawContent = w?.theme_content || {};
@@ -121,7 +122,10 @@ export default function GenericThemeView({
   const controls = getThemeControls(w);
   const isPlainGallery = plainGallery(controls);
   // Fixed public navigation: Home · About · Academics · Gallery · Admissions · Contact
-  const pageNav = useMemo(() => siteAnchorNav(slug, qs), [slug, qs]);
+  const pageNav = useMemo(
+    () => (Array.isArray(navItems) && navItems.length ? navItems : siteAnchorNav(slug, qs)),
+    [slug, qs, navItems]
+  );
   const controlKeys = {
     hero: 'hero',
     about: 'intro_block',
@@ -140,6 +144,13 @@ export default function GenericThemeView({
   const faqs = Array.isArray(content.faqs) ? content.faqs : (w?.faqs || []);
   const gallery = Array.isArray(w?.gallery) ? visibleGallery(controls, w.gallery) : [];
   const titles = content.section_titles || {};
+  const sampleTitle = (key, fallback) => (isSample ? titles[key] || fallback : '');
+  const programmesHeading = isSample
+    ? sampleTitle('programmes', titles.specialities || 'What we offer')
+    : sectionTitle(controls, 'academics_title', txt(controls, 'programmes_title', titles.programmes || titles.specialities || 'Programmes'));
+  const faqHeading = isSample ? sampleTitle('faq', 'Questions') : txt(controls, 'faq_title', titles.faq || 'Frequently asked questions');
+  const galleryHeading = isSample ? sampleTitle('gallery', 'Gallery') : sectionTitle(controls, 'site_gallery_title', 'Campus life');
+  const contactHeading = isSample ? sampleTitle('contact', 'Contact us') : txt(controls, 'contact_title', 'Contact Us');
 
   const shellStyle = {
     '--gc-primary': primary,
@@ -152,8 +163,14 @@ export default function GenericThemeView({
     background: surface,
   };
 
-  const primaryCta = txt(controls, 'hero_cta_primary', content.primary_cta || 'Book a campus visit');
-  const secondaryCta = txt(controls, 'hero_cta_secondary', content.secondary_cta || 'Apply online');
+  const primaryCta = isSample
+    ? content.primary_cta || 'Contact Us'
+    : txt(controls, 'hero_cta_primary', content.primary_cta || 'Book a campus visit');
+  const secondaryCta = isSample
+    ? content.secondary_cta || 'Enquire Now'
+    : txt(controls, 'hero_cta_secondary', content.secondary_cta || 'Apply online');
+  const secondaryHref = isSample ? '#contact' : `/school/${slug}/admissions${qs}`;
+  const topBarCta = isSample ? content.primary_cta || content.secondary_cta || '' : '';
 
   const anchor = (label, i) => {
     const id = sectionOrder(design)[Math.min(i + 1, sectionOrder(design).length - 1)];
@@ -174,7 +191,7 @@ export default function GenericThemeView({
               <a href={waHref || `#contact`} className="px-6 py-3 text-sm font-bold text-white" style={{ background: primary, borderRadius: radius }}>
                 {primaryCta}
               </a>
-              <a href={`/school/${slug}/admissions${qs}`} className="px-6 py-3 text-sm font-bold border" style={{ borderColor: primary, color: primary, borderRadius: radius }}>
+              <a href={secondaryHref} className="px-6 py-3 text-sm font-bold border" style={{ borderColor: primary, color: primary, borderRadius: radius }}>
                 {secondaryCta}
               </a>
             </div>
@@ -196,7 +213,7 @@ export default function GenericThemeView({
             <p className="mt-4 text-sm sm:text-base text-white/85 max-w-xl">{subtitle}</p>
             <div className="mt-7 flex flex-wrap gap-3">
               <a href="#contact" className="px-6 py-3 text-sm font-bold" style={{ background: accent, color: '#111', borderRadius: radius }}>{primaryCta}</a>
-              <a href={`/school/${slug}/admissions${qs}`} className="px-6 py-3 text-sm font-bold border border-white/60 text-white" style={{ borderRadius: radius }}>{secondaryCta}</a>
+              <a href={secondaryHref} className="px-6 py-3 text-sm font-bold border border-white/60 text-white" style={{ borderRadius: radius }}>{secondaryCta}</a>
             </div>
           </div>
         </section>
@@ -211,7 +228,7 @@ export default function GenericThemeView({
             <p className="mt-4 text-sm sm:text-base text-white/85 max-w-2xl">{subtitle}</p>
             <div className="mt-7 flex flex-wrap gap-3">
               <a href="#contact" className="px-6 py-3 text-sm font-bold" style={{ background: '#fff', color: primary, borderRadius: radius }}>{primaryCta}</a>
-              <a href={`/school/${slug}/admissions${qs}`} className="px-6 py-3 text-sm font-bold border border-white/70 text-white" style={{ borderRadius: radius }}>{secondaryCta}</a>
+              <a href={secondaryHref} className="px-6 py-3 text-sm font-bold border border-white/70 text-white" style={{ borderRadius: radius }}>{secondaryCta}</a>
             </div>
             <div className="mt-9 grid grid-cols-3 gap-2 sm:gap-3">
               {[imgs.classroom, imgs.admissions, imgs.campus_life].map((src, i) => (
@@ -242,7 +259,7 @@ export default function GenericThemeView({
             <p className="mt-4 text-sm sm:text-base opacity-70">{subtitle}</p>
             <div className="mt-7 flex flex-wrap gap-3">
               <a href="#contact" className="px-6 py-3 text-sm font-bold text-white" style={{ background: primary, borderRadius: radius }}>{primaryCta}</a>
-              <a href={`/school/${slug}/admissions${qs}`} className="px-6 py-3 text-sm font-bold border" style={{ borderColor: primary, color: primary, borderRadius: radius }}>{secondaryCta}</a>
+              <a href={secondaryHref} className="px-6 py-3 text-sm font-bold border" style={{ borderColor: primary, color: primary, borderRadius: radius }}>{secondaryCta}</a>
             </div>
             {highlights.length > 0 && (
               <ul className="mt-6 grid sm:grid-cols-2 gap-2 text-xs">
@@ -322,7 +339,7 @@ export default function GenericThemeView({
           <section key={id} id="programmes" className={`px-5 sm:px-10 ${pad}`} style={{ background: surface === '#ffffff' ? '#fbfbfd' : surface }}>
             <div className="max-w-6xl mx-auto">
               <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>
-                {sectionTitle(controls, 'academics_title', txt(controls, 'programmes_title', titles.programmes || titles.specialities || 'Programmes'))}
+                {programmesHeading}
               </h2>
               <div className="mt-6 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {programmes.slice(0, 6).map((p, i) => (
@@ -346,7 +363,7 @@ export default function GenericThemeView({
         return (
           <section key={id} id="gallery" className={`px-5 sm:px-10 ${pad}`}>
             <div className="max-w-6xl mx-auto">
-              <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>{titles.gallery || sectionTitle(controls, 'site_gallery_title', 'Campus life')}</h2>
+              <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>{galleryHeading}</h2>
               {titles.gallery_sub && <p className="mt-2 text-sm opacity-65">{titles.gallery_sub}</p>}
               <div className={`mt-6 grid gap-3 ${isPlainGallery ? 'grid-cols-1' : 'grid-cols-2 md:grid-cols-3'}`}>
                 {photos.map((p, i) => (
@@ -381,7 +398,7 @@ export default function GenericThemeView({
         return faqs.length ? (
           <section key={id} id="faq" className={`px-5 sm:px-10 ${pad}`} style={{ background: `${primary}08` }}>
             <div className="max-w-3xl mx-auto">
-              <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>{txt(controls, 'faq_title', titles.faq || 'Frequently asked questions')}</h2>
+              <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>{faqHeading}</h2>
               <div className="mt-5 space-y-2">
                 {faqs.slice(0, 6).map((f, i) => (
                   <div key={f.question || i} className="bg-white border" style={{ borderRadius: radius, borderColor: `${primary}1f` }}>
@@ -419,10 +436,16 @@ export default function GenericThemeView({
           <section key={id} id="admissions" className={`px-5 sm:px-10 ${pad}`} style={{ background: `${primary}0a` }}>
             <div className="max-w-3xl mx-auto">
               <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>
-                {titles.admissions || `Admissions open ${admissionSession(w)}`}
+                {isSample
+                  ? sampleTitle('admissions', content.primary_cta || 'Enquire now')
+                  : titles.admissions || `Admissions open ${admissionSession(w)}`}
               </h2>
               <p className="mt-2 text-sm opacity-65">
-                {w?.classes_offered ? `Classes offered: ${w.classes_offered}` : txt(controls, 'adm_intro', 'Share your details and our admissions desk will call you back.')}
+                {isSample
+                  ? 'Share your details and our team will call you back.'
+                  : w?.classes_offered
+                    ? `Classes offered: ${w.classes_offered}`
+                    : txt(controls, 'adm_intro', 'Share your details and our admissions desk will call you back.')}
               </p>
               <form
                 onSubmit={handleAdmissionInquirySubmit}
@@ -448,7 +471,7 @@ export default function GenericThemeView({
                   rows={4}
                   value={admInquiry?.message || ''}
                   onChange={(e) => setAdmInquiry?.({ ...admInquiry, message: e.target.value })}
-                  placeholder={txt(controls, 'form_inquiry_placeholder', 'Your inquiry — class, session, fees…')}
+                  placeholder={isSample ? 'Tell us what you need — service, package or pricing…' : txt(controls, 'form_inquiry_placeholder', 'Your inquiry — class, session, fees…')}
                   className="px-3 py-2 text-xs border border-slate-200 rounded-lg"
                 />
                 <button
@@ -468,8 +491,8 @@ export default function GenericThemeView({
         return (
           <section key={id} id="contact" className={`px-5 sm:px-10 ${pad}`} style={{ background: ink }}>
             <div className="max-w-4xl mx-auto text-white">
-              <h2 className="text-2xl sm:text-3xl font-black">{txt(controls, 'contact_title', 'Contact Us')}</h2>
-              <p className="mt-2 text-sm text-white/70">{txt(controls, 'contact_subtitle', 'Reach out to our campus office for visits, admissions or general queries.')}</p>
+              <h2 className="text-2xl sm:text-3xl font-black">{contactHeading}</h2>
+              <p className="mt-2 text-sm text-white/70">{isSample ? 'Reach out for bookings, pricing or a quick consultation.' : txt(controls, 'contact_subtitle', 'Reach out to our campus office for visits, admissions or general queries.')}</p>
               <div className="mt-5 grid sm:grid-cols-2 gap-3 text-xs text-white/85">
                 {w?.phone && (
                   <a href={`tel:${w.phone}`} className="flex items-center gap-2 hover:underline">
@@ -515,10 +538,10 @@ export default function GenericThemeView({
 
   return (
     <div style={shellStyle}>
-      <SiteTopBar w={w || {}} slug={slug} qs={qs} pal={pal} />
+      <SiteTopBar w={w || {}} slug={slug} qs={qs} pal={pal} ctaLabel={topBarCta} />
       <header className="sticky top-0 z-50 border-b backdrop-blur shadow-sm" style={{ background: '#ffffffdd', borderColor: `${primary}1f` }}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <a href={`/school/${slug}${qs}`} className="flex items-center gap-2 min-w-0">
+          <a href={slug ? `/school/${slug}${qs}` : '#top'} className="flex items-center gap-2 min-w-0">
             {w?.logo_url ? (
               <img src={resolveMediaUrl(w.logo_url)} alt={brand} className="h-9 w-9 object-contain" />
             ) : (
@@ -611,7 +634,7 @@ export default function GenericThemeView({
       })()}
 
       {sectionOn(controls, 'footer') && (
-        <SiteFooter w={w || {}} slug={slug} qs={qs} pal={pal} waHref={waHref} nav={pageNav} variant="minimal" />
+        <SiteFooter w={w || {}} slug={slug} qs={qs} pal={pal} waHref={waHref} nav={pageNav} variant="minimal" sampleNote={isSample ? (content.footer_note || '') : ''} />
       )}
     </div>
   );

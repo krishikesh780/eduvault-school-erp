@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 from app.api.v1.features import require_feature
+from app.core import site_categories
 from app.core.ai_site import (
     PRESETS,
     PROVIDER_DEFAULTS,
@@ -52,6 +53,7 @@ from app.models.models import (
     SaasDemoEnquiry,
     SaasSiteContent,
     School,
+    SchoolFeature,
     SchoolNotice,
     SchoolStaffMember,
     SchoolWebsite,
@@ -97,8 +99,7 @@ AI_THEME_SECTIONS = {
     "results",
 }
 AI_THEME_CATEGORY_LABELS: Dict[str, Dict[str, str]] = {
-    "school": {"label": "K-12 School"},
-    "coaching": {"label": "Coaching / Test Prep"},
+    c["key"]: {"label": c["label"]} for c in site_categories.CATEGORIES
 }
 
 
@@ -164,17 +165,47 @@ SEED_WEBSITE_THEMES: List[Dict[str, Any]] = [
 
 
 def seed_website_themes(db: Session) -> None:
-    """Insert the 4 shipped layouts the first time, then never touch them again."""
+    """Insert the shipped layouts the first time, then only add newly shipped ones."""
     global _THEMES_SEEDED
     if _THEMES_SEEDED:
         return
     try:
         existing = {t.theme_key for t in db.query(WebsiteTheme).all()}
         changed = False
-        for row in SEED_WEBSITE_THEMES:
+        rows = list(SEED_WEBSITE_THEMES) + site_categories.seed_theme_rows()
+        for row in rows:
             if row["theme_key"] in existing:
                 continue
-            db.add(WebsiteTheme(**row))
+            payload = dict(row)
+            design = payload.pop("layout_spec_json", None)
+            content = payload.pop("content_json", None)
+            db.add(
+                WebsiteTheme(
+                    **payload,
+                    layout_spec_json=json.dumps(design or {}, ensure_ascii=False),
+                    content_json=json.dumps(content or {}, ensure_ascii=False),
+                )
+            )
+            changed = True
+        if changed:
+            db.commit()
+        # Additive refresh: earlier seeded rows get the newer category headings
+        # (contact/admissions CTA) without overwriting any Super Admin edits.
+        demos = site_categories.theme_demo_payloads()
+        for key, demo in demos.items():
+            row = db.query(WebsiteTheme).filter(WebsiteTheme.theme_key == key).first()
+            if not row or row.source != "manual":
+                continue
+            try:
+                saved = json.loads(row.content_json or "{}")
+            except Exception:
+                saved = {}
+            titles = saved.get("section_titles") if isinstance(saved, dict) else None
+            if isinstance(titles, dict) and titles.get("contact"):
+                continue
+            merged = dict(demo.get("content") or {})
+            merged["section_titles"] = {**(demo.get("content", {}).get("section_titles") or {})}
+            row.content_json = json.dumps(merged, ensure_ascii=False)
             changed = True
         if changed:
             db.commit()
@@ -674,6 +705,8 @@ def _default_payload(school: School) -> dict:
         "slug": slug,
         "is_published": False,
         "theme_color": "royal",
+        "portfolio_visible": False,
+        "portfolio_theme": "",
         "brand_name": school.school_name,
         "tagline": f"Inspiring Excellence in Education · {city}",
         "logo_url": "",
@@ -805,6 +838,8 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
         "dns_target": site.dns_target or DNS_DEFAULT_TARGET,
         "dns_verified_at": site.dns_verified_at.isoformat() if site.dns_verified_at else None,
         "dns_last_check": _json_safe(site.dns_last_check_json),
+        "portfolio_visible": bool(getattr(site, "portfolio_visible", True)),
+        "portfolio_theme": (getattr(site, "portfolio_theme", "") or ""),
         "link_sent_at": site.link_sent_at.isoformat() if site.link_sent_at else None,
         "link_sent_to": site.link_sent_to or "",
         "public_path": f"/school/{site.slug}",
@@ -1759,14 +1794,14 @@ def _guard_generation(db: Session, current: School, conf: Optional[AiProviderCon
     if not _builder_enabled(conf):
         raise HTTPException(
             status_code=400,
-            detail="AI website builder is not available right now. Please contact your EduVault account manager.",
+            detail="AI website builder is not available right now. Please contact your SmartWeb account manager.",
         )
     build = _get_build_row(db, current.id)
     _roll_quota(build)
     if build.is_locked:
         raise HTTPException(
             status_code=403,
-            detail="Your AI website is locked after final submission. Request an unlock from EduVault support to rebuild it.",
+            detail="Your AI website is locked after final submission. Request an unlock from SmartWeb support to rebuild it.",
         )
     limit = _builder_limit(conf, cfg)
     if int(build.generations_used or 0) >= limit:
@@ -2569,11 +2604,11 @@ def client_ai_builder_submit(
     db.refresh(build)
 
     message = (
-        "Your website is published and locked. Request an unlock from EduVault support to make changes."
+        "Your website is published and locked. Request an unlock from SmartWeb support to make changes."
         if body.publish and lock_now
         else "Your website is published. You can keep editing it anytime."
         if body.publish
-        else "Website is ready. It is now locked — EduVault will review and publish it."
+        else "Website is ready. It is now locked — SmartWeb will review and publish it."
         if lock_now
         else "Website content submitted. You can keep editing it anytime."
     )
@@ -2594,7 +2629,7 @@ def client_ai_builder_request_unlock(
     db: Session = Depends(get_db),
     current: School = Depends(get_current_school),
 ):
-    """Client asks EduVault to re-open the builder. Super Admin owns the unlock."""
+    """Client asks SmartWeb to re-open the builder. Super Admin owns the unlock."""
     conf = _get_ai_config(db)
     build = _get_build_row(db, current.id)
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
@@ -2605,7 +2640,7 @@ def client_ai_builder_request_unlock(
         }
     if build.unlock_requested_at:
         return {
-            "message": "Unlock request already sent. EduVault support will respond shortly.",
+            "message": "Unlock request already sent. SmartWeb support will respond shortly.",
             "state": _builder_state(build, conf, site, current, _website_module_cfg(db), db),
         }
     build.unlock_requested_at = datetime.now(timezone.utc)
@@ -2613,7 +2648,7 @@ def client_ai_builder_request_unlock(
     db.commit()
     db.refresh(build)
     return {
-        "message": "Unlock request sent to EduVault support.",
+        "message": "Unlock request sent to SmartWeb support.",
         "state": _builder_state(build, conf, site, current, _website_module_cfg(db), db),
     }
 
@@ -3224,7 +3259,7 @@ async def admin_test_ai_settings(
     model = ((body.model or "").strip() or (conf.model if conf else "") or model_default)
 
     brief = {
-        "school_name": "EduVault Test School",
+        "school_name": "SmartWeb Test School",
         "board": "CBSE",
         "city": "New Delhi",
         "classes": "Nursery to Class XII",
@@ -3315,24 +3350,24 @@ DEFAULT_PLATFORM_THEME = "#EE6330"
 
 DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
     "brand": {
-        "name": "EduVault",
+        "name": "SmartWeb",
         "powered_by": "by SELECTION AIM",
         "footer_powered_by": "Powered by SELECTION AIM",
         "theme": DEFAULT_PLATFORM_THEME,
     },
     "home": {
-        "headline_prefix": "Smart",
-        "headline_highlight": "School Management",
-        "headline_suffix": "Software for Modern Schools",
-        "subtitle": "EduVault unites online admissions, student records, attendance, fee receipts, notices, and your official school website on one cloud platform.",
-        "primary_cta": "Request Demo",
-        "secondary_cta": "Try Live Portal",
-        "flow_pills": ["📝 Admissions", "✅ Attendance", "🧾 Fees", "🌐 Website"],
+        "headline_prefix": "One platform for",
+        "headline_highlight": "every business",
+        "headline_suffix": "and every role.",
+        "subtitle": "SmartWeb builds and runs your website, enquiries, staff, billing and reporting — for schools, coaching centres, universities, agencies, real estate, pharmacies, labs, hospitals, gyms and tax firms. One login, every category.",
+        "primary_cta": "Request Free Demo",
+        "secondary_cta": "See 40+ Live Designs",
+        "flow_pills": ["🏫 School", "🎯 Coaching", "🏥 Hospital", "⚖️ Tax", "🏋️ Gym", "🌐 Website"],
         "campus_kpis": [
-            {"value": "500+", "label": "Students"},
-            {"value": "96%", "label": "Present"},
-            {"value": "14", "label": "Admissions"},
-            {"value": "₹2.4L", "label": "Fee Paid"},
+            {"value": "10+", "label": "Business categories"},
+            {"value": "40+", "label": "Website themes"},
+            {"value": "24h", "label": "Go-live time"},
+            {"value": "1", "label": "Login for all"},
         ],
         "trust_strip": [
             {"badge": "CBSE", "name": "Delhi Public International Academy"},
@@ -3342,23 +3377,23 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
         ],
     },
     "features": {
-        "heading": "India's Complete Online School Management Software",
-        "subtitle": "An end-to-end campus ERP connecting parent enquiries, classrooms, fees, and your official school website.",
+        "heading": "One Platform. Every Business Category.",
+        "subtitle": "Pick your category and SmartWeb ships the website, the enquiry pipeline and the operations dashboard that industry actually needs — no custom code, no separate vendor.",
         "steps": [
-            {"emoji": "🌐", "badge": "STEP 1", "title": "School Website", "desc": "Parent fills admission form"},
-            {"emoji": "📝", "badge": "+3 NEW", "title": "Admission Desk", "desc": "1-Click enroll to class"},
-            {"emoji": "✅", "badge": "96%", "title": "Daily Attendance", "desc": "Class register in seconds"},
-            {"emoji": "🧾", "badge": "PAID", "title": "Fees & Notices", "desc": "Receipts + live circulars"},
+            {"emoji": "🎯", "badge": "STEP 1", "title": "Pick Your Category", "desc": "10 industries ready"},
+            {"emoji": "🌐", "badge": "AI", "title": "Website Draft", "desc": "Full pages in minutes"},
+            {"emoji": "🧾", "badge": "LIVE", "title": "Enquiries", "desc": "Pipeline + follow-up"},
+            {"emoji": "👥", "badge": "ROLES", "title": "Team & Billing", "desc": "Permissions + reports"},
         ],
         "campus_cards": [
-            {"image": "/images/admissions.jpg", "emoji": "📝", "title": "Admissions Office", "tag": "Enquiry → Enroll"},
-            {"image": "/images/classroom.jpg", "emoji": "👩‍🏫", "title": "Smart Classrooms", "tag": "Daily Attendance"},
-            {"image": "/images/hero-campus.jpg", "emoji": "🏫", "title": "Official Campus Site", "tag": ".edu.in + Notices"},
+            {"image": "/stock/pexels-6129242.webp", "emoji": "🧾", "title": "Enquiry Desk", "tag": "Lead → Client"},
+            {"image": "/stock/pexels-6476192.webp", "emoji": "👥", "title": "Team Workspace", "tag": "Roles & permissions"},
+            {"image": "/stock/pexels-12903168.webp", "emoji": "🌐", "title": "Managed Website", "tag": "Domain + hosting"},
         ],
     },
     "websites": {
-        "eyebrow": "Managed School Websites",
-        "heading": "Official Website Designs for Your Campus",
+        "eyebrow": "Managed Websites for Every Industry",
+        "heading": "Website designs for every business category",
         "cta_label": "Request Website Setup",
         "themes": [
             {"id": "emerald", "name": "Theme 1", "board": "CBSE", "swatch": "#00703c", "image": "/samples/school-emerald.png"},
@@ -3369,14 +3404,14 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
     },
     "live_demo": {
         "eyebrow": "Instant Experience",
-        "heading": "Schools Already Running on EduVault",
-        "login_link_label": "School Login",
+        "heading": "Live Websites Built on SmartWeb",
+        "login_link_label": "Client Login",
         "portals": [],
     },
     "testimonials": {
         "eyebrow": "Client Reviews",
-        "heading": "What School Leaders Say",
-        "subtitle": "Real feedback from principals, directors and academic heads running their campus on EduVault.",
+        "heading": "What Business Owners Say",
+        "subtitle": "Real feedback from school owners, agency founders, clinic managers and gym operators running their business on SmartWeb.",
         "items": [
             {
                 "name": "Academic Head",
@@ -3386,60 +3421,60 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
                 "quote": "Admissions, attendance and fee receipts moved into one dashboard. Our office saves close to two hours every single day.",
             },
             {
-                "name": "School Director",
+                "name": "Agency Founder",
                 "role": "Director",
-                "meta": "ICSE School · Lucknow",
+                "meta": "Digital Agency · Bengaluru",
                 "rating": 5,
-                "quote": "The website plus ERP in one subscription was the biggest win — parents apply online and we enroll in one click.",
+                "quote": "Our agency site and enquiry pipeline went live the same week. Leads now land in one dashboard instead of five inboxes.",
             },
             {
-                "name": "IT Coordinator",
-                "role": "Coordinator",
-                "meta": "IB School · Bengaluru",
-                "rating": 4,
-                "quote": "Setup took a single afternoon. Class-wise fee tracking and WhatsApp reminders alone recovered most of our pending dues.",
+                "name": "Clinic Manager",
+                "role": "Administrator",
+                "meta": "Multispeciality Clinic · Noida",
+                "rating": 5,
+                "quote": "Patients book appointments online and the front desk sees every enquiry in one place. Setup took a single afternoon.",
             },
         ],
     },
     "faqs": {
         "eyebrow": "Questions & Answers",
         "heading": "Frequently Asked Questions",
-        "subtitle": "Everything schools ask before moving their campus online with EduVault.",
+        "subtitle": "Everything businesses ask before moving their website and operations onto SmartWeb.",
         "items": [
             {
-                "question": "How long does it take to launch our school website?",
-                "answer": "Shared details are enough — AI drafts every page in minutes and the EduVault team publishes your site with a live link in 24–48 hours.",
+                "question": "Which business categories are supported?",
+                "answer": "Schools, coaching, universities, digital marketing, real estate, pharmacy, pathology, tax & accounting, gyms and hospitals/clinics — each with four ready designs and category-specific copy.",
             },
             {
-                "question": "Can we use our own school domain name?",
-                "answer": "Yes. You can use a free subdomain instantly or connect your own .edu.in / .com domain with DNS verification and free SSL.",
+                "question": "How long does it take to launch our website?",
+                "answer": "Shared details are enough — AI drafts every page in minutes and the SmartWeb team publishes your site with a live link in 24–48 hours.",
             },
             {
-                "question": "Is students' and fee data safe?",
-                "answer": "Every school gets an isolated tenant database with role-based access, so staff only see the modules allowed to them.",
+                "question": "Can we use our own domain name?",
+                "answer": "Yes. You can use a free subdomain instantly or connect your own .com / .in / .edu.in domain with DNS verification and free SSL.",
             },
             {
-                "question": "Does it work on mobile for parents and teachers?",
-                "answer": "EduVault is fully responsive — admissions, attendance and fee receipts work smoothly on any phone or tablet.",
+                "question": "Is our business and customer data safe?",
+                "answer": "Every account gets an isolated tenant database with role-based access, so staff only see the modules allowed to them.",
+            },
+            {
+                "question": "Does it work on mobile?",
+                "answer": "SmartWeb is fully responsive — your website, enquiries and dashboard work smoothly on any phone or tablet.",
             },
             {
                 "question": "What is included in the subscription?",
-                "answer": "Online admissions, student directory, attendance, fee register with receipts, notices, fee reminder automation and your managed school website.",
-            },
-            {
-                "question": "Can we migrate from Excel sheets or another ERP?",
-                "answer": "Yes. Our team imports your existing student and fee records in CSV format during onboarding at no extra cost.",
+                "answer": "A managed website, enquiry pipeline, team roles and permissions, notices and reminders, reporting dashboards and ongoing support.",
             },
         ],
     },
     "contact": {
         "eyebrow": "Powered by SELECTION AIM",
-        "heading": "Make Your School Smart with EduVault",
-        "form_title": "Book a Free School Demo",
-        "modal_heading": "Make Your School Smart",
-        "modal_highlight": "With EduVault ERP",
-        "modal_side_title": "Let's Make Your School Smart",
-        "modal_side_desc": "Automate admissions, attendance, fee receipts, and launch your official campus website with SELECTION AIM.",
+        "heading": "Launch Your Business Website with SmartWeb",
+        "form_title": "Book a Free Demo",
+        "modal_heading": "Grow Your Business",
+        "modal_highlight": "With SmartWeb",
+        "modal_side_title": "Let's Build Your Website",
+        "modal_side_desc": "Tell us your category and we will draft your website, enquiry flow and dashboard with SELECTION AIM.",
         "phone": "+91 97952 98080",
         "address": "Gurugram, Near Vatika Chowk, Haryana, India",
         "emails": [
@@ -3449,17 +3484,43 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
             "business@selectionaim.com",
             "careers@selectionaim.com",
         ],
-        "copyright_text": "EduVault · Powered by SELECTION AIM.",
+        "copyright_text": "SmartWeb · Powered by SELECTION AIM.",
     },
 }
+
+
+LEGACY_HOME_MARKERS = ("School Management", "Modern Schools", "campus ERP", "school website")
 
 
 def _merge_saas_content(saved: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     merged = copy.deepcopy(DEFAULT_SAAS_SITE_CONTENT)
     if not isinstance(saved, dict):
         return merged
+    # One-time copy refresh: the platform went multi-industry, so legacy school-only
+    # marketing copy stored in older DB rows is replaced with the new category copy.
+    saved_home = saved.get("home") if isinstance(saved.get("home"), dict) else {}
+    is_legacy = any(
+        marker in f"{saved_home.get('headline_prefix', '')} {saved_home.get('headline_highlight', '')} {saved_home.get('headline_suffix', '')} {saved_home.get('subtitle', '')}"
+        for marker in LEGACY_HOME_MARKERS
+    )
+    if is_legacy:
+        for stale_key in ("home", "features", "testimonials", "faqs"):
+            saved.pop(stale_key, None)
+        # Contact keeps real phone/email/address — only the school-specific copy is refreshed.
+        saved_contact = saved.get("contact") if isinstance(saved.get("contact"), dict) else {}
+        for copy_key, default_val in merged["contact"].items():
+            if copy_key in ("phone", "address", "emails", "copyright_text"):
+                continue
+            saved_contact.pop(copy_key, None)
+        saved["contact"] = saved_contact
+    saved_websites = saved.get("websites") if isinstance(saved.get("websites"), dict) else {}
+    if saved_websites.get("eyebrow") == "Managed School Websites":
+        saved_websites = {**saved_websites, **{
+            "eyebrow": merged["websites"]["eyebrow"],
+            "heading": merged["websites"]["heading"],
+        }}
     for section_key, default_section in merged.items():
-        incoming = saved.get(section_key)
+        incoming = saved_websites if section_key == "websites" else saved.get(section_key)
         if isinstance(incoming, dict):
             for field_key, val in incoming.items():
                 if field_key in default_section and val is not None:
@@ -3492,6 +3553,8 @@ class SaasDemoEnquiryIn(BaseModel):
     school_name: Optional[str] = ""
     phone: str
     email: Optional[str] = ""
+    category: Optional[str] = ""
+    country: Optional[str] = ""
 
 
 class SaasDemoEnquiryUpdateIn(BaseModel):
@@ -3563,6 +3626,7 @@ def get_public_website_samples(db: Session = Depends(get_db)):
             "name": s.school_name,
             "board": s.board or "CBSE",
             "city": s.city or "India",
+            "category": (getattr(s, "business_category", "") or "school"),
             "slug": (sites.get(s.id).slug if sites.get(s.id) else "") or "",
             "students": int(student_counts.get(s.id, 0)),
             "is_published": bool(sites.get(s.id).is_published) if sites.get(s.id) else False,
@@ -3578,13 +3642,155 @@ def get_public_website_samples(db: Session = Depends(get_db)):
 
     active_themes = _theme_rows(db, active_only=True)
     samples = [_sample_payload(t) for t in active_themes] or WEBSITE_SAMPLE_THEMES
+
+    # Design Portfolio = Super Admin hand-picked clients from Client Control.
+    approved_ids = {s.id for s in schools if tenant_status(s) == "active"}
+    portfolio = []
+    theme_samples = []
+    for row in related_schools:
+        site = sites.get(row["id"])
+        if not row["slug"] or row["id"] not in approved_ids:
+            continue
+        if not (site and site.portfolio_visible):
+            continue
+        theme_key = ((site.portfolio_theme or "") if site else "") or row["theme_color"]
+        # Only an explicit Super Admin override needs the preview overlay; otherwise
+        # the portfolio mirrors the school's own live theme + colours.
+        override = (site.portfolio_theme or "").strip() if site else ""
+        portfolio.append({**row, "preview_theme": override})
+        theme_samples.append(
+            {
+                "id": theme_key,
+                "slug": row["slug"],
+                "school_id": row["id"],
+                "school_name": row["name"],
+                "board": row["board"],
+                "city": row["city"],
+                "category": row.get("category") or "school",
+            }
+        )
+
+    # Category catalog → its shipped starter themes + live client websites.
+    # Legacy base layouts (keys emerald/crimson/royal/indigo) are engine skeletons,
+    # not portfolio designs; every named design shows up under its category.
+    by_category: Dict[str, List[Dict[str, Any]]] = {}
+    for t in samples:
+        if str(t.get("id") or "") in THEME_LAYOUTS:
+            continue
+        label = re.sub(r"^theme\s*\d+\s*[·:\-–]*\s*", "", str(t.get("label") or ""), flags=re.I).strip()
+        item = {**t, "label": label} if label else t
+        by_category.setdefault(str(item.get("category") or "school"), []).append(item)
+    clients_by_category: Dict[str, List[Dict[str, Any]]] = {}
+    for row in portfolio:
+        clients_by_category.setdefault(str(row.get("category") or "school"), []).append(row)
+
+    categories = []
+    for cat in site_categories.CATEGORIES:
+        key = cat["key"]
+        categories.append(
+            {
+                **cat,
+                "themes": by_category.get(key, []),
+                "clients": clients_by_category.get(key, []),
+            }
+        )
+
     return {
         "samples": samples,
         "themes": samples,
+        "categories": categories,
         "layouts": list(THEME_LAYOUTS),
         "portals": portals,
         "schools": related_schools,
+        "portfolio": portfolio,
+        "theme_samples": theme_samples,
         "preview_slug": preview_slug or (related_schools[0]["slug"] if related_schools else ""),
+    }
+
+
+@router.get("/public/theme-samples/{theme_key}")
+def get_public_theme_sample(theme_key: str, db: Session = Depends(get_db)):
+    """Standalone preview of one theme (no client needed) for the Design Portfolio."""
+    key = (theme_key or "").strip().lower()
+    seed_website_themes(db)
+    row = db.query(WebsiteTheme).filter(WebsiteTheme.theme_key == key).first()
+
+    demo = site_categories.theme_demo_payloads().get(key) or {}
+    if not row and not demo:
+        raise HTTPException(status_code=404, detail="Theme not found.")
+
+    if row:
+        design = _safe_json_obj(row.layout_spec_json)
+        content = _safe_json_obj(row.content_json)
+        meta = {
+            "key": row.theme_key,
+            "label": row.label,
+            "tag": row.tag or "",
+            "category": row.category or "school",
+            "layout": row.layout or "emerald",
+            "swatch": row.swatch or "#00703c",
+            "accent": row.accent or "#facc15",
+            "description": row.description or "",
+        }
+    else:
+        design = demo.get("design") or {}
+        content = demo.get("content") or {}
+        meta = {k: demo.get(k) for k in ("key", "label", "tag", "category", "layout", "swatch", "accent", "description")}
+
+    demo_contents = site_categories.CATEGORY_COPY.get(meta.get("category") or "school", {})
+    contact = content.get("contact") if isinstance(content.get("contact"), dict) else {}
+    brand = content.get("brand_name") or demo_contents.get("brand") or meta["label"]
+
+    w = {
+        "exists": True,
+        "slug": "",
+        "brand_name": brand,
+        "tagline": content.get("tagline") or "",
+        "hero_title": content.get("hero_title") or "",
+        "hero_subtitle": content.get("hero_subtitle") or "",
+        "board": meta.get("tag") or "",
+        "admission_session": current_session(),
+        "admissions_open": True,
+        "admission_notice": "",
+        "classes_offered": "",
+        "admission_fee_note": "",
+        "programs": content.get("programmes") or [],
+        "gallery": [],
+        "faqs": content.get("faqs") or [],
+        "photos": [],
+        "videos": [],
+        "theme_images": {},
+        "theme_controls": {},
+        "about_title": content.get("about_title") or "",
+        "about_description": content.get("about") or "",
+        "principal_message": "",
+        "years_excellence": "",
+        "affiliation_no": "",
+        "school_code": "",
+        "phone": contact.get("phone", ""),
+        "whatsapp": contact.get("phone", ""),
+        "email": contact.get("email", ""),
+        "address": contact.get("address", ""),
+        "city": contact.get("address", ""),
+        "school_hours": "",
+        "transport_available": False,
+        "transport_note": "",
+        "google_maps_url": "",
+        "social": {},
+        "theme_color": meta.get("layout") or "emerald",
+        "theme_layout": meta.get("layout") or "emerald",
+        "theme_swatch": meta.get("swatch") or "#00703c",
+        "theme_accent": meta.get("accent") or "#facc15",
+        "theme_label": meta.get("label") or "",
+        "theme_category": meta.get("category") or "school",
+        "theme_design": design,
+        "theme_content": content,
+        "is_published": True,
+    }
+    return {
+        "theme": meta,
+        "website": w,
+        "category": site_categories.CATEGORY_BY_KEY.get(meta.get("category") or "school"),
     }
 
 
@@ -3928,7 +4134,7 @@ def _platform_theme(db: Session) -> Dict[str, str]:
     brand = content.get("brand") or {}
     return {
         "theme_color": _normalize_platform_theme(brand.get("theme")),
-        "brand_name": str(brand.get("name") or "EduVault"),
+        "brand_name": str(brand.get("name") or "SmartWeb"),
     }
 
 
@@ -3959,6 +4165,8 @@ def submit_public_saas_demo_request(
         school_name=(body.school_name or "").strip()[:180],
         phone=body.phone.strip()[:40],
         email=(body.email or "").strip()[:160],
+        category=(body.category or "").strip()[:40],
+        country=(body.country or "").strip()[:60],
         status="new",
     )
     db.add(item)
@@ -4047,6 +4255,8 @@ def admin_list_demo_requests(
                 "school_name": r.school_name or "",
                 "phone": r.phone,
                 "email": r.email or "",
+                "category": getattr(r, "category", "") or "",
+                "country": getattr(r, "country", "") or "",
                 "status": r.status or "new",
                 "notes": r.notes or "",
                 "created_at": r.created_at.isoformat() if r.created_at else None,
@@ -4431,6 +4641,7 @@ def admin_clients_access(
                     "phone": sch.phone or "",
                     "city": sch.city or "",
                     "board": sch.board or "CBSE",
+                    "category": (getattr(sch, "business_category", "") or "school"),
                     "is_active": bool(sch.is_active),
                     "status": tenant_status(sch),
                     "review_note": sch.review_note or "",
@@ -4454,6 +4665,10 @@ def admin_clients_access(
                     "dns_target": (site.dns_target if site else DNS_DEFAULT_TARGET) or DNS_DEFAULT_TARGET,
                     "dns_verified_at": site.dns_verified_at.isoformat() if site and site.dns_verified_at else None,
                     "dns_last_check": _json_safe(site.dns_last_check_json) if site else {},
+                    "gallery_photo_limit": int(site.gallery_photo_limit or 50) if site else 50,
+                    "gallery_video_limit": int(site.gallery_video_limit or 50) if site else 50,
+                    "portfolio_visible": bool(site.portfolio_visible) if site else False,
+                    "portfolio_theme": (site.portfolio_theme or "") if site else "",
                 },
                 "users": combined,
                 "user_count": len(combined),
@@ -4540,6 +4755,101 @@ def admin_delete_client_user(
     return {"deleted": True, "id": user_id}
 
 
+@router.delete("/website/admin/clients/{school_id}")
+def admin_delete_client_school(
+    school_id: int,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    """Permanently remove a client school and every record that belongs to it."""
+    school = db.query(School).filter(School.id == school_id).first()
+    if not school:
+        raise HTTPException(status_code=404, detail="Client school not found.")
+    if (school.role or "") == "super_admin":
+        raise HTTPException(status_code=400, detail="The platform account cannot be deleted.")
+
+    name = school.school_name
+    for model in (
+        AttendanceRecord,
+        FeePayment,
+        AdmissionApplication,
+        Student,
+        SchoolNotice,
+        WebsiteInquiry,
+        AiWebsiteBuild,
+        SchoolStaffMember,
+        SchoolFeature,
+    ):
+        try:
+            db.query(model).filter(model.school_id == school.id).delete(synchronize_session=False)
+        except Exception:  # noqa: BLE001 — table may not exist yet
+            db.rollback()
+
+    # Auth logins, reminders, diary, materials, theme/domain row.
+    for table in (
+        "auth_users",
+        "fee_reminder_settings",
+        "fee_reminder_schedules",
+        "fee_reminder_logs",
+        "study_materials",
+        "daily_diary_entries",
+        "fee_configurations",
+    ):
+        try:
+            db.execute(text(f"DELETE FROM {table} WHERE school_id = :sid"), {"sid": school.id})
+        except Exception:  # noqa: BLE001
+            db.rollback()
+
+    db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).delete(synchronize_session=False)
+    db.delete(school)
+    db.commit()
+    return {"deleted": True, "id": school_id, "school_name": name}
+
+
+class ClientPortfolioIn(BaseModel):
+    visible: bool = True
+    theme_key: Optional[str] = ""
+
+
+@router.put("/website/admin/clients/{school_id}/portfolio")
+def admin_set_client_portfolio(
+    school_id: int,
+    body: ClientPortfolioIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    """Toggle a client in the public Design Portfolio and pick the previewed theme."""
+    school = db.query(School).filter(School.id == school_id).first()
+    if not school:
+        raise HTTPException(status_code=404, detail="Client school not found.")
+
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    if not site:
+        seed_website_themes(db)
+        desired = _slugify(school.school_name, f"school-{school.id}")
+        site = SchoolWebsite(
+            school_id=school.id,
+            slug=_unique_slug(db, desired, school.id),
+            brand_name=school.school_name,
+            theme_color=_normalize_theme(body.theme_key or "emerald", db, include_inactive=True),
+            board=(school.board or "CBSE").strip()[:80],
+            city=(school.city or "").strip()[:100],
+        )
+        db.add(site)
+        db.flush()
+
+    site.portfolio_visible = bool(body.visible)
+    if body.theme_key:
+        site.portfolio_theme = _normalize_theme(body.theme_key, db, include_inactive=True)[:80]
+    db.commit()
+    return {
+        "school_id": school.id,
+        "slug": site.slug,
+        "portfolio_visible": bool(site.portfolio_visible),
+        "portfolio_theme": site.portfolio_theme or "",
+    }
+
+
 @router.put("/website/admin/clients/{school_id}/status")
 def admin_set_client_status(
     school_id: int,
@@ -4569,6 +4879,7 @@ class AdminClientCreateIn(BaseModel):
     phone: Optional[str] = ""
     city: Optional[str] = ""
     board: Optional[str] = "CBSE"
+    category: Optional[str] = "school"
     # ── optional instant website provisioning ──
     slug: Optional[str] = None            # subdomain label, e.g. "gd-school"
     theme_key: Optional[str] = None       # registry theme, e.g. "emerald"
@@ -4597,6 +4908,7 @@ class AdminClientProfileIn(BaseModel):
     board: Optional[str] = None
     affiliation_no: Optional[str] = None
     school_code: Optional[str] = None
+    category: Optional[str] = None
 
 
 class ClientPasswordResetIn(BaseModel):
@@ -4673,9 +4985,13 @@ def admin_create_client(
     if _email_taken(db, email):
         raise HTTPException(status_code=409, detail="This email is already used by another account.")
 
-    password = (body.password or "").strip() or f"EduVault@{_digits(6)}"
+    password = (body.password or "").strip() or f"SmartWeb@{_digits(6)}"
     if len(password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+
+    cat_key = (body.category or "school").strip().lower()
+    if cat_key not in site_categories.CATEGORY_KEYS:
+        cat_key = "school"
 
     school = School(
         school_name=name,
@@ -4686,6 +5002,7 @@ def admin_create_client(
         city=(body.city or "").strip()[:100],
         board=(body.board or "CBSE").strip()[:60],
         role="school",
+        business_category=cat_key,
         is_active=True,
     )
     db.add(school)
@@ -4725,6 +5042,7 @@ def admin_create_client(
         auto_tagline = (body.tagline or "").strip()[:220] or (
             f"{board}-affiliated campus in {city}" if city else f"{board}-affiliated campus"
         )
+        cat_copy = site_categories.CATEGORY_COPY.get(cat_key, {})
         is_senior = any(k in classes.upper() for k in ("XII", "XI", "SENIOR"))
         programs = [
             {
@@ -4747,6 +5065,10 @@ def admin_create_client(
                     "description": "Science, Commerce & Humanities streams with competitive-exam mentorship and a strong board-exam track record.",
                 }
             )
+        if cat_key != "school" and cat_copy:
+            auto_tagline = (body.tagline or "").strip()[:220] or cat_copy["tagline"]
+            programs = [dict(p) for p in cat_copy["programmes"]]
+            classes = classes or cat_copy["programmes"][0]["meta"]
         site = SchoolWebsite(
             school_id=school.id,
             slug=clean_slug,
@@ -4791,7 +5113,8 @@ def admin_create_client(
             "email": school.email,
             "phone": school.phone or "",
             "city": school.city or "",
-            "board": school.board or "CBSE",
+            "board": (school.board or "CBSE"),
+            "category": (school.business_category or "school"),
             "is_active": bool(school.is_active),
             "student_count": 0,
             "admission_count": 0,
@@ -4846,6 +5169,9 @@ def admin_update_client_profile(
         school.affiliation_no = body.affiliation_no.strip()[:80]
     if body.school_code is not None:
         school.school_code = body.school_code.strip()[:60]
+    if body.category is not None:
+        cat = (body.category or "").strip().lower()
+        school.business_category = cat if cat in site_categories.CATEGORY_KEYS else "school"
     db.commit()
     db.refresh(school)
     return {
@@ -4858,6 +5184,7 @@ def admin_update_client_profile(
         "board": school.board or "CBSE",
         "affiliation_no": school.affiliation_no or "",
         "school_code": school.school_code or "",
+        "category": school.business_category or "school",
         "message": "School profile updated.",
     }
 
@@ -4872,7 +5199,7 @@ def admin_reset_client_password(
     school = db.query(School).filter(School.id == school_id, School.role != "super_admin").first()
     if not school:
         raise HTTPException(status_code=404, detail="Client school not found.")
-    password = (body.password or "").strip() or f"EduVault@{_digits(6)}"
+    password = (body.password or "").strip() or f"SmartWeb@{_digits(6)}"
     if len(password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
     school.password_hash = hash_password(password)
@@ -5549,7 +5876,7 @@ def admin_verify_client_dns(
         "matched_ips": matched,
         "ok": ok,
         "message": (
-            "DNS is correctly mapped and pointing to EduVault."
+            "DNS is correctly mapped and pointing to SmartWeb."
             if ok
             else "DNS not mapped yet — records are missing or still propagating."
         ),
@@ -5607,6 +5934,7 @@ def admin_list_all_school_websites(
                 "phone": sch.phone or "",
                 "city": sch.city or "",
                 "board": sch.board or "CBSE",
+                "category": (getattr(sch, "business_category", "") or "school"),
                 "student_count": int(student_counts.get(sch.id, 0)),
                 "admission_count": int(adm_counts.get(sch.id, 0)),
                 "status": tenant_status(sch),
@@ -5750,7 +6078,7 @@ def admin_send_school_website_link(
     hosted_url = f"{base_url}/school/{site.slug}"
     primary_url = f"https://{site.custom_domain}" if (site.custom_domain and site.domain_status == "verified_ssl") else hosted_url
     subject = (body.subject or f"Your Official School Website is Live — {site.brand_name}").strip()
-    extra_note = f"\n\nNote from EduVault Team:\n{body.custom_message.strip()}" if (body.custom_message or "").strip() else ""
+    extra_note = f"\n\nNote from SmartWeb Team:\n{body.custom_message.strip()}" if (body.custom_message or "").strip() else ""
     domain_line = (
         f"\nCustom Domain: https://{site.custom_domain} ({'Active with SSL' if site.domain_status == 'verified_ssl' else 'DNS Setup in Progress'})"
         if site.custom_domain
@@ -5768,7 +6096,7 @@ def admin_send_school_website_link(
         f"- Online Admissions Form (Auto-Synced to your ERP)\n"
         f"- Academics & Programs, About Us & Contact\n"
         f"{extra_note}\n\n"
-        f"Warm regards,\nEduVault AI Team"
+        f"Warm regards,\nSmartWeb AI Team"
     )
 
     smtp_sent = False

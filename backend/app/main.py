@@ -2,9 +2,9 @@ import mimetypes
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1 import (
@@ -179,12 +179,28 @@ def ready():
 
 # --- SPA hosting (production single origin) -------------------------------
 STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+
+
+def _render_shell(request: Request) -> str:
+    """Serve index.html with `__SITE_URL__` swapped for this deployment's origin.
+
+    Share cards need an absolute og:image URL, but the same bundle is deployed to
+    staging and production, so the origin is resolved per request (honouring the
+    proxy's X-Forwarded-* headers) instead of being hardcoded in the HTML.
+    """
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    if "__SITE_URL__" not in html:
+        return html
+    origin = str(request.base_url).rstrip("/")
+    return html.replace("__SITE_URL__", origin)
+
+
 if STATIC_DIR.exists():
     if (STATIC_DIR / "assets").exists():
         app.mount("/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
-    def spa_fallback(full_path: str):
+    def spa_fallback(request: Request, full_path: str):
         candidate = STATIC_DIR / full_path
         if full_path and candidate.is_file():
             # Bundled images (theme previews, stock photography) are immutable
@@ -194,7 +210,11 @@ if STATIC_DIR.exists():
             return FileResponse(candidate)
         # Never cache the shell: a stale index.html points at deleted asset
         # hashes and leaves users on a blank page after a deploy.
-        return FileResponse(
-            STATIC_DIR / "index.html",
+        #
+        # Social crawlers (WhatsApp / Facebook / Instagram / X / LinkedIn) do not
+        # execute JS and reject relative og:image URLs, so the shell's
+        # `%SITE_URL%` placeholders are filled with this deployment's real origin.
+        return HTMLResponse(
+            _render_shell(request),
             headers={"Cache-Control": "no-cache, must-revalidate"},
         )

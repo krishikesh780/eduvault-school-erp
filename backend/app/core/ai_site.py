@@ -5,6 +5,7 @@ import re
 from typing import Any, Dict, Optional, Tuple
 
 import httpx
+from app.core import site_categories
 
 PROVIDER_DEFAULTS: Dict[str, Tuple[str, str]] = {
     "openai": ("https://api.openai.com/v1", "gpt-4o-mini"),
@@ -304,11 +305,26 @@ async def rewrite_section(
 # ================= AI THEME DESIGNER (category → layout + colours + copy) =================
 
 THEME_SYSTEM_PROMPT = (
-    "You are a senior product designer and brand strategist for Indian schools and coaching "
-    "institutes. You design complete website themes: section layout, colour tokens, typography "
-    "pairing and publish-ready copy. Colours must be accessible (WCAG AA contrast on white). "
-    "Reply with valid JSON only."
+    "You are a senior product designer and brand strategist for Indian and US businesses: schools, "
+    "coaching institutes, universities, marketing agencies, real-estate brands, pharmacies, "
+    "diagnostic labs, tax & accounting firms, gyms and hospitals/clinics. You design complete website themes: section layout, colour tokens, "
+    "typography pairing and publish-ready copy. Colours must be accessible (WCAG AA contrast on "
+    "white). Reply with valid JSON only."
 )
+
+# Colour direction per industry — keeps generated palettes credible and premium.
+CATEGORY_PALETTE_HINT: Dict[str, str] = {
+    "school": "deep heritage green/navy with warm gold accents; avoid neon and pure black",
+    "coaching": "high-contrast crimson or royal blue with amber/orange accents for CTAs",
+    "university": "oxford navy, deep maroon or forest green with restrained gold accents",
+    "digital_marketing": "bold violet, electric blue or charcoal with a bright neon accent",
+    "real_estate": "charcoal, deep forest or navy with champagne/sandstone gold accents",
+    "pharmacy": "clinical teal or medical blue with fresh green accents; clean and hygienic",
+    "pathology": "lab blue or deep teal with a warm orange accent for urgent CTAs",
+    "tax": "deep navy or charcoal with a restrained gold accent; add a green or amber CTA for refund/deadline urgency",
+    "gym": "near-black charcoal or deep forest with a high-energy amber/lime accent; bold and high contrast",
+    "hospital": "clinical blue or healing teal with a warm orange/amber accent for emergency and appointment CTAs; clean, calm, high-trust",
+}
 
 CATEGORY_PRESETS: Dict[str, Dict[str, str]] = {
     "school": {
@@ -325,12 +341,68 @@ CATEGORY_PRESETS: Dict[str, Dict[str, str]] = {
         "tone": "high-energy, result-focused, aspirational",
         "sample_brand": "Your Coaching Institute",
     },
+    "university": {
+        "label": "University / College",
+        "audience": "class XII students, graduates and working professionals choosing a degree",
+        "sections": "hero, trust-stats, about, programmes, gallery, testimonials, faq, contact",
+        "tone": "authoritative, research-led, career-focused",
+        "sample_brand": "Your University",
+    },
+    "digital_marketing": {
+        "label": "Digital Marketing Agency",
+        "audience": "founders and marketing heads buying performance, SEO and creative",
+        "sections": "hero, trust-stats, programmes, gallery, testimonials, faq, contact",
+        "tone": "confident, data-driven, modern",
+        "sample_brand": "Your Agency",
+    },
+    "real_estate": {
+        "label": "Real Estate",
+        "audience": "home buyers and investors comparing projects and localities",
+        "sections": "hero, trust-stats, programmes, gallery, about, faq, contact",
+        "tone": "premium, reassuring, evidence-led",
+        "sample_brand": "Your Property Brand",
+    },
+    "pharmacy": {
+        "label": "Pharmacy",
+        "audience": "families ordering medicines, wellness products and refills",
+        "sections": "hero, trust-stats, programmes, about, faq, contact",
+        "tone": "caring, clinical, trustworthy",
+        "sample_brand": "Your Pharmacy",
+    },
+    "pathology": {
+        "label": "Pathology / Diagnostics",
+        "audience": "patients and doctors booking tests and home sample collection",
+        "sections": "hero, trust-stats, programmes, about, faq, contact",
+        "tone": "precise, clinical, reassuring",
+        "sample_brand": "Your Diagnostics Lab",
+    },
+    "tax": {
+        "label": "Tax & Accounting",
+        "audience": "individuals, freelancers and small-business owners filing US returns or Indian ITR",
+        "sections": "hero, trust-stats, programmes, about, testimonials, faq, contact",
+        "tone": "credible, precise, deadline-reassuring",
+        "sample_brand": "Your Tax & Accounting Firm",
+    },
+    "gym": {
+        "label": "Gym / Fitness Studio",
+        "audience": "beginners, lifters and busy professionals choosing a gym or personal trainer",
+        "sections": "hero, trust-stats, programmes, gallery, testimonials, faq, contact",
+        "tone": "high-energy, motivating, coaching-led",
+        "sample_brand": "Your Gym or Fitness Studio",
+    },
+    "hospital": {
+        "label": "Hospital / Clinic",
+        "audience": "patients and families choosing a hospital, specialist or clinic nearby",
+        "sections": "hero, trust-stats, programmes, about, faq, contact",
+        "tone": "calm, clinical, reassuring, accreditation-led",
+        "sample_brand": "Your Hospital or Clinic",
+    },
 }
 
 THEME_SCHEMA_HINT = """{
   "label": "<Theme N · a fresh, category-appropriate design name you invent>",
   "tag": "<Theme N · short category tag>",
-  "category": "<one of: school, coaching>",
+  "category": "<one of: school, coaching, university, digital_marketing, real_estate, pharmacy, pathology, tax, gym, hospital>",
   "design": {
     "layout": "<one of: emerald, crimson, royal, indigo>",
     "hero_style": "<one of: split, full-image, gradient, minimal>",
@@ -371,6 +443,8 @@ def theme_prompt(
     base_layout: str = "",
 ) -> str:
     preset = CATEGORY_PRESETS.get((category or "").strip().lower(), CATEGORY_PRESETS["school"])
+    palette = CATEGORY_PALETTE_HINT.get((category or "").strip().lower(), "")
+    existing = ", ".join(v["name"] for v in site_categories.VARIANTS.get((category or "").strip().lower(), []))
     layout_hint = (
         f"Use the '{base_layout}' base layout skeleton."
         if base_layout
@@ -381,6 +455,8 @@ def theme_prompt(
         f"Target audience: {preset['audience']}.\n"
         f"Recommended section set: {preset['sections']}.\n"
         f"Tone of voice: {preset['tone']}.\n"
+        f"Colour direction: {palette or 'premium, industry-appropriate palette'}.\n"
+        f"Starter designs already shipped (create a clearly different fifth direction): {existing or 'none'}.\n"
         f"Write all copy in {language}.\n"
         f"{layout_hint}\n"
         f"Brand / institute name: {brand_name or preset['sample_brand']}.\n"

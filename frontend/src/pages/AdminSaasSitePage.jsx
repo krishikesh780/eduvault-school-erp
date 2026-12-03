@@ -20,7 +20,9 @@ import { apiFetch } from '../api/client';
 import ThemeLivePreview from '../components/ThemeLivePreview';
 import { useAuth } from '../context/AuthContext';
 import { applyPlatformTheme } from '../lib/brandTheme';
+import { refreshBrandName, setBrandName } from '../lib/brandName';
 import { DEFAULT_SAAS_SITE_CONTENT, mergeSaasSiteContent } from '../lib/saasSiteDefaults';
+import { CATEGORY_LABEL } from '../lib/siteCategories';
 
 const TABS = [
   { id: 'home', label: 'Home', icon: Home },
@@ -163,6 +165,8 @@ export default function AdminSaasSitePage() {
       setContent(mergeSaasSiteContent(res.content));
       setUpdatedAt(res.updated_at || '');
       applyPlatformTheme(res.content?.brand?.theme);
+      if (res.content?.brand?.name) setBrandName(res.content.brand.name);
+      refreshBrandName();
       toast.success('Main SaaS website updated live! All dashboards now use this theme color.');
     } catch (err) {
       toast.error(err.message || 'Save failed');
@@ -179,6 +183,8 @@ export default function AdminSaasSitePage() {
       setContent(mergeSaasSiteContent(res.content));
       setUpdatedAt(res.updated_at || '');
       applyPlatformTheme(res.content?.brand?.theme);
+      if (res.content?.brand?.name) setBrandName(res.content.brand.name);
+      refreshBrandName();
       toast.success('Website content reset to defaults');
     } catch (err) {
       toast.error(err.message || 'Reset failed');
@@ -1105,8 +1111,8 @@ export default function AdminSaasSitePage() {
                       <thead className="bg-slate-50 text-slate-600 uppercase text-[10px]">
                         <tr>
                           <th className="px-3 py-2">Name</th>
-                          <th className="px-3 py-2">School</th>
-                          <th className="px-3 py-2">Mobile / Email</th>
+                          <th className="px-3 py-2">Business</th>
+                          <th className="px-3 py-2">Contact</th>
                           <th className="px-3 py-2">Status</th>
                           <th className="px-3 py-2 text-right">Action</th>
                         </tr>
@@ -1115,7 +1121,15 @@ export default function AdminSaasSitePage() {
                         {leads.map((lead) => (
                           <tr key={lead.id}>
                             <td className="px-3 py-2.5 font-semibold text-slate-900">{lead.name}</td>
-                            <td className="px-3 py-2.5 text-slate-700">{lead.school_name || '—'}</td>
+                            <td className="px-3 py-2.5 text-slate-700">
+                              <div className="font-semibold">{lead.school_name || '—'}</div>
+                              {lead.category && (
+                                <div className="text-[11px] text-slate-400">
+                                  {CATEGORY_LABEL[lead.category] || lead.category}
+                                  {lead.country ? ` · ${lead.country}` : ''}
+                                </div>
+                              )}
+                            </td>
                             <td className="px-3 py-2.5 text-slate-600">
                               <div>{lead.phone}</div>
                               {lead.email && <div className="text-[11px] text-slate-400">{lead.email}</div>}

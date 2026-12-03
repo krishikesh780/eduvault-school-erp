@@ -8,6 +8,7 @@ from email.mime.text import MIMEText
 from typing import Optional
 
 from app.core import firebase_auth as fb
+from app.core import site_categories
 from app.core.audit import write_audit
 from app.core.auth import (
     build_actor,
@@ -74,6 +75,13 @@ class RegisterSchoolIn(BaseModel):
     city: Optional[str] = ""
     board: Optional[str] = "CBSE"
     affiliation_no: Optional[str] = ""
+    business_category: Optional[str] = "school"
+
+
+def _pick_category(value: Optional[str]) -> str:
+    key = (value or "").strip().lower().replace(" ", "_").replace("&", "")
+    key = key.replace("__", "_").strip("_")
+    return key if key in site_categories.CATEGORY_KEYS else "school"
 
 
 # ── serializers (response shape kept backwards-compatible) ─────────────────
@@ -86,6 +94,7 @@ def _school_out(s: School) -> dict:
         "phone": s.phone or "",
         "city": s.city or "",
         "board": s.board or "CBSE",
+        "business_category": (getattr(s, "business_category", "") or "school"),
         "affiliation_no": s.affiliation_no or "",
         "school_code": s.school_code or "",
         "role": s.role,
@@ -625,6 +634,7 @@ def register_school(body: RegisterSchoolIn, request: Request, db: Session = Depe
         city=(body.city or "").strip(),
         board=(body.board or "CBSE").strip(),
         affiliation_no=(body.affiliation_no or "").strip(),
+        business_category=_pick_category(body.business_category),
         role="school",
         # Never grant production features on self-registration.
         status="pending",

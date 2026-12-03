@@ -1,24 +1,24 @@
 export const DEFAULT_SAAS_SITE_CONTENT = {
   brand: {
-    name: 'EduVault',
+    name: 'SmartWeb',
     powered_by: 'by SELECTION AIM',
     footer_powered_by: 'Powered by SELECTION AIM',
     theme: '#EE6330',
   },
   home: {
-    headline_prefix: 'Smart',
-    headline_highlight: 'School Management',
-    headline_suffix: 'Software for Modern Schools',
+    headline_prefix: 'One platform for',
+    headline_highlight: 'every business',
+    headline_suffix: 'and every role.',
     subtitle:
-      'EduVault unites online admissions, student records, attendance, fee receipts, notices, and your official school website on one cloud platform.',
-    primary_cta: 'Request Demo',
-    secondary_cta: 'Try Live Portal',
-    flow_pills: ['📝 Admissions', '✅ Attendance', '🧾 Fees', '🌐 Website'],
+      'SmartWeb builds and runs your website, enquiries, staff, billing and reporting — for schools, coaching centres, universities, agencies, real estate, pharmacies, labs, hospitals, gyms and tax firms. One login, every category.',
+    primary_cta: 'Request Free Demo',
+    secondary_cta: 'See 40+ Live Designs',
+    flow_pills: ['🏫 School', '🎯 Coaching', '🏥 Hospital', '⚖️ Tax', '🏋️ Gym', '🌐 Website'],
     campus_kpis: [
-      { value: '500+', label: 'Students' },
-      { value: '96%', label: 'Present' },
-      { value: '14', label: 'Admissions' },
-      { value: '₹2.4L', label: 'Fee Paid' },
+      { value: '10+', label: 'Business categories' },
+      { value: '40+', label: 'Website themes' },
+      { value: '24h', label: 'Go-live time' },
+      { value: '1', label: 'Login for all' },
     ],
     trust_strip: [
       { badge: 'CBSE', name: 'Delhi Public International Academy' },
@@ -28,24 +28,24 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
     ],
   },
   features: {
-    heading: "India's Complete Online School Management Software",
+    heading: 'One Platform. Every Business Category.',
     subtitle:
-      'An end-to-end campus ERP connecting parent enquiries, classrooms, fees, and your official school website.',
+      'Pick your category and SmartWeb ships the website, the enquiry pipeline and the operations dashboard that industry actually needs — no custom code, no separate vendor.',
     steps: [
-      { emoji: '🌐', badge: 'STEP 1', title: 'School Website', desc: 'Parent fills admission form' },
-      { emoji: '📝', badge: '+3 NEW', title: 'Admission Desk', desc: '1-Click enroll to class' },
-      { emoji: '✅', badge: '96%', title: 'Daily Attendance', desc: 'Class register in seconds' },
-      { emoji: '🧾', badge: 'PAID', title: 'Fees & Notices', desc: 'Receipts + live circulars' },
+      { emoji: '🎯', badge: 'STEP 1', title: 'Pick Your Category', desc: '10 industries ready' },
+      { emoji: '🌐', badge: 'AI', title: 'Website Draft', desc: 'Full pages in minutes' },
+      { emoji: '🧾', badge: 'LIVE', title: 'Enquiries', desc: 'Pipeline + follow-up' },
+      { emoji: '👥', badge: 'ROLES', title: 'Team & Billing', desc: 'Permissions + reports' },
     ],
     campus_cards: [
-      { image: '/images/admissions.jpg', emoji: '📝', title: 'Admissions Office', tag: 'Enquiry → Enroll' },
-      { image: '/images/classroom.jpg', emoji: '👩‍🏫', title: 'Smart Classrooms', tag: 'Daily Attendance' },
-      { image: '/images/hero-campus.jpg', emoji: '🏫', title: 'Official Campus Site', tag: '.edu.in + Notices' },
+      { image: '/stock/pexels-6129242.webp', emoji: '🧾', title: 'Enquiry Desk', tag: 'Lead → Client' },
+      { image: '/stock/pexels-6476192.webp', emoji: '👥', title: 'Team Workspace', tag: 'Roles & permissions' },
+      { image: '/stock/pexels-12903168.webp', emoji: '🌐', title: 'Managed Website', tag: 'Domain + hosting' },
     ],
   },
   websites: {
-    eyebrow: 'Managed School Websites',
-    heading: 'Official Website Designs for Your Campus',
+    eyebrow: 'Managed Websites for Every Industry',
+    heading: 'Website designs for every business category',
     cta_label: 'Request Website Setup',
     themes: [
       { id: 'emerald', name: 'Theme 1', board: 'CBSE', swatch: '#00703c', image: '/samples/school-emerald.png' },
@@ -56,15 +56,15 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
   },
   live_demo: {
     eyebrow: 'Instant Experience',
-    heading: 'Schools Already Running on EduVault',
-    login_link_label: 'School Login',
+    heading: 'Live Websites Built on SmartWeb',
+    login_link_label: 'Client Login',
     portals: [],
   },
   testimonials: {
     eyebrow: 'Client Reviews',
-    heading: 'What School Leaders Say',
+    heading: 'What Business Owners Say',
     subtitle:
-      'Real feedback from principals, directors and academic heads running their campus on EduVault.',
+      'Real feedback from school owners, agency founders, clinic managers and gym operators running their business on SmartWeb.',
     items: [
       {
         name: 'Academic Head',
@@ -75,69 +75,70 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
           'Admissions, attendance and fee receipts moved into one dashboard. Our office saves close to two hours every single day.',
       },
       {
-        name: 'School Director',
+        name: 'Agency Founder',
         role: 'Director',
-        meta: 'ICSE School · Lucknow',
+        meta: 'Digital Agency · Bengaluru',
         rating: 5,
         quote:
-          'The website plus ERP in one subscription was the biggest win — parents apply online and we enroll in one click.',
+          'Our agency site and enquiry pipeline went live the same week. Leads now land in one dashboard instead of five inboxes.',
       },
       {
-        name: 'IT Coordinator',
-        role: 'Coordinator',
-        meta: 'IB School · Bengaluru',
-        rating: 4,
+        name: 'Clinic Manager',
+        role: 'Administrator',
+        meta: 'Multispeciality Clinic · Noida',
+        rating: 5,
         quote:
-          'Setup took a single afternoon. Class-wise fee tracking and WhatsApp reminders alone recovered most of our pending dues.',
+          'Patients book appointments online and the front desk sees every enquiry in one place. Setup took a single afternoon.',
       },
     ],
   },
   faqs: {
     eyebrow: 'Questions & Answers',
     heading: 'Frequently Asked Questions',
-    subtitle: 'Everything schools ask before moving their campus online with EduVault.',
+    subtitle:
+      'Everything businesses ask before moving their website and operations onto SmartWeb.',
     items: [
       {
-        question: 'How long does it take to launch our school website?',
+        question: 'Which business categories are supported?',
         answer:
-          'Shared details are enough — AI drafts every page in minutes and the EduVault team publishes your site with a live link in 24–48 hours.',
+          'Schools, coaching, universities, digital marketing, real estate, pharmacy, pathology, tax & accounting, gyms and hospitals/clinics — each with four ready designs and category-specific copy.',
       },
       {
-        question: 'Can we use our own school domain name?',
+        question: 'How long does it take to launch our website?',
         answer:
-          'Yes. You can use a free subdomain instantly or connect your own .edu.in / .com domain with DNS verification and free SSL.',
+          'Shared details are enough — AI drafts every page in minutes and the SmartWeb team publishes your site with a live link in 24–48 hours.',
       },
       {
-        question: 'Is students\u2019 and fee data safe?',
+        question: 'Can we use our own domain name?',
         answer:
-          'Every school gets an isolated tenant database with role-based access, so staff only see the modules allowed to them.',
+          'Yes. You can use a free subdomain instantly or connect your own .com / .in / .edu.in domain with DNS verification and free SSL.',
       },
       {
-        question: 'Does it work on mobile for parents and teachers?',
+        question: 'Is our business and customer data safe?',
         answer:
-          'EduVault is fully responsive — admissions, attendance and fee receipts work smoothly on any phone or tablet.',
+          'Every account gets an isolated tenant database with role-based access, so staff only see the modules allowed to them.',
+      },
+      {
+        question: 'Does it work on mobile?',
+        answer:
+          'SmartWeb is fully responsive — your website, enquiries and dashboard work smoothly on any phone or tablet.',
       },
       {
         question: 'What is included in the subscription?',
         answer:
-          'Online admissions, student directory, attendance, fee register with receipts, notices, fee reminder automation and your managed school website.',
-      },
-      {
-        question: 'Can we migrate from Excel sheets or another ERP?',
-        answer:
-          'Yes. Our team imports your existing student and fee records in CSV format during onboarding at no extra cost.',
+          'A managed website, enquiry pipeline, team roles and permissions, notices and reminders, reporting dashboards and ongoing support.',
       },
     ],
   },
   contact: {
     eyebrow: 'Powered by SELECTION AIM',
-    heading: 'Make Your School Smart with EduVault',
-    form_title: 'Book a Free School Demo',
-    modal_heading: 'Make Your School Smart',
-    modal_highlight: 'With EduVault ERP',
-    modal_side_title: "Let's Make Your School Smart",
+    heading: 'Launch Your Business Website with SmartWeb',
+    form_title: 'Book a Free Demo',
+    modal_heading: 'Grow Your Business',
+    modal_highlight: 'With SmartWeb',
+    modal_side_title: "Let's Build Your Website",
     modal_side_desc:
-      'Automate admissions, attendance, fee receipts, and launch your official campus website with SELECTION AIM.',
+      'Tell us your category and we will draft your website, enquiry flow and dashboard with SELECTION AIM.',
     phone: '+91 97952 98080',
     address: 'Gurugram, Near Vatika Chowk, Haryana, India',
     emails: [
@@ -147,7 +148,7 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
       'business@selectionaim.com',
       'careers@selectionaim.com',
     ],
-    copyright_text: 'EduVault · Powered by SELECTION AIM.',
+    copyright_text: 'SmartWeb · Powered by SELECTION AIM.',
   },
 };
 
@@ -160,4 +161,21 @@ export function mergeSaasSiteContent(saved) {
     }
   });
   return base;
+}
+
+/** Recursively swap the legacy / default brand token for the live brand name. */
+export function replaceBrandDeep(value, brandName) {
+  const name = String(brandName || '').trim() || 'SmartWeb';
+  if (typeof value === 'string') {
+    return value.split('EduVault').join(name).split('SmartWeb').join(name);
+  }
+  if (Array.isArray(value)) return value.map((v) => replaceBrandDeep(v, name));
+  if (value && typeof value === 'object') {
+    const out = {};
+    Object.keys(value).forEach((k) => {
+      out[k] = replaceBrandDeep(value[k], name);
+    });
+    return out;
+  }
+  return value;
 }

@@ -373,6 +373,9 @@ def init_db():
     # Additive columns (all dialects) for social profiles & video gallery.
     _ensure_column("school_websites", "social_json", "TEXT DEFAULT '{}'")
     _ensure_column("school_websites", "videos_json", "TEXT DEFAULT '[]'")
+    # Demo leads are captured nation-wise: store the business category + country.
+    _ensure_column("saas_demo_enquiries", "category", "VARCHAR(40) DEFAULT ''")
+    _ensure_column("saas_demo_enquiries", "country", "VARCHAR(60) DEFAULT ''")
     # New tables added after the initial schema (website enquiry inbox).
     try:
         from app.models.models import WebsiteInquiry
@@ -381,6 +384,9 @@ def init_db():
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure website_inquiries table: %s", exc)
     _ensure_column("school_websites", "theme_controls_json", "TEXT DEFAULT '{}'")
+    _ensure_column("school_websites", "portfolio_visible", "BOOLEAN DEFAULT TRUE")
+    _ensure_column("school_websites", "portfolio_theme", "VARCHAR(80) DEFAULT ''")
+    _ensure_column("schools", "business_category", "VARCHAR(40) DEFAULT 'school'")
     # Public notice board: exam/result/activity details with image + file attachment.
     _ensure_column("school_notices", "event_date", "VARCHAR(20) DEFAULT ''")
     _ensure_column("school_notices", "image_url", "VARCHAR(500) DEFAULT ''")
