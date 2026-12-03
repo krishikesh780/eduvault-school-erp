@@ -1,7 +1,7 @@
-# Check the erp.selectionaim.com custom-domain status (Firebase Hosting + DNS).
+# Check the smartweb.selectionaim.com custom-domain status (Firebase Hosting + DNS).
 param(
     [string]$Project = "eduvault-school-erp",
-    [string]$Domain = "erp.selectionaim.com"
+    [string]$Domain = "smartweb.selectionaim.com"
 )
 
 $ErrorActionPreference = "Continue"
