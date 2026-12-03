@@ -3,7 +3,6 @@ import { NavLink, useNavigate } from 'react-router-dom';
 import {
   Building2,
   ExternalLink,
-  GraduationCap,
   HelpCircle,
   LayoutDashboard,
   LogOut,
@@ -24,7 +23,9 @@ import {
   syncPlatformTheme,
 } from '../lib/brandTheme';
 import { resolveFeatureIcon } from '../lib/featureIcons';
+import { useBrandName } from '../lib/brandName';
 import OnboardingTour from './OnboardingTour';
+import { BrandMark } from './BrandLogo';
 
 // ── Client sidebar contract (identical for every tenant & every theme) ──────
 // One canonical order + group + label so no school's sidebar can drift:
@@ -66,6 +67,7 @@ function navRank(item) {
 
 export default function Layout({ children }) {
   const { school, logout } = useAuth();
+  const brandName = useBrandName();
   const navigate = useNavigate();
   const isAdmin = school?.role === 'super_admin';
   // Self-registered schools waiting for approval — badge on the Clients nav.
@@ -271,17 +273,11 @@ export default function Layout({ children }) {
             isAdmin ? 'border-white/10' : 'border-slate-800'
           }`}
         >
-          <div
-            className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-sm ${
-              isAdmin
-                ? 'bg-brand-600 ring-1 ring-white/15'
-                : 'bg-brand-600 ring-1 ring-white/15'
-            }`}
-          >
-            <GraduationCap className="w-5 h-5" />
+          <div className="w-9 h-9 rounded-xl overflow-hidden ring-1 ring-white/15 shadow-sm">
+            <BrandMark className="w-full h-full" />
           </div>
           <div>
-            <div className="font-bold text-sm tracking-tight text-white">EduVault</div>
+            <div className="font-bold text-sm tracking-tight text-white">{brandName}</div>
             <div
               className={`text-[11px] font-semibold ${
                 isAdmin ? 'text-brand-300 font-medium' : 'text-brand-300 font-medium'
@@ -441,7 +437,7 @@ export default function Layout({ children }) {
               {isAdmin ? 'Platform Console' : 'School Workspace'}
             </div>
             <div className="text-xs font-semibold text-slate-600 truncate">
-              {isAdmin ? 'EduVault · Super Admin' : school?.school_name || 'EduVault'}
+              {isAdmin ? `${brandName} · Super Admin` : school?.school_name || brandName}
             </div>
           </div>
 

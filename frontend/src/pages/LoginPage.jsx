@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  GraduationCap,
   Loader2,
   Lock,
   Mail,
@@ -14,6 +13,9 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
+import { useBrandName } from '../lib/brandName';
+import { SITE_CATEGORIES } from '../lib/siteCategories';
+import { BrandMark } from '../components/BrandLogo';
 
 const BOARDS = ['CBSE', 'ICSE', 'State Board', 'IB / Cambridge'];
 
@@ -23,6 +25,7 @@ const BOARDS = ['CBSE', 'ICSE', 'State Board', 'IB / Cambridge'];
  */
 export default function LoginPage() {
   const { login, register, forgotPassword } = useAuth();
+  const brandName = useBrandName();
   const navigate = useNavigate();
   const [params] = useSearchParams();
 
@@ -47,7 +50,16 @@ export default function LoginPage() {
     phone: '',
     city: '',
     board: 'CBSE',
+    business_category: 'school',
   });
+
+  useEffect(() => {
+    document.title = `${brandName} — Sign in`;
+  }, [brandName]);
+
+  const activeCategory =
+    SITE_CATEGORIES.find((c) => c.id === reg.business_category) || SITE_CATEGORIES[0];
+  const isSchool = activeCategory.id === 'school';
 
   useEffect(() => {
     if (params.get('reset') === '1') {
@@ -136,11 +148,11 @@ export default function LoginPage() {
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
           <Link to="/" className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-[#F59E0B] to-[#EE6330] text-white shadow-sm">
-              <GraduationCap className="h-5 w-5" />
+            <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg shadow-sm">
+              <BrandMark className="h-9 w-9" />
             </span>
             <span className="leading-tight">
-              <span className="block text-base font-bold text-[#1D2B4F]">EduVault</span>
+              <span className="block text-base font-bold text-[#1D2B4F]">{brandName}</span>
               <span className="block text-[10px] font-semibold tracking-wide text-[#EE6330]">
                 by SELECTION AIM
               </span>
@@ -166,17 +178,17 @@ export default function LoginPage() {
                 Secure Sign In
               </span>
               <h2 className="mt-6 text-2xl font-black leading-snug">
-                One portal for every school and every role.
+                One platform for every business and every role.
               </h2>
               <p className="mt-3 text-xs leading-relaxed text-white/70">
-                Admissions, students, attendance, fees and your website — managed from a single
+                Websites, enquiries, staff, billing and reporting — managed from a single
                 dashboard.
               </p>
               <ul className="mt-7 space-y-3 text-xs text-white/85">
                 {[
-                  'Tenant-isolated data for every campus',
-                  'Role-based permissions for staff',
-                  'Same login for principals, accountants & admins',
+                  'Built for schools, coaching, clinics, agencies, gyms & more',
+                  'Tenant-isolated data for every client account',
+                  'Role-based permissions for your whole team',
                 ].map((t) => (
                   <li key={t} className="flex items-start gap-2">
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
@@ -184,28 +196,38 @@ export default function LoginPage() {
                   </li>
                 ))}
               </ul>
+              <div className="mt-6 flex flex-wrap gap-1.5">
+                {SITE_CATEGORIES.map((c) => (
+                  <span
+                    key={c.id}
+                    className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-white/70"
+                  >
+                    {c.label}
+                  </span>
+                ))}
+              </div>
             </div>
             <p className="mt-10 text-[10px] text-white/40">
-              © {new Date().getFullYear()} EduVault · SELECTION AIM
+              © {new Date().getFullYear()} {brandName} · SELECTION AIM
             </p>
           </aside>
 
           {/* Form panel */}
           <section className="p-6 sm:p-8">
             <h1 className="text-xl font-black text-[#1D2B4F] sm:text-2xl">
-              {mode === 'login' ? 'Sign in to EduVault' : 'Create your school account'}
+              {mode === 'login' ? `Sign in to ${brandName}` : `Create your ${brandName} account`}
             </h1>
             <p className="mt-1 text-xs text-slate-500">
               {mode === 'login'
-                ? 'Enter the email and password issued by your school administrator.'
-                : 'Start your campus workspace in under a minute.'}
+                ? 'Use the email and password issued by your account administrator.'
+                : 'Pick your business category and launch your workspace in under a minute.'}
             </p>
 
             {/* Mode toggle */}
             <div className="mt-5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">
               {[
                 { id: 'login', label: 'Sign In' },
-                { id: 'register', label: 'Register School' },
+                { id: 'register', label: 'Create Account' },
               ].map((t) => (
                 <button
                   key={t.id}
@@ -238,7 +260,7 @@ export default function LoginPage() {
                         autoComplete="username"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        placeholder="you@school.edu.in"
+                        placeholder="you@yourbusiness.com"
                         className={`${field} pl-9 pr-3.5`}
                       />
                     </div>
@@ -283,39 +305,61 @@ export default function LoginPage() {
                 </>
               ) : (
                 <>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-slate-700">
+                      Business Category *
+                    </label>
+                    <select
+                      value={reg.business_category}
+                      onChange={(e) => setReg({ ...reg, business_category: e.target.value })}
+                      className={`${field} px-3`}
+                    >
+                      {SITE_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label} — {c.hint}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-700">School Name *</label>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        {isSchool ? 'School Name *' : 'Business Name *'}
+                      </label>
                       <input
                         type="text"
                         required
                         value={reg.school_name}
                         onChange={(e) => setReg({ ...reg, school_name: e.target.value })}
-                        placeholder="Modern Public School"
+                        placeholder={isSchool ? 'Modern Public School' : activeCategory.label}
                         className={`${field} px-3.5`}
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-700">Principal Name *</label>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        {isSchool ? 'Principal Name *' : 'Owner / Contact Name *'}
+                      </label>
                       <input
                         type="text"
                         required
                         value={reg.principal_name}
                         onChange={(e) => setReg({ ...reg, principal_name: e.target.value })}
-                        placeholder="Dr. Rajesh Verma"
+                        placeholder="Full name"
                         className={`${field} px-3.5`}
                       />
                     </div>
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-700">School Email *</label>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        Work Email *
+                      </label>
                       <input
                         type="email"
                         required
                         value={reg.email}
                         onChange={(e) => setReg({ ...reg, email: e.target.value })}
-                        placeholder="admin@school.edu.in"
+                        placeholder="you@yourbusiness.com"
                         className={`${field} px-3.5`}
                       />
                     </div>
@@ -332,7 +376,7 @@ export default function LoginPage() {
                       />
                     </div>
                   </div>
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className={`grid gap-3 ${isSchool ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-slate-700">Phone</label>
                       <input
@@ -353,18 +397,20 @@ export default function LoginPage() {
                         className={`${field} px-3.5`}
                       />
                     </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-700">Board</label>
-                      <select
-                        value={reg.board}
-                        onChange={(e) => setReg({ ...reg, board: e.target.value })}
-                        className={`${field} px-3`}
-                      >
-                        {BOARDS.map((b) => (
-                          <option key={b}>{b}</option>
-                        ))}
-                      </select>
-                    </div>
+                    {isSchool && (
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-700">Board</label>
+                        <select
+                          value={reg.board}
+                          onChange={(e) => setReg({ ...reg, board: e.target.value })}
+                          className={`${field} px-3`}
+                        >
+                          {BOARDS.map((b) => (
+                            <option key={b}>{b}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
                   </div>
                 </>
               )}
@@ -413,21 +459,22 @@ export default function LoginPage() {
                 className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#F59E0B] to-[#EE6330] py-2.5 text-sm font-bold text-white shadow-sm transition hover:opacity-95 disabled:opacity-50"
               >
                 {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                {busy ? 'Please wait…' : mode === 'login' ? 'Sign In' : 'Create School Account'}
+                {busy ? 'Please wait…' : mode === 'login' ? 'Sign In' : 'Create Account'}
                 {!busy && <ArrowRight className="h-4 w-4" />}
               </button>
             </form>
 
             <p className="mt-5 border-t border-slate-100 pt-4 text-[11px] leading-relaxed text-slate-500">
-              No account yet, or forgot your credentials? Contact your school administrator.
-              Platform access is issued by the EduVault team.
+              Works for schools, coaching, universities, agencies, clinics, gyms and more. Need
+              help or forgot your credentials? Contact your account administrator — platform
+              access is issued by the {brandName} team.
             </p>
           </section>
         </div>
       </main>
 
       <footer className="py-4 text-center text-[11px] text-slate-400">
-        © {new Date().getFullYear()} EduVault · Powered by SELECTION AIM
+        © {new Date().getFullYear()} {brandName} · Powered by SELECTION AIM
       </footer>
     </div>
   );

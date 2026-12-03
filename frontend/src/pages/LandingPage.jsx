@@ -1,5 +1,5 @@
-import { CURRENT_YEAR, sessionRange } from '../lib/session';
-import React, { useEffect, useState } from 'react';
+import { CURRENT_YEAR } from '../lib/session';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -7,7 +7,6 @@ import {
   Check,
   CheckCircle2,
   ExternalLink,
-  GraduationCap,
   Mail,
   MapPin,
   Menu,
@@ -24,33 +23,52 @@ import {
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { applyPlatformTheme, buildThemePalette, SCHOOL_THEME_PRESETS } from '../lib/brandTheme';import { DEFAULT_SAAS_SITE_CONTENT, mergeSaasSiteContent } from '../lib/saasSiteDefaults';
+import { applyPlatformTheme, buildThemePalette, SCHOOL_THEME_PRESETS } from '../lib/brandTheme';import { DEFAULT_SAAS_SITE_CONTENT, mergeSaasSiteContent, replaceBrandDeep } from '../lib/saasSiteDefaults';
+import { useBrandName } from '../lib/brandName';
 import ThemeLivePreview from '../components/ThemeLivePreview';
+import { BrandMark } from '../components/BrandLogo';
+import { SITE_CATEGORIES } from '../lib/siteCategories';
+
+const CATEGORY_WORD_KEYS = new Set(SITE_CATEGORIES.flatMap((c) => c.id.split('_')));
+
+// Raw theme keys ("school-heritage", "coaching-result-edge") → human labels.
+function prettyThemeName(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return '';
+  const stripped = text.replace(/^theme\s*\d+\s*[·:\-–]*\s*/i, '').trim();
+  if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)+$/i.test(stripped)) return stripped;
+  const words = stripped.toLowerCase().split(/[-_]/);
+  if (words.length > 1 && CATEGORY_WORD_KEYS.has(words[0])) words.shift();
+  return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+
 
 const WORKSPACE_TABS = [
-  { id: 'website', emoji: '🌐', label: 'School Website' },
-  { id: 'admissions', emoji: '📝', label: 'Admissions' },
-  { id: 'attendance', emoji: '✅', label: 'Attendance' },
-  { id: 'fees', emoji: '🧾', label: 'Fee Receipts' },
+  { id: 'website', emoji: '🌐', label: 'Website' },
+  { id: 'enquiries', emoji: '🧾', label: 'Enquiries' },
+  { id: 'appointments', emoji: '📅', label: 'Appointments' },
+  { id: 'payments', emoji: '💳', label: 'Payments' },
 ];
 
-const INITIAL_ADMISSIONS = [
-  { id: 1, student: 'Aarav Sharma', cls: 'Class VI', parent: 'Rajesh Sharma', status: 'New' },
-  { id: 2, student: 'Ananya Verma', cls: 'Class IX', parent: 'Neha Verma', status: 'Review' },
-  { id: 3, student: 'Kabir Mehta', cls: 'Class III', parent: 'Amit Mehta', status: 'Enrolled' },
+// Demo workspace rows are intentionally industry-neutral so the same preview
+// reads correctly for a school, clinic, gym, agency, tax firm or coaching centre.
+const INITIAL_ENQUIRIES = [
+  { id: 1, name: 'Aarav Sharma', interest: 'Premium plan', source: 'Website form', status: 'New' },
+  { id: 2, name: 'Ananya Verma', interest: 'Annual package', source: 'Google Ads', status: 'Contacted' },
+  { id: 3, name: 'Kabir Mehta', interest: 'Walk-in', source: 'Referral', status: 'Won' },
 ];
 
-const INITIAL_ATTENDANCE = [
-  { id: 1, roll: '01', name: 'Diya Kapoor', status: 'P' },
-  { id: 2, roll: '02', name: 'Rohan Malhotra', status: 'P' },
-  { id: 3, roll: '03', name: 'Meera Nair', status: 'L' },
-  { id: 4, roll: '04', name: 'Vihaan Joshi', status: 'P' },
+const INITIAL_APPOINTMENTS = [
+  { id: 1, slot: '09:30', name: 'Diya Kapoor', status: 'C' },
+  { id: 2, slot: '10:15', name: 'Rohan Malhotra', status: 'C' },
+  { id: 3, slot: '11:00', name: 'Meera Nair', status: 'P' },
+  { id: 4, slot: '12:30', name: 'Vihaan Joshi', status: 'C' },
 ];
 
-const INITIAL_FEES = [
-  { id: 1, name: 'Aarav Sharma', cls: 'VI-A', amount: 14500, paid: true, receipt: 'RCP-401' },
-  { id: 2, name: 'Ananya Verma', cls: 'IX-B', amount: 16000, paid: false, receipt: '' },
-  { id: 3, name: 'Kabir Mehta', cls: 'III-A', amount: 12500, paid: false, receipt: '' },
+const INITIAL_PAYMENTS = [
+  { id: 1, name: 'Aarav Sharma', plan: 'Premium', amount: 14500, paid: true, receipt: 'INV-401' },
+  { id: 2, name: 'Ananya Verma', plan: 'Annual', amount: 16000, paid: false, receipt: '' },
+  { id: 3, name: 'Kabir Mehta', plan: 'Starter', amount: 12500, paid: false, receipt: '' },
 ];
 
 const KPI_CARD_STYLES = [
@@ -72,7 +90,7 @@ const HERO_ERP_VIEWS = [
     id: 'overview',
     label: 'Overview',
     badge: '+18.4% Growth',
-    subtitle: 'Monthly Student & ERP Activity',
+    subtitle: 'Monthly Enquiries & Business Activity',
     bars: [
       { label: 'Apr', pct: 46 },
       { label: 'May', pct: 62 },
@@ -84,10 +102,10 @@ const HERO_ERP_VIEWS = [
     accent: '#F59E0B',
   },
   {
-    id: 'fees',
-    label: 'Fees',
-    badge: '₹18.6L Paid',
-    subtitle: 'Term Collection & Online Receipts',
+    id: 'revenue',
+    label: 'Revenue',
+    badge: '₹18.6L Billed',
+    subtitle: 'Online Payments & Receipts',
     bars: [
       { label: 'Apr', pct: 54 },
       { label: 'May', pct: 72 },
@@ -99,10 +117,10 @@ const HERO_ERP_VIEWS = [
     accent: '#EE6330',
   },
   {
-    id: 'attendance',
-    label: 'Attendance',
-    badge: '96.4% Today',
-    subtitle: 'Daily Biometric & Class Register',
+    id: 'leads',
+    label: 'Leads',
+    badge: '96.4% Answered',
+    subtitle: 'Enquiry Pipeline & Follow-ups',
     bars: [
       { label: 'Mon', pct: 94 },
       { label: 'Tue', pct: 97 },
@@ -117,11 +135,41 @@ const HERO_ERP_VIEWS = [
 
 const NAV_LINKS = [
   { id: 'top', label: 'Home' },
-  { id: 'features', label: 'Features' },
+  { id: 'features', label: 'Platform' },
   { id: 'ai-builder', label: 'AI Website Builder' },
   { id: 'websites', label: 'Design Portfolio' },
   { id: 'faq', label: 'FAQ' },
   { id: 'contact', label: 'Contact' },
+];
+
+const CATEGORY_SHORT_LABEL = {
+  school: 'School',
+  coaching: 'Coaching',
+  university: 'University',
+  digital_marketing: 'Agency',
+  real_estate: 'Real Estate',
+  pharmacy: 'Pharmacy',
+  pathology: 'Lab',
+  tax: 'Tax & CPA',
+  gym: 'Gym',
+  hospital: 'Clinic',
+};
+
+// Nation-wise demo capture: dial codes + country names (add a row to support a market).
+const DIAL_OPTIONS = [
+  { code: '+91', country: 'India' },
+  { code: '+1', country: 'United States' },
+  { code: '+1', country: 'Canada' },
+  { code: '+44', country: 'United Kingdom' },
+  { code: '+61', country: 'Australia' },
+  { code: '+971', country: 'UAE' },
+  { code: '+65', country: 'Singapore' },
+  { code: '+27', country: 'South Africa' },
+  { code: '+234', country: 'Nigeria' },
+  { code: '+92', country: 'Pakistan' },
+  { code: '+880', country: 'Bangladesh' },
+  { code: '+94', country: 'Sri Lanka' },
+  { code: '+977', country: 'Nepal' },
 ];
 
 // No live client schools yet — keep social-proof sections hidden until real data exists.
@@ -130,37 +178,37 @@ const SHOW_TESTIMONIALS = false;
 
 const AI_SHOWCASE_SCHOOLS = [
   {
-    schoolName: 'Delhi Public International Academy',
-    tagline: 'Knowledge · Character · Service',
-    hero: 'Shaping Confident, Curious Global Learners',
-    subtitle: 'CBSE campus with smart classrooms, STEM labs and a 5-acre sports academy.',
-    hex: '#1e3a8a',
-    footer: `Admissions open ${sessionRange()}`,
+    schoolName: 'Meridian Dental & Skin Clinic',
+    tagline: 'Care · Clarity · Confidence',
+    hero: 'Specialist Care, Booked in Seconds',
+    subtitle: 'Multispeciality clinic with online appointments, doctor profiles and digital reports.',
+    hex: '#0b3a6b',
+    footer: 'Appointments open all week',
   },
   {
-    schoolName: "St. Xavier's Global School",
-    tagline: 'Excellence with Compassion',
-    hero: 'Where Every Child Discovers Their Brilliance',
-    subtitle: "ICSE curriculum, inquiry-based classrooms and a caring mentor for every child.",
-    hex: '#0f5132',
-    footer: 'Registrations now open',
+    schoolName: 'IronCore Strength Club',
+    tagline: 'Train · Track · Transform',
+    hero: 'Train With a Plan, Not a Guess',
+    subtitle: 'Strength coaching, bodybuilding splits and a free trial booking flow on the site.',
+    hex: '#14532d',
+    footer: 'Free trial session available',
   },
   {
-    schoolName: 'Greenwood International Academy',
-    tagline: 'Learn · Lead · Inspire',
-    hero: 'An IB Education Built for Tomorrow',
-    subtitle: 'IB & Cambridge pathways with global exchange, robotics and performing arts.',
-    hex: '#312e81',
-    footer: 'Campus tours every Saturday',
+    schoolName: 'LedgerLine Tax & Accounting',
+    tagline: 'Accurate · On time · Reviewed',
+    hero: 'Tax Season Handled by Real People',
+    subtitle: 'CPA-led tax filing, bookkeeping and secure document intake for US and India clients.',
+    hex: '#10233f',
+    footer: 'Book a free tax review',
   },
 ];
 
 const AI_SHOWCASE_ROWS = [
   { label: 'Header & Footer', value: 'Brand, nav & footer note' },
   { label: 'Hero Section', value: 'Title, subtitle & CTAs' },
-  { label: 'About Us', value: 'Story, mission & principal note' },
-  { label: 'Academics', value: '6 programmes generated' },
-  { label: 'Admissions', value: 'Session, notice & fee note' },
+  { label: 'About Us', value: 'Story, mission & owner note' },
+  { label: 'Services', value: '6 offerings generated' },
+  { label: 'Enquiry & Pricing', value: 'Form, notice & package note' },
   { label: 'Gallery, FAQs & Contact', value: 'Cards · FAQs · phone · email' },
 ];
 
@@ -169,19 +217,28 @@ export default function LandingPage() {
   const navigate = useNavigate();
 
   const [site, setSite] = useState(() => mergeSaasSiteContent(DEFAULT_SAAS_SITE_CONTENT));
-  const [activeTab, setActiveTab] = useState('admissions');
-  const [activeTheme, setActiveTheme] = useState('royal');
+  const [activeTab, setActiveTab] = useState('website');
+  const [activeTheme, setActiveTheme] = useState('');
+  const [portfolioCat, setPortfolioCat] = useState('school');
   const [activeSection, setActiveSection] = useState('top');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [heroViewIdx, setHeroViewIdx] = useState(0);
   const [heroPaused, setHeroPaused] = useState(false);
-  const [admissions, setAdmissions] = useState(INITIAL_ADMISSIONS);
-  const [attendance, setAttendance] = useState(INITIAL_ATTENDANCE);
-  const [fees, setFees] = useState(INITIAL_FEES);
+  const [enquiries, setEnquiries] = useState(INITIAL_ENQUIRIES);
+  const [appointments, setAppointments] = useState(INITIAL_APPOINTMENTS);
+  const [payments, setPayments] = useState(INITIAL_PAYMENTS);
   const [busyEmail, setBusyEmail] = useState('');
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [submittingDemo, setSubmittingDemo] = useState(false);
-  const [enquiry, setEnquiry] = useState({ name: '', school: '', phone: '', email: '' });
+  const [enquiry, setEnquiry] = useState({
+    name: '',
+    school: '',
+    phone: '',
+    email: '',
+    category: '',
+    dial: '+91',
+    country: 'India',
+  });
   const [liveSamples, setLiveSamples] = useState({ samples: [], portals: [], preview_slug: '' });
   const [openFaq, setOpenFaq] = useState(0);
   const [aiRow, setAiRow] = useState(0);
@@ -273,11 +330,17 @@ export default function LandingPage() {
   }, [heroPaused]);
 
   const activeHeroView = HERO_ERP_VIEWS[heroViewIdx];
-  const { brand, home, features, websites, live_demo: liveDemo, testimonials, faqs, contact } = site;
+  // Live brand name — Super Admin renames it once in My Website and every string updates.
+  const liveBrand = useBrandName();
+  const brandName = (site?.brand?.name || '').trim() || liveBrand;
+  const { brand, home, features, websites, live_demo: liveDemo, testimonials, faqs, contact } = useMemo(
+    () => replaceBrandDeep(site, brandName),
+    [site, brandName]
+  );
+  const t = (text) =>
+    typeof text === 'string' ? text.split('EduVault').join(brandName).split('SmartWeb').join(brandName) : text;
   const telHref = `tel:${(contact.phone || '').replace(/[^+\d]/g, '')}`;
   const primaryEmail = (contact.emails && contact.emails[1]) || (contact.emails && contact.emails[0]) || 'enquiry@selectionaim.com';
-
-  const palette = buildThemePalette(activeTheme);
 
   // Single source of truth: /public/website-samples (same API as client dashboard)
   const themeSamples = (
@@ -290,37 +353,70 @@ export default function LandingPage() {
     swatch: t.swatch,
     image: t.image,
   }));
-  const currentPreset =
-    themeSamples.find((t) => t.id === activeTheme) || SCHOOL_THEME_PRESETS[0];
   const livePortals = liveSamples.portals?.length ? liveSamples.portals : liveDemo.portals || [];
   const relatedSchools = liveSamples.schools?.length ? liveSamples.schools : [];
   const previewSlug =
     liveSamples.preview_slug || relatedSchools[0]?.slug || themeSamples[0]?.id || '';
+  // Live-preview chrome: only the previewed business's own category designs are
+  // offered (4 tidy swatches) instead of every category's raw theme keys.
+  const previewSchool = relatedSchools.find((s) => s.slug === previewSlug);
+  const previewThemeColor = previewSchool?.theme_color || 'royal';
+  const previewPalette = buildThemePalette(activeTheme || previewThemeColor);
+  const previewCategory = (liveSamples.categories || []).find(
+    (c) => c.key === (previewSchool?.category || 'school')
+  );
+  const previewThemes = (
+    previewCategory?.themes?.length
+      ? previewCategory.themes
+      : themeSamples.filter((t) => t.id !== previewThemeColor)
+  )
+    .slice(0, 4)
+    .map((t) => ({
+      id: t.id,
+      swatch: t.swatch || '#1e3a8a',
+      name: prettyThemeName(t.label || t.name || t.id),
+    }));
+  const previewSrc = `/school/${previewSlug}${activeTheme ? `?preview_theme=${activeTheme}` : ''}`;
+  // Trust strip = only Super Admin-approved portfolio clients (never demo tenants).
+  // Nation-wise clients: badge shows the business category, location line shows city.
+  const trustStripItems = (liveSamples.portfolio || []).slice(0, 4).map((s) => ({
+    badge: CATEGORY_SHORT_LABEL[s.category] || 'Live',
+    name: s.name,
+    place: s.city && s.city !== 'India' ? s.city : '',
+  }));
+  // Design Portfolio: category tabs → that category's themes + live client websites.
+  const portfolioCategories = (liveSamples.categories || []).filter(
+    (c) => (c.themes?.length || 0) > 0 || (c.clients?.length || 0) > 0
+  );
+  const activeCategory =
+    portfolioCategories.find((c) => c.key === portfolioCat) || portfolioCategories[0] || null;
+  const categoryThemes = activeCategory?.themes || [];
+  const categoryClients = activeCategory?.clients || [];
 
-  const enrolledCount = admissions.filter((a) => a.status === 'Enrolled').length;
-  const presentCount = attendance.filter((s) => s.status === 'P').length;
-  const attendancePct = Math.round((presentCount / attendance.length) * 100);
-  const collectedTotal = fees.filter((f) => f.paid).reduce((acc, f) => acc + f.amount, 0);
+  const wonCount = enquiries.filter((a) => a.status === 'Won').length;
+  const confirmedCount = appointments.filter((s) => s.status === 'C').length;
+  const confirmedPct = Math.round((confirmedCount / appointments.length) * 100);
+  const collectedTotal = payments.filter((f) => f.paid).reduce((acc, f) => acc + f.amount, 0);
 
-  function toggleEnroll(id) {
-    setAdmissions((prev) =>
+  function toggleConvert(id) {
+    setEnquiries((prev) =>
       prev.map((row) =>
         row.id === id
-          ? { ...row, status: row.status === 'Enrolled' ? 'New' : 'Enrolled' }
+          ? { ...row, status: row.status === 'Won' ? 'New' : 'Won' }
           : row
       )
     );
   }
 
-  function updateAttendance(id, status) {
-    setAttendance((prev) => prev.map((row) => (row.id === id ? { ...row, status } : row)));
+  function updateAppointment(id, status) {
+    setAppointments((prev) => prev.map((row) => (row.id === id ? { ...row, status } : row)));
   }
 
-  function markFeePaid(id) {
-    setFees((prev) =>
+  function markPaymentReceived(id) {
+    setPayments((prev) =>
       prev.map((row) =>
         row.id === id
-          ? { ...row, paid: !row.paid, receipt: row.paid ? '' : `RCP-40${id + 1}` }
+          ? { ...row, paid: !row.paid, receipt: row.paid ? '' : `INV-40${id + 1}` }
           : row
       )
     );
@@ -339,10 +435,24 @@ export default function LandingPage() {
     }
   }
 
+  useEffect(() => {
+    if (!showDemoModal) return undefined;
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') setShowDemoModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showDemoModal]);
+
   async function handleDemoSubmit(e) {
     e.preventDefault();
-    if (!enquiry.name.trim() || !enquiry.phone.trim()) {
-      toast.error('Please enter your name and mobile number.');
+    const phone = enquiry.phone.replace(/[^\d]/g, '');
+    if (!enquiry.name.trim() || !enquiry.school.trim()) {
+      toast.error('Please enter your name and business name.');
+      return;
+    }
+    if (phone.length < 7) {
+      toast.error('Please enter a valid contact number.');
       return;
     }
     setSubmittingDemo(true);
@@ -352,12 +462,22 @@ export default function LandingPage() {
         body: JSON.stringify({
           name: enquiry.name.trim(),
           school_name: enquiry.school.trim(),
-          phone: enquiry.phone.trim(),
+          phone: `${enquiry.dial} ${phone}`.trim(),
           email: enquiry.email.trim(),
+          category: enquiry.category,
+          country: enquiry.country,
         }),
       });
       toast.success('Demo request submitted! Our SELECTION AIM team will contact you shortly.');
-      setEnquiry({ name: '', school: '', phone: '', email: '' });
+      setEnquiry({
+        name: '',
+        school: '',
+        phone: '',
+        email: '',
+        category: '',
+        dial: '+91',
+        country: 'India',
+      });
       setShowDemoModal(false);
     } catch (err) {
       toast.error(err.message || 'Could not submit request. Please try again.');
@@ -402,9 +522,7 @@ export default function LandingPage() {
             onClick={(e) => navigateSection(e, 'top')}
             className="flex items-center gap-2 sm:gap-2.5 shrink-0"
           >
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-[#FBBF24] to-[#EE6330] text-white flex items-center justify-center shadow-sm">
-              <GraduationCap className="w-5 h-5" />
-            </div>
+            <BrandMark className="w-9 h-9 sm:w-10 sm:h-10" />
             <div className="whitespace-nowrap">
               <span className="font-bold text-[17px] sm:text-[19px] tracking-tight text-[#1D2B4F] block leading-none">
                 {brand.name}
@@ -623,7 +741,7 @@ export default function LandingPage() {
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <p className="text-[11px] font-bold text-[#1D2B4F]">
-                            EduVault Cloud ERP
+                            {brandName} Cloud ERP
                           </p>
                           <p className="text-[10px] text-gray-500">{activeHeroView.subtitle}</p>
                         </div>
@@ -674,7 +792,7 @@ export default function LandingPage() {
                 {/* Screen 2: Mini KPI Dashboard Card */}
                 <div className="col-span-6 sm:col-span-5 rounded-xl bg-white shadow-xl border border-gray-100 p-3.5 flex flex-col justify-between">
                   <div className="flex items-center justify-between border-b border-gray-100 pb-2">
-                    <span className="text-[11px] font-bold text-[#1D2B4F]">📊 Campus Today</span>
+                    <span className="text-[11px] font-bold text-[#1D2B4F]">📊 Business Today</span>
                     <span className="text-[10px] font-semibold text-emerald-600">Live</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 my-2.5">
@@ -689,9 +807,9 @@ export default function LandingPage() {
                     })}
                   </div>
                   <div className="text-[10px] font-semibold text-[#1D2B4F] flex items-center justify-between">
-                    <span>🏫 4 Themes Ready</span>
+                    <span>🎨 40 Themes Ready</span>
                     <a
-                      href={`/school/${previewSlug || 'delhi-public-international-academy'}?preview_theme=${activeTheme}`}
+                      href={previewSrc}
                       target="_blank"
                       rel="noreferrer"
                       className="text-[#EE6330] hover:underline"
@@ -701,41 +819,41 @@ export default function LandingPage() {
                   </div>
                 </div>
 
-                {/* Screen 3: Mini Admissions Queue */}
+                {/* Screen 3: Mini Enquiries Queue */}
                 <div className="col-span-6 sm:col-span-6 rounded-xl bg-white shadow-xl border border-gray-100 p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-[#1D2B4F]">📝 New Admissions</span>
+                    <span className="text-[11px] font-bold text-[#1D2B4F]">📝 New Enquiries</span>
                     <span className="px-2 py-0.5 rounded-full bg-[#FFF7ED] text-[#EE6330] text-[10px] font-semibold">
                       +3 Today
                     </span>
                   </div>
                   <div className="space-y-1.5 text-[11px]">
                     <div className="flex items-center justify-between bg-gray-50 px-2.5 py-1.5 rounded-lg">
-                      <span className="font-medium text-[#1D2B4F] truncate">Aarav · VI</span>
-                      <span className="text-[#16A34A] font-semibold">Enrolled</span>
+                      <span className="font-medium text-[#1D2B4F] truncate">Aarav · Premium</span>
+                      <span className="text-[#16A34A] font-semibold">Converted</span>
                     </div>
                     <div className="flex items-center justify-between bg-gray-50 px-2.5 py-1.5 rounded-lg">
-                      <span className="font-medium text-[#1D2B4F] truncate">Ananya · IX</span>
-                      <span className="text-[#EE6330] font-semibold">Enroll →</span>
+                      <span className="font-medium text-[#1D2B4F] truncate">Ananya · Annual</span>
+                      <span className="text-[#EE6330] font-semibold">Convert →</span>
                     </div>
                   </div>
                 </div>
 
-                {/* Screen 4: Mini Fee & Notice Screen */}
+                {/* Screen 4: Mini Payments & Announcements Screen */}
                 <div className="col-span-12 sm:col-span-6 rounded-xl bg-white shadow-xl border border-gray-100 p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-[#1D2B4F]">🧾 Fees &amp; Notices</span>
+                    <span className="text-[11px] font-bold text-[#1D2B4F]">🧾 Payments &amp; Updates</span>
                     <span className="px-2 py-0.5 rounded-full bg-[#ECFDF5] text-[#16A34A] text-[10px] font-semibold">
                       Synced
                     </span>
                   </div>
                   <div className="space-y-1.5 text-[11px]">
                     <div className="flex items-center justify-between bg-gray-50 px-2.5 py-1.5 rounded-lg">
-                      <span className="font-medium text-[#1D2B4F]">Term II Fee Receipt</span>
+                      <span className="font-medium text-[#1D2B4F]">Invoice #INV-402</span>
                       <span className="font-bold text-[#16A34A]">₹14,500 ✓</span>
                     </div>
                     <div className="flex items-center justify-between bg-gray-50 px-2.5 py-1.5 rounded-lg">
-                      <span className="font-medium text-[#1D2B4F]">📢 Admissions Open {CURRENT_YEAR}</span>
+                      <span className="font-medium text-[#1D2B4F]">📢 New Offer {CURRENT_YEAR}</span>
                       <span className="text-[#F59E0B] font-semibold">Live</span>
                     </div>
                   </div>
@@ -745,25 +863,27 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* Vidyalaya-Style Centered Campus & Curriculum Trust Strip */}
-        <section className="py-6 bg-white border-y border-gray-100">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-2 lg:grid-cols-4 gap-4 items-center">
-            {(liveSamples.schools?.length
-              ? liveSamples.schools.slice(0, 4).map((s) => ({ badge: s.board, name: s.name }))
-              : home.trust_strip || []
-            ).map((item, idx) => (
-              <div
-                key={`${item.name}-${idx}`}
-                className="flex items-center justify-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#FFFDF9] border border-gray-100"
-              >
-                <span className="px-2 py-0.5 rounded bg-[#FFF0E0] text-[#EE6330] text-[11px] font-bold shrink-0">
-                  {item.badge}
-                </span>
-                <span className="text-xs font-semibold text-[#1D2B4F] truncate">{item.name}</span>
-              </div>
-            ))}
-          </div>
-        </section>
+        {/* Trust Strip — only approved portfolio clients; hidden when none exist */}
+        {trustStripItems.length > 0 && (
+          <section className="py-6 bg-white border-y border-gray-100">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-2 lg:grid-cols-4 gap-4 items-center">
+              {trustStripItems.map((item, idx) => (
+                <div
+                  key={`${item.name}-${idx}`}
+                  className="flex items-center justify-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#FFFDF9] border border-gray-100"
+                >
+                  <span className="px-2 py-0.5 rounded bg-[#FFF0E0] text-[#EE6330] text-[11px] font-bold shrink-0">
+                    {item.badge}
+                  </span>
+                  <span className="text-xs font-semibold text-[#1D2B4F] truncate">
+                    {item.name}
+                    {item.place ? <span className="text-gray-400 font-medium"> · {item.place}</span> : null}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* ⚡ AI Website Builder — Build a Full School Website in 1 Click */}
         <section id="ai-builder" className="scroll-mt-20 relative overflow-hidden bg-[#0B1226] text-white">
@@ -775,24 +895,24 @@ export default function LandingPage() {
                 <Sparkles className="w-3.5 h-3.5" /> New · AI in One Click
               </span>
               <h2 className="text-3xl sm:text-4xl font-black leading-tight mt-3">
-                Build a Complete School Website
+                Build a Complete Business Website
                 <span className="block bg-gradient-to-r from-[#F59E0B] to-[#EE6330] bg-clip-text text-transparent">
                   in 1 Click with AI
                 </span>
               </h2>
               <p className="text-sm text-white/70 mt-3 max-w-lg">
-                Fill your school name, logo, classes and courses once. AI writes the header, hero, About Us,
-                Academics, Admissions, Gallery, FAQs, Contact and footer — then you review and publish.
+                Pick your category and fill your business name, logo and services once. AI writes the header,
+                hero, About Us, services, gallery, FAQs, Contact and footer — then you review and publish.
               </p>
 
               <div className="grid grid-cols-2 gap-2.5 mt-5 max-w-lg">
                 {[
                   'Header & Footer auto-filled',
-                  'About Us + Principal message',
-                  'Academics & Programmes',
-                  'Admissions & Fee note',
-                  'Student gallery cards',
-                  'Parent FAQs + Contact',
+                  'About Us + owner message',
+                  'Services & Programmes',
+                  'Enquiry & Pricing block',
+                  'Gallery / work cards',
+                  'Customer FAQs + Contact',
                 ].map((t) => (
                   <div key={t} className="flex items-start gap-1.5 text-[11px] font-semibold text-white/80">
                     <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 text-emerald-400 shrink-0" /> {t}
@@ -841,7 +961,7 @@ export default function LandingPage() {
                       {aiShowcase.schoolName}
                     </span>
                     <div className="flex gap-1.5 text-[7px] font-bold text-white/80">
-                      {['Home', 'About', 'Academics', 'Admissions', 'Contact'].map((n) => (
+                      {['Home', 'About', 'Services', 'Pricing', 'Contact'].map((n) => (
                         <span key={n}>{n}</span>
                       ))}
                     </div>
@@ -854,10 +974,10 @@ export default function LandingPage() {
                     <div className="text-[8px] text-slate-500 mt-1.5 max-w-[250px] mx-auto">{aiShowcase.subtitle}</div>
                     <div className="flex justify-center gap-1.5 mt-2.5">
                       <span className="px-2 py-1 rounded text-[7px] font-bold text-white" style={{ backgroundColor: aiShowcase.hex }}>
-                        Apply Online
+                        Get Started
                       </span>
                       <span className="px-2 py-1 rounded text-[7px] font-bold border" style={{ borderColor: aiShowcase.hex, color: aiShowcase.hex }}>
-                        Campus Tour
+                        Book a Visit
                       </span>
                     </div>
                   </div>
@@ -965,41 +1085,41 @@ export default function LandingPage() {
                 </span>
               </div>
 
-              {activeTab === 'admissions' && (
-                <div key="admissions" className="p-5 space-y-3 animate-panel">
+              {activeTab === 'enquiries' && (
+                <div key="enquiries" className="p-5 space-y-3 animate-panel">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-[#1D2B4F]">📝 Online Admissions Queue</h3>
+                    <h3 className="text-sm font-bold text-[#1D2B4F]">🧾 Enquiry Pipeline</h3>
                     <span className="px-3 py-1 rounded-full bg-[#FFF7ED] text-[#EE6330] text-xs font-bold">
-                      {enrolledCount} / {admissions.length} Enrolled
+                      {wonCount} / {enquiries.length} Converted
                     </span>
                   </div>
                   <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden">
-                    {admissions.map((row) => (
+                    {enquiries.map((row) => (
                       <div
                         key={row.id}
                         className="p-3.5 flex items-center justify-between gap-3 bg-white"
                       >
                         <div>
-                          <p className="text-sm font-semibold text-[#1D2B4F]">{row.student}</p>
+                          <p className="text-sm font-semibold text-[#1D2B4F]">{row.name}</p>
                           <p className="text-xs text-gray-500">
-                            {row.cls} · Parent: {row.parent}
+                            {row.interest} · Source: {row.source}
                           </p>
                         </div>
                         <button
                           type="button"
-                          onClick={() => toggleEnroll(row.id)}
+                          onClick={() => toggleConvert(row.id)}
                           className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold transition ${
-                            row.status === 'Enrolled'
+                            row.status === 'Won'
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                               : 'bg-gradient-to-r from-[#F59E0B] to-[#EE6330] text-white'
                           }`}
                         >
-                          {row.status === 'Enrolled' ? (
+                          {row.status === 'Won' ? (
                             <>
-                              <Check className="w-3.5 h-3.5" /> Enrolled
+                              <Check className="w-3.5 h-3.5" /> Converted
                             </>
                           ) : (
-                            <>Enroll →</>
+                            <>Convert →</>
                           )}
                         </button>
                       </div>
@@ -1008,38 +1128,38 @@ export default function LandingPage() {
                 </div>
               )}
 
-              {activeTab === 'attendance' && (
-                <div key="attendance" className="p-5 space-y-3 animate-panel">
+              {activeTab === 'appointments' && (
+                <div key="appointments" className="p-5 space-y-3 animate-panel">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-bold text-[#1D2B4F]">
-                      ✅ Class VIII-A · Daily Attendance
+                      📅 Today · Appointment Book
                     </h3>
                     <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold">
-                      {attendancePct}% Present
+                      {confirmedPct}% Confirmed
                     </span>
                   </div>
                   <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden">
-                    {attendance.map((stu) => (
+                    {appointments.map((stu) => (
                       <div
                         key={stu.id}
                         className="p-3 flex items-center justify-between gap-3 bg-white"
                       >
                         <div className="flex items-center gap-3">
-                          <span className="w-7 h-7 rounded-full bg-[#FFF7ED] text-[#EE6330] text-xs font-bold flex items-center justify-center">
-                            {stu.roll}
+                          <span className="w-12 h-7 rounded-full bg-[#FFF7ED] text-[#EE6330] text-[10px] font-bold flex items-center justify-center">
+                            {stu.slot}
                           </span>
                           <span className="text-sm font-semibold text-[#1D2B4F]">{stu.name}</span>
                         </div>
                         <div className="flex items-center gap-1.5">
                           {[
-                            { key: 'P', cls: 'bg-[#16A34A] text-white' },
-                            { key: 'L', cls: 'bg-[#F59E0B] text-white' },
-                            { key: 'A', cls: 'bg-[#EE6330] text-white' },
+                            { key: 'C', cls: 'bg-[#16A34A] text-white' },
+                            { key: 'P', cls: 'bg-[#F59E0B] text-white' },
+                            { key: 'X', cls: 'bg-[#EE6330] text-white' },
                           ].map((opt) => (
                             <button
                               key={opt.key}
                               type="button"
-                              onClick={() => updateAttendance(stu.id, opt.key)}
+                              onClick={() => updateAppointment(stu.id, opt.key)}
                               className={`w-8 h-7 rounded-md text-xs font-bold transition ${
                                 stu.status === opt.key
                                   ? opt.cls
@@ -1056,16 +1176,16 @@ export default function LandingPage() {
                 </div>
               )}
 
-              {activeTab === 'fees' && (
-                <div key="fees" className="p-5 space-y-3 animate-panel">
+              {activeTab === 'payments' && (
+                <div key="payments" className="p-5 space-y-3 animate-panel">
                   <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-[#1D2B4F]">🧾 Tuition Fee Receipts</h3>
+                    <h3 className="text-sm font-bold text-[#1D2B4F]">💳 Invoices & Receipts</h3>
                     <span className="px-3 py-1 rounded-full bg-[#FEF3C7] text-[#B45309] text-xs font-bold">
                       ₹{collectedTotal.toLocaleString('en-IN')} Collected
                     </span>
                   </div>
                   <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden">
-                    {fees.map((f) => (
+                    {payments.map((f) => (
                       <div
                         key={f.id}
                         className="p-3.5 flex items-center justify-between gap-3 bg-white"
@@ -1073,12 +1193,12 @@ export default function LandingPage() {
                         <div>
                           <p className="text-sm font-semibold text-[#1D2B4F]">{f.name}</p>
                           <p className="text-xs text-gray-500">
-                            {f.cls} · ₹{f.amount.toLocaleString('en-IN')}
+                            {f.plan} · ₹{f.amount.toLocaleString('en-IN')}
                           </p>
                         </div>
                         <button
                           type="button"
-                          onClick={() => markFeePaid(f.id)}
+                          onClick={() => markPaymentReceived(f.id)}
                           className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold transition ${
                             f.paid
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
@@ -1102,46 +1222,76 @@ export default function LandingPage() {
               {activeTab === 'website' && (
                 <div key="website" className="animate-panel">
                   <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-gray-600">🔒 www.dpia-delhi.edu.in</span>
-                    <div className="flex items-center gap-1.5">
-                      {themeSamples.map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setActiveTheme(t.id)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition ${
-                            activeTheme === t.id
-                              ? 'bg-[#1D2B4F] text-white border-[#1D2B4F]'
-                              : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-100'
-                          }`}
-                        >
-                          <span
-                            className="w-2 h-2 rounded-full"
-                            style={{ backgroundColor: t.swatch }}
-                          />
-                          {t.name.replace(/[^0-9]/g, '') || t.id}
-                        </button>
-                      ))}
+                    <span className="text-[11px] font-semibold text-gray-500">
+                      🔒 Live preview · free subdomain
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mr-0.5">
+                        Design
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTheme('')}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
+                          activeTheme === ''
+                            ? 'bg-[#1D2B4F] text-white border-[#1D2B4F]'
+                            : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'
+                        }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: buildThemePalette(previewThemeColor).hex }}
+                        />
+                        Live
+                      </button>
+                      {previewThemes.map((t) => {
+                        const on = activeTheme === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setActiveTheme(t.id)}
+                            title={`Preview the ${t.name} design`}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border whitespace-nowrap transition ${
+                              on
+                                ? 'bg-[#1D2B4F] text-white border-[#1D2B4F]'
+                                : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'
+                            }`}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: t.swatch }}
+                            />
+                            {t.name}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                   <div
                     className="px-4 py-2 text-white flex items-center justify-between text-xs"
-                    style={{ backgroundColor: palette.s700 }}
+                    style={{ backgroundColor: previewPalette.s700 }}
                   >
-                    <span className="font-semibold">{livePortals[0]?.name || 'Sample School'}</span>
+                    <span className="font-semibold truncate">
+                      {livePortals[0]?.name || 'Your Business Website'}
+                    </span>
                     <a
-                      href={`/school/${previewSlug}?preview_theme=${activeTheme}`}
+                      href={previewSrc}
                       target="_blank"
                       rel="noreferrer"
-                      className="underline font-semibold"
+                      className="underline font-semibold whitespace-nowrap"
                     >
                       Open Live Site ↗
                     </a>
                   </div>
                   <div className="bg-gray-100 overflow-hidden">
                     <ThemeLivePreview
-                      src={`/school/${previewSlug}?preview_theme=${activeTheme}`}
-                      title={currentPreset.name}
+                      src={previewSrc}
+                      title={
+                        previewThemes.find((t) => t.id === activeTheme)?.name ||
+                        livePortals[0]?.name ||
+                        'Live website preview'
+                      }
                       height={760}
                     />
                   </div>
@@ -1175,7 +1325,7 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* Official School Website Designs */}
+        {/* Managed Website Designs — every business category */}
         <section id="websites" className="scroll-mt-20 py-16 bg-white border-b border-gray-100">
           <div className="max-w-7xl mx-auto px-4 sm:px-6">
             <div className="flex flex-wrap items-end justify-between gap-4 mb-9">
@@ -1197,41 +1347,101 @@ export default function LandingPage() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-              {(themeSamples).map((tpl, idx) => (
-                <div
-                  key={`${tpl.id}-${idx}`}
-                  className="group rounded-2xl border border-gray-200 bg-white overflow-hidden hover:shadow-lg hover:border-[#F59E0B] transition flex flex-col"
-                >
-                  <div className="relative bg-gray-100 overflow-hidden border-b border-gray-100">
-                    <ThemeLivePreview
-                      src={`/school/${previewSlug}?preview_theme=${tpl.id}`}
-                      title={tpl.name}
-                      height={900}
-                    />
-                    <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#1D2B4F]/90 text-white text-[10px] font-semibold">
-                      <span
-                        className="w-2 h-2 rounded-full"
-                        style={{ backgroundColor: tpl.swatch }}
-                      />
-                      {tpl.tag}
-                    </span>
-                  </div>
-                  <div className="p-4 flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-[#1D2B4F]">{tpl.name}</h3>
-                    <a
-                      href={`/school/${previewSlug}?preview_theme=${tpl.id}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FFF7ED] hover:bg-[#EE6330] text-[#EE6330] hover:text-white text-xs font-semibold whitespace-nowrap transition"
+            {portfolioCategories.length > 0 && (
+              <div className="flex gap-1.5 overflow-x-auto pb-1 mb-6">
+                {portfolioCategories.map((cat) => {
+                  const on = (activeCategory?.key || '') === cat.key;
+                  return (
+                    <button
+                      key={cat.key}
+                      type="button"
+                      onClick={() => setPortfolioCat(cat.key)}
+                      className={`shrink-0 px-3.5 py-2 rounded-full text-[11px] font-bold border transition ${
+                        on
+                          ? 'bg-[#1D2B4F] text-white border-[#1D2B4F]'
+                          : 'bg-white text-gray-600 border-gray-200 hover:border-[#EE6330] hover:text-[#EE6330]'
+                      }`}
                     >
-                      Preview
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
+                      {cat.label}
+                      <span className={`ml-1.5 ${on ? 'text-white/70' : 'text-gray-400'}`}>
+                        {(cat.themes?.length || 0) + (cat.clients?.length || 0)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {activeCategory && (
+              <p className="text-xs text-gray-500 mb-5 max-w-2xl">{activeCategory.blurb}</p>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {categoryClients.map((sch) => {
+                const previewHref = `/school/${sch.slug}${
+                  sch.preview_theme ? `?preview_theme=${encodeURIComponent(sch.preview_theme)}` : ''
+                }`;
+                return (
+                  <div
+                    key={`client-${sch.slug}`}
+                    className="group rounded-2xl border border-gray-200 bg-white overflow-hidden hover:shadow-lg hover:border-[#F59E0B] transition flex flex-col"
+                  >
+                    <div className="relative bg-gray-100 overflow-hidden border-b border-gray-100">
+                      <ThemeLivePreview src={previewHref} title={sch.name} height={900} />
+                    </div>
+                    <div className="p-4 flex items-center justify-between gap-2">
+                      <h3 className="text-sm font-bold text-[#1D2B4F] truncate">{sch.name}</h3>
+                      <a
+                        href={previewHref}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FFF7ED] hover:bg-[#EE6330] text-[#EE6330] hover:text-white text-xs font-semibold whitespace-nowrap transition"
+                      >
+                        Preview
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
+
+              {categoryThemes.map((theme) => {
+                const previewHref = `/theme-preview/${theme.id}`;
+                return (
+                  <div
+                    key={`theme-${theme.id}`}
+                    className="group rounded-2xl border border-gray-200 bg-white overflow-hidden hover:shadow-lg hover:border-[#F59E0B] transition flex flex-col"
+                  >
+                    <div className="relative bg-gray-100 overflow-hidden border-b border-gray-100">
+                      <ThemeLivePreview src={previewHref} title={theme.label} height={900} />
+                    </div>
+                    <div className="p-4 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-[#1D2B4F] truncate">{theme.label}</h3>
+                        <p className="text-[10px] font-semibold text-gray-400 truncate">
+                          {theme.tag || activeCategory?.short}
+                        </p>
+                      </div>
+                      <a
+                        href={previewHref}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FFF7ED] hover:bg-[#EE6330] text-[#EE6330] hover:text-white text-xs font-semibold whitespace-nowrap transition"
+                      >
+                        Preview
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
+
+            {categoryThemes.length === 0 && categoryClients.length === 0 && (
+              <div className="rounded-2xl border border-dashed border-orange-200 bg-white p-10 text-center text-xs font-semibold text-gray-500">
+                This category is being designed — new themes appear here automatically.
+              </div>
+            )}
           </div>
         </section>
 
@@ -1493,36 +1703,65 @@ export default function LandingPage() {
                 <div className="rounded-2xl bg-white text-[#1D2B4F] p-6 shadow-lg">
                   <h3 className="text-base font-bold text-[#1D2B4F]">{contact.form_title}</h3>
                   <form onSubmit={handleDemoSubmit} className="mt-4 space-y-3">
-                    <input
-                      type="text"
-                      placeholder="Your Name*"
-                      value={enquiry.name}
-                      onChange={(e) => setEnquiry({ ...enquiry, name: e.target.value })}
-                      className="w-full px-4 py-2.5 rounded-xl border border-gray-300 text-sm focus:outline-none focus:border-[#F59E0B]"
-                    />
-                    <input
-                      type="text"
-                      placeholder="School Name*"
-                      value={enquiry.school}
-                      onChange={(e) => setEnquiry({ ...enquiry, school: e.target.value })}
-                      className="w-full px-4 py-2.5 rounded-xl border border-gray-300 text-sm focus:outline-none focus:border-[#F59E0B]"
-                    />
                     <div className="grid grid-cols-2 gap-3">
                       <input
+                        type="text"
+                        placeholder="Your Name*"
+                        value={enquiry.name}
+                        onChange={(e) => setEnquiry({ ...enquiry, name: e.target.value })}
+                        className="w-full px-4 py-2.5 rounded-xl border border-gray-300 text-sm focus:outline-none focus:border-[#F59E0B]"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Business name*"
+                        value={enquiry.school}
+                        onChange={(e) => setEnquiry({ ...enquiry, school: e.target.value })}
+                        className="w-full px-4 py-2.5 rounded-xl border border-gray-300 text-sm focus:outline-none focus:border-[#F59E0B]"
+                      />
+                    </div>
+                    <select
+                      value={enquiry.category}
+                      onChange={(e) => setEnquiry({ ...enquiry, category: e.target.value })}
+                      className="w-full px-4 py-2.5 rounded-xl border border-gray-300 text-sm bg-white text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
+                    >
+                      <option value="">Business category</option>
+                      {SITE_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>{c.label}</option>
+                      ))}
+                    </select>
+                    <div className="grid grid-cols-[92px_1fr] gap-3">
+                      <select
+                        value={enquiry.dial}
+                        onChange={(e) => {
+                          const opt = DIAL_OPTIONS.find((d) => d.code === e.target.value);
+                          setEnquiry({
+                            ...enquiry,
+                            dial: e.target.value,
+                            country: opt?.country || enquiry.country,
+                          });
+                        }}
+                        className="w-full px-2 py-2.5 rounded-xl border border-gray-300 text-sm bg-white text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
+                      >
+                        {DIAL_OPTIONS.map((d) => (
+                          <option key={`${d.code}-${d.country}`} value={d.code}>{d.code}</option>
+                        ))}
+                      </select>
+                      <input
                         type="tel"
-                        placeholder="+91 Mobile*"
+                        inputMode="numeric"
+                        placeholder="Contact number*"
                         value={enquiry.phone}
                         onChange={(e) => setEnquiry({ ...enquiry, phone: e.target.value })}
                         className="w-full px-4 py-2.5 rounded-xl border border-gray-300 text-sm focus:outline-none focus:border-[#F59E0B]"
                       />
-                      <input
-                        type="email"
-                        placeholder="Email"
-                        value={enquiry.email}
-                        onChange={(e) => setEnquiry({ ...enquiry, email: e.target.value })}
-                        className="w-full px-4 py-2.5 rounded-xl border border-gray-300 text-sm focus:outline-none focus:border-[#F59E0B]"
-                      />
                     </div>
+                    <input
+                      type="email"
+                      placeholder="Email"
+                      value={enquiry.email}
+                      onChange={(e) => setEnquiry({ ...enquiry, email: e.target.value })}
+                      className="w-full px-4 py-2.5 rounded-xl border border-gray-300 text-sm focus:outline-none focus:border-[#F59E0B]"
+                    />
                     <button
                       type="submit"
                       disabled={submittingDemo}
@@ -1544,9 +1783,7 @@ export default function LandingPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-8">
           <div className="lg:col-span-4 space-y-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#FBBF24] to-[#EE6330] text-white flex items-center justify-center">
-                <GraduationCap className="w-5 h-5" />
-              </div>
+              <BrandMark className="w-9 h-9" />
               <div>
                 <p className="font-bold text-base text-white leading-none">{brand.name}</p>
                 <p className="text-[11px] font-semibold text-[#FBBF24] mt-0.5">
@@ -1573,17 +1810,17 @@ export default function LandingPage() {
             <ul className="space-y-2 text-xs text-gray-400">
               <li>
                 <a href="#features" className="hover:text-white transition">
-                  Online Admissions
+                  Enquiry &amp; Lead CRM
                 </a>
               </li>
               <li>
                 <a href="#features" className="hover:text-white transition">
-                  Attendance &amp; Students
+                  Appointments &amp; Team
                 </a>
               </li>
               <li>
                 <a href="#features" className="hover:text-white transition">
-                  Fee Receipts
+                  Billing &amp; Receipts
                 </a>
               </li>
               <li>
@@ -1614,7 +1851,7 @@ export default function LandingPage() {
             <ul className="space-y-2 text-xs text-gray-400">
               <li>
                 <Link to="/login" className="hover:text-white transition">
-                  School Login
+                  Client Login
                 </Link>
               </li>
               <li>
@@ -1647,11 +1884,14 @@ export default function LandingPage() {
       {showDemoModal && (
         <div
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setShowDemoModal(false)}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowDemoModal(false);
+          }}
         >
           <div
-            className="relative w-full max-w-2xl rounded-2xl bg-white shadow-2xl overflow-hidden grid grid-cols-1 md:grid-cols-12 animate-panel"
+            className="relative w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white shadow-2xl grid grid-cols-1 md:grid-cols-12 animate-panel"
             onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
           >
             <button
               type="button"
@@ -1661,7 +1901,7 @@ export default function LandingPage() {
               <X className="w-4 h-4" />
             </button>
 
-            <div className="md:col-span-5 bg-gradient-to-b from-[#FEF3C7] via-[#FDE68A] to-[#F59E0B] p-6 flex flex-col justify-between text-[#1D2B4F]">
+            <div className="hidden md:flex md:col-span-5 bg-gradient-to-b from-[#FEF3C7] via-[#FDE68A] to-[#F59E0B] p-6 flex-col justify-between text-[#1D2B4F]">
               {/* Sleek Silver Laptop Cloud ERP Dashboard Mockup */}
               <div className="w-full pt-1">
                 <div className="rounded-t-xl border-[4px] border-[#1D2B4F] bg-white shadow-lg overflow-hidden">
@@ -1673,7 +1913,7 @@ export default function LandingPage() {
                       <span className="w-1.5 h-1.5 rounded-full bg-[#22C55E]" />
                     </div>
                     <span className="text-[8px] font-semibold text-gray-500">
-                      EduVault Cloud ERP
+                      {brandName} Cloud ERP
                     </span>
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   </div>
@@ -1697,25 +1937,25 @@ export default function LandingPage() {
                           <p className="text-[9px] font-extrabold text-[#B45309] leading-none">
                             500+
                           </p>
-                          <p className="text-[6px] text-gray-600 mt-0.5">Students</p>
+                          <p className="text-[6px] text-gray-600 mt-0.5">Leads</p>
                         </div>
                         <div className="rounded bg-[#FFE4E6] px-1 py-1 text-center">
                           <p className="text-[9px] font-extrabold text-[#E11D48] leading-none">
                             48
                           </p>
-                          <p className="text-[6px] text-gray-600 mt-0.5">Teachers</p>
+                          <p className="text-[6px] text-gray-600 mt-0.5">Team</p>
                         </div>
                         <div className="rounded bg-[#E0E7FF] px-1 py-1 text-center">
                           <p className="text-[9px] font-extrabold text-[#3730A3] leading-none">
                             96%
                           </p>
-                          <p className="text-[6px] text-gray-600 mt-0.5">Present</p>
+                          <p className="text-[6px] text-gray-600 mt-0.5">Confirmed</p>
                         </div>
                         <div className="rounded bg-[#DCFCE7] px-1 py-1 text-center">
                           <p className="text-[9px] font-extrabold text-[#15803D] leading-none">
                             ₹14L
                           </p>
-                          <p className="text-[6px] text-gray-600 mt-0.5">Fees</p>
+                          <p className="text-[6px] text-gray-600 mt-0.5">Revenue</p>
                         </div>
                       </div>
 
@@ -1763,7 +2003,7 @@ export default function LandingPage() {
                       <div className="grid grid-cols-2 gap-1.5">
                         <div className="rounded bg-gray-50 p-1.5 space-y-1">
                           <div className="flex justify-between text-[7px] font-bold text-[#1D2B4F]">
-                            <span>Admissions</span>
+                            <span>Enquiries</span>
                             <span className="text-[#EE6330]">88%</span>
                           </div>
                           <div className="h-1 rounded-full bg-gray-200 overflow-hidden">
@@ -1772,7 +2012,7 @@ export default function LandingPage() {
                         </div>
                         <div className="rounded bg-gray-50 p-1.5 space-y-1">
                           <div className="flex justify-between text-[7px] font-bold text-[#1D2B4F]">
-                            <span>Fee Sync</span>
+                            <span>Payments</span>
                             <span className="text-[#16A34A]">94%</span>
                           </div>
                           <div className="h-1 rounded-full bg-gray-200 overflow-hidden">
@@ -1796,6 +2036,18 @@ export default function LandingPage() {
                 <p className="text-xs leading-relaxed text-[#1D2B4F]/85">
                   {contact.modal_side_desc}
                 </p>
+                <div className="pt-1 space-y-1.5 text-left">
+                  {[
+                    'Website drafted in minutes',
+                    'Enquiries, billing & team in one login',
+                    'Live in 24–48 hours',
+                  ].map((line) => (
+                    <p key={line} className="flex items-start gap-1.5 text-[11px] font-semibold text-[#1D2B4F]">
+                      <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#0F766E]" />
+                      {line}
+                    </p>
+                  ))}
+                </div>
               </div>
             </div>
 
@@ -1811,17 +2063,17 @@ export default function LandingPage() {
                     <label className="text-xs font-semibold text-[#1D2B4F]">Name*</label>
                     <input
                       type="text"
-                      placeholder="Enter Your Name"
+                      placeholder="Enter your name"
                       value={enquiry.name}
                       onChange={(e) => setEnquiry({ ...enquiry, name: e.target.value })}
                       className="mt-1 w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:outline-none focus:border-[#F59E0B]"
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-[#1D2B4F]">School Name*</label>
+                    <label className="text-xs font-semibold text-[#1D2B4F]">Business name*</label>
                     <input
                       type="text"
-                      placeholder="Enter School Name"
+                      placeholder="e.g. Meridian Clinic"
                       value={enquiry.school}
                       onChange={(e) => setEnquiry({ ...enquiry, school: e.target.value })}
                       className="mt-1 w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:outline-none focus:border-[#F59E0B]"
@@ -1829,16 +2081,44 @@ export default function LandingPage() {
                   </div>
                 </div>
 
+                <div>
+                  <label className="text-xs font-semibold text-[#1D2B4F]">Business category</label>
+                  <select
+                    value={enquiry.category}
+                    onChange={(e) => setEnquiry({ ...enquiry, category: e.target.value })}
+                    className="mt-1 w-full px-3 py-2 rounded-lg border border-gray-300 text-xs bg-white text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
+                  >
+                    <option value="">Select category</option>
+                    {SITE_CATEGORIES.map((c) => (
+                      <option key={c.id} value={c.id}>{c.label}</option>
+                    ))}
+                  </select>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs font-semibold text-[#1D2B4F]">Mobile Number*</label>
+                    <label className="text-xs font-semibold text-[#1D2B4F]">Contact number*</label>
                     <div className="mt-1 flex items-center rounded-lg border border-gray-300 overflow-hidden focus-within:border-[#F59E0B]">
-                      <span className="px-2.5 py-2 bg-gray-50 text-xs font-semibold text-gray-600 border-r border-gray-200">
-                        +91
-                      </span>
+                      <select
+                        value={enquiry.dial}
+                        onChange={(e) => {
+                          const opt = DIAL_OPTIONS.find((d) => d.code === e.target.value);
+                          setEnquiry({
+                            ...enquiry,
+                            dial: e.target.value,
+                            country: opt?.country || enquiry.country,
+                          });
+                        }}
+                        className="px-1.5 py-2 bg-gray-50 text-xs font-semibold text-gray-600 border-r border-gray-200 focus:outline-none"
+                      >
+                        {DIAL_OPTIONS.map((d) => (
+                          <option key={`${d.code}-${d.country}`} value={d.code}>{d.code}</option>
+                        ))}
+                      </select>
                       <input
                         type="tel"
-                        placeholder="Enter Mobile"
+                        inputMode="numeric"
+                        placeholder="Contact number"
                         value={enquiry.phone}
                         onChange={(e) => setEnquiry({ ...enquiry, phone: e.target.value })}
                         className="w-full px-2.5 py-2 text-xs focus:outline-none"
@@ -1849,7 +2129,7 @@ export default function LandingPage() {
                     <label className="text-xs font-semibold text-[#1D2B4F]">Email</label>
                     <input
                       type="email"
-                      placeholder="Enter Your Email"
+                      placeholder="name@business.com"
                       value={enquiry.email}
                       onChange={(e) => setEnquiry({ ...enquiry, email: e.target.value })}
                       className="mt-1 w-full px-3 py-2 rounded-lg border border-gray-300 text-xs focus:outline-none focus:border-[#F59E0B]"
@@ -1857,16 +2137,17 @@ export default function LandingPage() {
                   </div>
                 </div>
 
-                <div className="pt-2 text-center">
+                <div className="pt-1 text-center">
                   <button
                     type="submit"
                     disabled={submittingDemo}
-                    className="px-8 py-2.5 rounded-full bg-gradient-to-r from-[#F59E0B] to-[#EE6330] text-white text-xs font-bold shadow hover:opacity-95 disabled:opacity-60 transition"
+                    className="w-full px-8 py-2.5 rounded-full bg-gradient-to-r from-[#F59E0B] to-[#EE6330] text-white text-xs font-bold shadow hover:opacity-95 disabled:opacity-60 transition inline-flex items-center justify-center gap-1.5"
                   >
-                    {submittingDemo ? 'Submitting...' : 'Submit'}
+                    {submittingDemo ? 'Submitting...' : 'Request Free Demo'}
+                    {!submittingDemo && <ArrowRight className="w-3.5 h-3.5" />}
                   </button>
-                  <p className="text-[11px] text-gray-500 mt-3">
-                    {brand.footer_powered_by} · {contact.phone}
+                  <p className="text-[10px] text-gray-500 mt-2.5">
+                    No card needed · we reply within one working day · {brand.footer_powered_by}
                   </p>
                 </div>
               </form>

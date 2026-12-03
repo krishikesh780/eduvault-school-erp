@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch, resolveMediaUrl } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import AiWebsitePreviewFrame from './AiWebsitePreviewFrame';
 import WebsiteGalleryManager from './WebsiteGalleryManager';
 import WebsiteVideoManager from './WebsiteVideoManager';
@@ -48,6 +49,7 @@ const EMPTY = {
 };
 
 export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBuildWithAi }) {
+  const { school: account } = useAuth();
   const setStep = (next) => onStepChange?.(next);
   const [site, setSite] = useState(null);
   const [form, setForm] = useState(EMPTY);
@@ -99,10 +101,14 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
         apiFetch('/website/me'),
         apiFetch('/public/website-samples').catch(() => null),
       ]);
-      const liveSamples = sampleRes?.samples?.length ? mergeLiveSamples(sampleRes.samples) : SITE_SAMPLE_THEMES;
+      const myCat = account?.business_category || 'school';
+      const rawSamples = Array.isArray(sampleRes?.samples) ? sampleRes.samples : [];
+      const mine = rawSamples.filter((s) => (s.category || 'school') === myCat);
+      const usable = mine.length ? mine : rawSamples;
+      const liveSamples = usable.length ? mergeLiveSamples(usable) : SITE_SAMPLE_THEMES;
       hydrate(data, liveSamples);
       if (data.exists && data.slug) setPreviewSlug(data.slug);
-      if (Array.isArray(sampleRes?.samples) && sampleRes.samples.length) setSamples(liveSamples);
+      if (usable.length) setSamples(liveSamples);
       if ((!data.exists || !data.slug) && sampleRes?.preview_slug) setPreviewSlug(sampleRes.preview_slug);
     } catch (err) {
       toast.error(err.message || 'Could not load website');

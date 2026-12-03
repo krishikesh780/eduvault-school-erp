@@ -13,11 +13,9 @@ import {
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 import { stockImageSet } from '../lib/themeStockImages';
+import { SITE_CATEGORIES } from '../lib/siteCategories';
 
-const CATEGORIES = [
-  { id: 'school', label: 'K-12 School', hint: 'CBSE / ICSE / IB campus' },
-  { id: 'coaching', label: 'Coaching', hint: 'JEE · NEET · CUET' },
-];
+const CATEGORIES = SITE_CATEGORIES.map((c) => ({ id: c.id, label: c.label, hint: c.hint }));
 
 const LAYOUTS = [
   { id: '', label: 'Let AI decide' },

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>og</title>
+    <style>
+      @page { size: 1200px 630px; margin: 0; }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { width: 1200px; height: 630px; overflow: hidden; }
+      body {
+        font-family: "Segoe UI", Inter, system-ui, -apple-system, sans-serif;
+        background: #0b1224;
+        color: #fff;
+        position: relative;
+      }
+      .bg {
+        position: absolute; inset: 0;
+        background:
+          radial-gradient(900px 620px at 88% 6%, rgba(245, 158, 11, 0.30), transparent 62%),
+          radial-gradient(700px 520px at 4% 100%, rgba(238, 99, 48, 0.20), transparent 60%),
+          linear-gradient(135deg, #0b1224 0%, #121c36 46%, #1b2949 100%);
+      }
+      .grid {
+        position: absolute; inset: 0;
+        background-image:
+          linear-gradient(rgba(255,255,255,0.045) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255,255,255,0.045) 1px, transparent 1px);
+        background-size: 56px 56px;
+        mask-image: radial-gradient(900px 560px at 50% 30%, #000 30%, transparent 88%);
+      }
+      .glow { position: absolute; width: 520px; height: 520px; border-radius: 50%;
+        background: radial-gradient(circle, rgba(251,191,36,0.22), transparent 65%);
+        right: -140px; bottom: -180px; filter: blur(6px); }
+      .content { position: relative; padding: 54px 62px; height: 100%; display: flex; flex-direction: column; }
+
+      .brand { display: flex; align-items: center; gap: 16px; }
+      .brand .name { font-size: 38px; font-weight: 700; letter-spacing: -1px; line-height: 1; }
+      .brand .sub { font-size: 12px; font-weight: 700; letter-spacing: 2.4px; color: #fbbf24; margin-top: 7px; }
+
+      h1 { margin-top: 40px; font-size: 62px; font-weight: 800; line-height: 1.04; letter-spacing: -2px; max-width: 700px; }
+      h1 .grad {
+        background: linear-gradient(96deg, #fbbf24 0%, #f59e0b 46%, #ee6330 100%);
+        -webkit-background-clip: text; background-clip: text; color: transparent;
+      }
+      p.lead { margin-top: 20px; font-size: 21px; line-height: 1.45; color: rgba(255,255,255,0.72); max-width: 640px; }
+
+      .chips { margin-top: 30px; display: flex; gap: 10px; flex-wrap: wrap; max-width: 660px; }
+      .chip {
+        font-size: 14px; font-weight: 600; padding: 8px 15px; border-radius: 999px;
+        color: rgba(255,255,255,0.88);
+        background: rgba(255,255,255,0.07);
+        border: 1px solid rgba(255,255,255,0.13);
+      }
+      .chip.hot { color: #0b1224; background: #fbbf24; border-color: #fbbf24; font-weight: 700; }
+
+      .foot { margin-top: auto; display: flex; align-items: center; gap: 14px; font-size: 15px; color: rgba(255,255,255,0.55); }
+      .dot { width: 5px; height: 5px; border-radius: 50%; background: #ee6330; }
+
+      /* Right: floating product card */
+      .card {
+        position: absolute; right: 48px; top: 132px; width: 452px;
+        border-radius: 22px; padding: 20px;
+        background: linear-gradient(180deg, rgba(255,255,255,0.13), rgba(255,255,255,0.055));
+        border: 1px solid rgba(255,255,255,0.16);
+        box-shadow: 0 40px 90px -30px rgba(0,0,0,0.75);
+        backdrop-filter: blur(6px);
+      }
+      .bar { display: flex; align-items: center; gap: 7px; margin-bottom: 16px; }
+      .bar i { width: 9px; height: 9px; border-radius: 50%; background: rgba(255,255,255,0.24); }
+      .bar i:first-child { background: #ee6330; }
+      .bar span { margin-left: 8px; font-size: 11px; letter-spacing: 1px; color: rgba(255,255,255,0.45); font-weight: 600; text-transform: uppercase; }
+
+      .tiles { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+      .tile { border-radius: 13px; padding: 13px 12px; background: rgba(9,15,29,0.55); border: 1px solid rgba(255,255,255,0.09); }
+      .tile b { display: block; font-size: 22px; font-weight: 800; letter-spacing: -0.5px; }
+      .tile small { display: block; font-size: 10px; font-weight: 600; color: rgba(255,255,255,0.45); margin-top: 4px; text-transform: uppercase; letter-spacing: 0.7px; }
+      .tile:nth-child(1) b { color: #fbbf24; }
+      .tile:nth-child(2) b { color: #ffffff; }
+      .tile:nth-child(3) b { color: #34d399; }
+
+      .chart { margin-top: 13px; border-radius: 13px; padding: 14px; background: rgba(9,15,29,0.55); border: 1px solid rgba(255,255,255,0.09); }
+      .chart .t { display: flex; justify-content: space-between; font-size: 10px; font-weight: 700; letter-spacing: 0.7px; color: rgba(255,255,255,0.45); text-transform: uppercase; }
+      .bars { display: flex; align-items: flex-end; gap: 8px; height: 84px; margin-top: 12px; }
+      .bars i { flex: 1; border-radius: 4px 4px 2px 2px; background: linear-gradient(180deg, rgba(251,191,36,0.95), rgba(238,99,48,0.55)); }
+      .bars i.dim { background: rgba(255,255,255,0.14); }
+
+      .badge {
+        position: absolute; right: 66px; top: 96px;
+        font-size: 12px; font-weight: 700; letter-spacing: 0.6px;
+        padding: 7px 13px; border-radius: 999px; color: #0b1224;
+        background: linear-gradient(96deg, #fbbf24, #ee6330);
+        box-shadow: 0 10px 26px -10px rgba(238,99,48,0.9);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="bg"></div>
+    <div class="grid"></div>
+    <div class="glow"></div>
+
+    <div class="badge">AI Website Builder + ERP</div>
+
+    <div class="content">
+      <div class="brand">
+        <img src="/brand/smartweb-mark.svg" width="64" height="64" alt="" />
+        <div>
+          <div class="name">SmartWeb</div>
+          <div class="sub">BY SELECTION AIM</div>
+        </div>
+      </div>
+
+      <h1>
+        One platform<br />
+        <span class="grad">for every business.</span>
+      </h1>
+
+      <p class="lead">
+        AI-built website, enquiries, appointments, staff and billing — live in 24 hours.
+      </p>
+
+      <div class="chips">
+        <span class="chip hot">10+ industries</span>
+        <span class="chip">Schools</span>
+        <span class="chip">Coaching</span>
+        <span class="chip">Clinics</span>
+        <span class="chip">Real Estate</span>
+        <span class="chip">Gyms</span>
+      </div>
+
+      <div class="foot">
+        <span>Website · Enquiries · Appointments · Billing</span>
+        <span class="dot"></span>
+        <span>Powered by SELECTION AIM</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="bar"><i></i><i></i><i></i><span>Business dashboard</span></div>
+      <div class="tiles">
+        <div class="tile"><b>500+</b><small>Leads</small></div>
+        <div class="tile"><b>48</b><small>Team</small></div>
+        <div class="tile"><b>96%</b><small>Confirmed</small></div>
+      </div>
+      <div class="chart">
+        <div class="t"><span>Enquiries</span><span>This year</span></div>
+        <div class="bars">
+          <i style="height: 34%"></i>
+          <i style="height: 52%"></i>
+          <i class="dim" style="height: 44%"></i>
+          <i style="height: 68%"></i>
+          <i style="height: 58%"></i>
+          <i class="dim" style="height: 46%"></i>
+          <i style="height: 86%"></i>
+          <i style="height: 100%"></i>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

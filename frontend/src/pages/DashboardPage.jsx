@@ -16,6 +16,7 @@ import {
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useBrandName } from '../lib/brandName';
 
 const STATUS_BADGE = {
   new: 'bg-blue-50 text-blue-700 border-blue-200',
@@ -48,6 +49,7 @@ function KpiCard({ to, label, icon: Icon, iconCls, value, valueCls, sub, hoverCl
 
 export default function DashboardPage() {
   const { school } = useAuth();
+  const brandName = useBrandName();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -219,7 +221,7 @@ export default function DashboardPage() {
           <Globe className="w-8 h-8 text-slate-300 mx-auto" />
           <p className="mt-2 text-sm font-semibold text-slate-700">No modules enabled yet</p>
           <p className="mt-1 text-xs text-slate-500">
-            Your EduVault administrator will enable the modules for your campus shortly.
+            Your {brandName} administrator will enable the modules for your campus shortly.
           </p>
         </div>
       )}

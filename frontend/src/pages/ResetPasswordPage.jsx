@@ -3,9 +3,11 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, Loader2, ShieldAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
+import { useBrandName } from '../lib/brandName';
 
 export default function ResetPasswordPage() {
   const [params] = useSearchParams();
+  const brandName = useBrandName();
   const navigate = useNavigate();
   const oobCode = params.get('oobCode') || params.get('code') || '';
 
@@ -91,7 +93,7 @@ export default function ResetPasswordPage() {
               <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-3" />
               <h1 className="text-lg font-bold text-[#1D2B4F] mb-2">Password updated</h1>
               <p className="text-sm text-gray-600">
-                You can now sign in to your EduVault portal with the new password.
+                You can now sign in to your {brandName} portal with the new password.
               </p>
               <p className="text-xs text-gray-500 mt-3">Taking you to the sign-in page…</p>
             </div>

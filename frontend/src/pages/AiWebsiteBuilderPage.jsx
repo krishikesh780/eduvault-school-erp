@@ -26,6 +26,7 @@ import BuilderStepBar, { AI_BUILDER_STEPS, MANAGE_STEPS } from '../components/Bu
 import ManageWebsitePanel from '../components/ManageWebsitePanel';
 import AiChatComposer from '../components/AiChatComposer';
 import { SITE_SAMPLE_THEMES, siteThemeById } from '../lib/siteThemes';
+import { getBrandName, useBrandName } from '../lib/brandName';
 
 const DEVICES = [
   { id: 'mobile', icon: Smartphone, label: 'Mobile' },
@@ -63,6 +64,7 @@ function useIsMobile() {
 
 export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
   const { school } = useAuth();
+  const brandName = useBrandName();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
   const tab = requestedTab === 'manage' || requestedTab === 'ai' ? requestedTab : defaultTab;
@@ -257,7 +259,7 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
       const raw = err.message || '';
       const friendly =
         /401|api key/i.test(raw)
-          ? 'The AI provider key is not valid right now. Please contact EduVault support.'
+          ? `The AI provider key is not valid right now. Please contact ${getBrandName()} support.`
           : raw.length > 140
             ? `${raw.slice(0, 140)}…`
             : raw || 'Please try again.';
@@ -412,8 +414,8 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
                         <Lock className="w-3.5 h-3.5 text-amber-600 mt-0.5 shrink-0" />
                         <p className="text-[11px] leading-snug font-semibold">
                           {state?.unlock_requested_at
-                            ? 'Unlock requested. EduVault support will reopen the builder shortly.'
-                            : 'Website locked after publishing. Ask EduVault to reopen it for a new AI build.'}
+                            ? `Unlock requested. ${brandName} support will reopen the builder shortly.`
+                            : `Website locked after publishing. Ask ${brandName} to reopen it for a new AI build.`}
                         </p>
                         <button
                           type="button"
@@ -484,7 +486,7 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
       {!state?.configured && tab === 'ai' && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs p-3 flex items-start gap-2">
           <Info className="w-4 h-4 mt-0.5 shrink-0" />
-          AI is not configured yet. Ask your EduVault account manager to add the API key.
+          AI is not configured yet. Ask your {brandName} account manager to add the API key.
         </div>
       )}
 
@@ -539,7 +541,7 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
           {state?.is_locked && (
             <p className="text-[10px] text-emerald-800/80 max-w-sm mx-auto">
               {state?.unlock_requested_at
-                ? 'Your request is with EduVault support.'
+                ? `Your request is with ${brandName} support.`
                 : 'The AI builder locks after publishing to protect your live site. Tap “Build again with AI” to ask support to reopen it.'}
             </p>
           )}

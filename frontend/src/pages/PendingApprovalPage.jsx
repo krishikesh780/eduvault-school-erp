@@ -4,7 +4,6 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
-  GraduationCap,
   LogOut,
   Mail,
   RefreshCw,
@@ -13,6 +12,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useBrandName } from '../lib/brandName';
+import { BrandMark } from '../components/BrandLogo';
 
 const SUPPORT_EMAIL = 'admin@selectionaim.com';
 const SUPPORT_PHONE = '9795298080';
@@ -43,6 +44,7 @@ const COPY = {
 
 export default function PendingApprovalPage() {
   const { school, logout, refreshSession } = useAuth();
+  const brandName = useBrandName();
   const navigate = useNavigate();
   const [checking, setChecking] = useState(false);
   const [checkedAt, setCheckedAt] = useState(null);
@@ -88,11 +90,11 @@ export default function PendingApprovalPage() {
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between px-4 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-[#F59E0B] to-[#EE6330] text-white shadow-sm">
-              <GraduationCap className="h-5 w-5" />
+            <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg shadow-sm">
+              <BrandMark className="h-9 w-9" />
             </span>
             <span className="leading-tight">
-              <span className="block text-base font-bold text-[#1D2B4F]">EduVault</span>
+              <span className="block text-base font-bold text-[#1D2B4F]">{brandName}</span>
               <span className="block text-[10px] font-semibold tracking-wide text-[#EE6330]">
                 by SELECTION AIM
               </span>
@@ -221,7 +223,7 @@ export default function PendingApprovalPage() {
       </main>
 
       <footer className="py-4 text-center text-[11px] text-slate-400">
-        © {new Date().getFullYear()} EduVault · Powered by SELECTION AIM
+        © {new Date().getFullYear()} {brandName} · Powered by SELECTION AIM
       </footer>
     </div>
   );
