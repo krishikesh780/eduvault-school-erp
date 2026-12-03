@@ -244,11 +244,13 @@ jobs:
             --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json \
             | jq -r --arg t "$TAG_NAME" '.status.traffic[] | select(.tag==$t) | .url')
           echo "Candidate URL: $CANDIDATE"
-          for i in $(seq 1 20); do
-            if curl -fsS --max-time 5 "$CANDIDATE/ready" | grep -q '"status":"ready"'; then
-              echo "Candidate is ready."; exit 0
+          # Cold start + Supabase pooler handshake can take a while on a fresh
+          # container; be patient instead of rolling back a healthy revision.
+          for i in $(seq 1 48); do
+            if curl -fsS --max-time 8 "$CANDIDATE/ready" | grep -q '"status":"ready"'; then
+              echo "Candidate is ready after $((i*5))s."; exit 0
             fi
-            sleep 3
+            sleep 5
           done
           echo "::error::Candidate revision failed /ready"
           exit 1
@@ -271,11 +273,11 @@ jobs:
           ORIGIN=$(gcloud run services describe "$SERVICE_NAME" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(status.url)')
           echo "Origin URL: $ORIGIN"
-          for i in $(seq 1 30); do
-            if curl -fsS --max-time 5 "$ORIGIN/ready" | grep -q '"status":"ready"'; then
+          for i in $(seq 1 36); do
+            if curl -fsS --max-time 8 "$ORIGIN/ready" | grep -q '"status":"ready"'; then
               echo "Service origin healthy."; exit 0
             fi
-            sleep 3
+            sleep 5
           done
           echo "::error::Service origin /ready failed after deploy"
           exit 1
