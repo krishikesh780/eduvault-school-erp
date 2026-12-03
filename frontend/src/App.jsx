@@ -84,7 +84,7 @@ function GuestOnly({ children }) {
 }
 
 export default function App() {
-  // Client subdomain hosting: gd-school.selectionm.com renders that school's
+  // Client subdomain hosting: gd-school.selectionaim.com renders that school's
   // live website for every path (no admin/login routes are exposed there).
   const tenant = tenantSlug();
 

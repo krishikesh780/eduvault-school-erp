@@ -125,7 +125,7 @@ export default function AdminClientsPage() {
   const [themes, setThemes] = useState([]);
   const [showInactiveThemes, setShowInactiveThemes] = useState(false);
   const [creds, setCreds] = useState({ email: '', password: '', principal_name: '' });
-  const [hosting, setHosting] = useState({ root_domain: 'selectionm.com', scheme: 'https' });
+  const [hosting, setHosting] = useState({ root_domain: 'selectionaim.com', scheme: 'https' });
 
   const isAdmin = school?.role === 'super_admin';
 
@@ -766,7 +766,7 @@ export default function AdminClientsPage() {
   const sitePublished = site.is_published ?? !!selected?.website?.is_published;
   const scheme = hosting.scheme || 'https';
   const rootDomain =
-    site.root_domain || selected?.website?.root_domain || hosting.root_domain || 'selectionm.com';
+    site.root_domain || selected?.website?.root_domain || hosting.root_domain || 'selectionaim.com';
   const domainVerified =
     (site.domain_status ?? selected?.website?.domain_status ?? 'none') === 'verified_ssl';
   const customUrl = customDomain ? `${scheme}://${customDomain}` : '';

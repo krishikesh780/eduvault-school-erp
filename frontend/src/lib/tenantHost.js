@@ -1,5 +1,5 @@
 // Wildcard-subdomain tenant router.
-// gd-school.selectionm.com  →  slug "gd-school"
+// gd-school.selectionaim.com  →  slug "gd-school"
 // gd-school.localhost       →  slug "gd-school"  (local demo)
 const RESERVED = new Set([
   'www', 'app', 'api', 'admin', 'mail', 'smtp', 'ftp', 'cdn',
@@ -7,7 +7,7 @@ const RESERVED = new Set([
 ]);
 
 export const SAAS_ROOT_DOMAIN =
-  (import.meta.env.VITE_SAAS_ROOT_DOMAIN || 'selectionm.com').toLowerCase();
+  (import.meta.env.VITE_SAAS_ROOT_DOMAIN || 'selectionaim.com').toLowerCase();
 
 function rootDomain() {
   return SAAS_ROOT_DOMAIN;
@@ -37,7 +37,7 @@ export function tenantPathPrefix() {
   return tenantSlug() ? '' : '';
 }
 
-/** Host of the main SaaS app (subdomain stripped off), e.g. 'selectionm.com'. */
+/** Host of the main SaaS app (subdomain stripped off), e.g. 'selectionaim.com'. */
 export function appBaseHost(hostname = window.location.hostname, port = window.location.port) {
   const host = String(hostname || '').toLowerCase();
   const slug = tenantSlug(host);
