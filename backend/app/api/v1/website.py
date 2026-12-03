@@ -472,6 +472,8 @@ def _clean_domain(value: Optional[str]) -> str:
 RESERVED_SUBDOMAINS = {
     "www", "app", "api", "admin", "mail", "smtp", "ftp", "cdn", "static",
     "assets", "uploads", "docs", "blog", "status", "support", "help",
+    # Hosts that serve the main SaaS app itself (never a tenant website):
+    "smartweb", "erp",
 }
 
 
