@@ -4,6 +4,8 @@
 const RESERVED = new Set([
   'www', 'app', 'api', 'admin', 'mail', 'smtp', 'ftp', 'cdn',
   'static', 'assets', 'uploads', 'docs', 'blog', 'status', 'support', 'help',
+  // Hosts that serve the main SaaS app itself (never a tenant website):
+  'smartweb', 'erp',
 ]);
 
 export const SAAS_ROOT_DOMAIN =
