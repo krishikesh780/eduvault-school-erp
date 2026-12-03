@@ -1,6 +1,6 @@
 # CI/CD — One-Click Deploy (EduVault School ERP)
 
-Production: **Cloud Run** (`eduvault-api`, `asia-south1`) + **Firebase Hosting** (`erp.selectionaim.com`).
+Production: **Cloud Run** (`eduvault-api`, `asia-south1`) + **Firebase Hosting** (`smartweb.selectionaim.com`).
 The frontend is built **inside** the Docker image and served by FastAPI, so one image ships both SPA and API.
 
 ```mermaid
@@ -17,7 +17,7 @@ flowchart LR
     probe -->|ok| shift[Shift 100% traffic]
     shift --> verify{Public /ready}
     verify -->|fail| rb[Auto rollback to previous revision]
-    verify -->|ok| live[erp.selectionaim.com]
+    verify -->|ok| live[smartweb.selectionaim.com]
 ```
 
 ## 1. Repository secrets and variables
@@ -33,7 +33,7 @@ Set in **GitHub → Settings → Secrets and variables → Actions**.
 | Variable | `SERVICE_NAME` | `eduvault-api` |
 | Variable | `AR_REPO` | `eduvault` |
 | Variable | `AR_HOST` | `asia-south1-docker.pkg.dev` |
-| Variable | `PROD_URL` | `https://erp.selectionaim.com` |
+| Variable | `PROD_URL` | `https://smartweb.selectionaim.com` |
 | Variable | `GCS_BUCKET` | `eduvault-uploads` |
 
 Generate the OIDC provider + service account (idempotent, no JSON keys):
@@ -128,7 +128,7 @@ caused an outage) and no longer seeds demo data unless `RUN_DB_SEED=1`.
 | Deployer SA | `github-deployer@eduvault-school-erp.iam.gserviceaccount.com` |
 | Artifact Registry | `asia-south1-docker.pkg.dev/eduvault-school-erp/eduvault` (keep 15, delete >90d) |
 | Migration job | `eduvault-migrate` |
-| App | `https://erp.selectionaim.com` → `eduvault-api` (`asia-south1`) |
+| App | `https://smartweb.selectionaim.com` → `eduvault-api` (`asia-south1`) |
 
 **Branch protection** on `main` is not enabled: GitHub requires Pro/Team for protected branches
 on private repos (API returns 403). Enable it once the plan is upgraded — require the `CI`

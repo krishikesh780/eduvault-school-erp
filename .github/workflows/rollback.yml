@@ -54,7 +54,7 @@ jobs:
         if: ${{ inputs.verify }}
         run: |
           set -euo pipefail
-          TARGET="${PROD_URL:-https://erp.selectionaim.com}"
+          TARGET="${PROD_URL:-https://smartweb.selectionaim.com}"
           for i in $(seq 1 20); do
             if curl -fsS --max-time 5 "$TARGET/ready" | grep -q '"status":"ready"'; then
               echo "Rollback verified."; exit 0

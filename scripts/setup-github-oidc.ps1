@@ -124,5 +124,5 @@ Write-Host "  GCP_REGION    = asia-south1"
 Write-Host "  SERVICE_NAME  = eduvault-api"
 Write-Host "  AR_REPO       = eduvault"
 Write-Host "  AR_HOST       = asia-south1-docker.pkg.dev"
-Write-Host "  PROD_URL      = https://erp.selectionaim.com"
+Write-Host "  PROD_URL      = https://smartweb.selectionaim.com"
 Write-Host "================================================================" -ForegroundColor Green

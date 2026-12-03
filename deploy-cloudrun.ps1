@@ -48,7 +48,7 @@ if (-not $Local) {
         Write-Error "Deployment failed. See https://github.com/$GitHubRepo/actions"
         exit 1
     }
-    Write-Host "Deployed: https://erp.selectionaim.com" -ForegroundColor Green
+    Write-Host "Deployed: https://smartweb.selectionaim.com" -ForegroundColor Green
     exit 0
 }
 
@@ -104,7 +104,7 @@ gcloud run deploy $Service `
     --allow-unauthenticated `
     --memory=512Mi --cpu=1 --min-instances=0 --max-instances=5 --timeout=300 `
     --set-secrets="$secrets" `
-    --set-env-vars="PUBLIC_APP_URL=https://erp.selectionaim.com,GCS_BUCKET=$Bucket,GCS_PUBLIC_BASE=$CdnBase,AUTH_MODE=dual,FIREBASE_PROJECT_ID=$Project,ENVIRONMENT=production,RUN_DB_SEED=0"
+    --set-env-vars="PUBLIC_APP_URL=https://smartweb.selectionaim.com,GCS_BUCKET=$Bucket,GCS_PUBLIC_BASE=$CdnBase,AUTH_MODE=dual,FIREBASE_PROJECT_ID=$Project,ENVIRONMENT=production,RUN_DB_SEED=0"
 if ($LASTEXITCODE -ne 0) { throw "gcloud run deploy failed" }
 
 Write-Host "Verifying tagged revision..." -ForegroundColor Cyan
@@ -123,4 +123,4 @@ if (-not $ok) { throw "Candidate revision failed /ready - traffic NOT shifted" }
 
 gcloud run services update-traffic $Service --project=$Project --region=$Region --to-latest --quiet
 firebase deploy --only hosting --project $Project
-Write-Host "Deployed: https://erp.selectionaim.com" -ForegroundColor Green
+Write-Host "Deployed: https://smartweb.selectionaim.com" -ForegroundColor Green

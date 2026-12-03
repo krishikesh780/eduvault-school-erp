@@ -38,7 +38,7 @@ env:
   AR_HOST: ${{ vars.AR_HOST }}
   IMAGE: ${{ vars.AR_HOST }}/${{ vars.GCP_PROJECT }}/${{ vars.AR_REPO }}/${{ vars.SERVICE_NAME }}
   MIGRATE_JOB: eduvault-migrate
-  PROD_URL: ${{ vars.PROD_URL || 'https://erp.selectionaim.com' }}
+  PROD_URL: ${{ vars.PROD_URL || 'https://smartweb.selectionaim.com' }}
   GCS_BUCKET: ${{ vars.GCS_BUCKET || 'eduvault-uploads' }}
   GCS_PUBLIC_BASE: ${{ vars.GCS_PUBLIC_BASE || 'https://storage.googleapis.com/eduvault-uploads' }}
 
@@ -284,7 +284,7 @@ jobs:
         if: success()
         run: |
           set -euo pipefail
-          TARGET="${PROD_URL:-https://erp.selectionaim.com}"
+          TARGET="${PROD_URL:-https://smartweb.selectionaim.com}"
           for i in $(seq 1 10); do
             if curl -fsS --max-time 8 "$TARGET/ready" 2>/dev/null | grep -q '"status":"ready"'; then
               echo "Custom domain healthy: $TARGET"; exit 0
