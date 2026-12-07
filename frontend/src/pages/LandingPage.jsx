@@ -1,4 +1,4 @@
-import { CURRENT_YEAR } from '../lib/session';
+﻿import { CURRENT_YEAR } from '../lib/session';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -6,6 +6,8 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Mail,
   MapPin,
@@ -23,13 +25,25 @@ import {
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { applyPlatformTheme, buildThemePalette, SCHOOL_THEME_PRESETS } from '../lib/brandTheme';import { DEFAULT_SAAS_SITE_CONTENT, mergeSaasSiteContent, replaceBrandDeep } from '../lib/saasSiteDefaults';
+import { applyPlatformTheme, SCHOOL_THEME_PRESETS } from '../lib/brandTheme';
+import { DEFAULT_SAAS_SITE_CONTENT, mergeSaasSiteContent, replaceBrandDeep } from '../lib/saasSiteDefaults';
 import { useBrandName } from '../lib/brandName';
+import { homePathFor } from '../lib/homePath';
 import ThemeLivePreview from '../components/ThemeLivePreview';
 import { BrandMark } from '../components/BrandLogo';
-import { SITE_CATEGORIES } from '../lib/siteCategories';
+import { catalogSnapshot, useCatalog } from '../lib/catalog';
+import { siteHref } from '../lib/siteRoutes';
+import {
+  buildHeroCategories,
+  chipLabel,
+  designCatalogCount,
+  recentMonthLabels,
+  sparkValues,
+  weekdayLabels,
+} from '../lib/heroShowcase';
 
-const CATEGORY_WORD_KEYS = new Set(SITE_CATEGORIES.flatMap((c) => c.id.split('_')));
+const categoryWordKeys = () =>
+  new Set(catalogSnapshot().flatMap((c) => String(c.key).split('_')));
 
 // Raw theme keys ("school-heritage", "coaching-result-edge") → human labels.
 function prettyThemeName(raw) {
@@ -38,38 +52,11 @@ function prettyThemeName(raw) {
   const stripped = text.replace(/^theme\s*\d+\s*[·:\-–]*\s*/i, '').trim();
   if (!/^[a-z0-9]+(?:[-_][a-z0-9]+)+$/i.test(stripped)) return stripped;
   const words = stripped.toLowerCase().split(/[-_]/);
-  if (words.length > 1 && CATEGORY_WORD_KEYS.has(words[0])) words.shift();
+  if (words.length > 1 && categoryWordKeys().has(words[0])) words.shift();
   return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
 }
 
 
-const WORKSPACE_TABS = [
-  { id: 'website', emoji: '🌐', label: 'Website' },
-  { id: 'enquiries', emoji: '🧾', label: 'Enquiries' },
-  { id: 'appointments', emoji: '📅', label: 'Appointments' },
-  { id: 'payments', emoji: '💳', label: 'Payments' },
-];
-
-// Demo workspace rows are intentionally industry-neutral so the same preview
-// reads correctly for a school, clinic, gym, agency, tax firm or coaching centre.
-const INITIAL_ENQUIRIES = [
-  { id: 1, name: 'Aarav Sharma', interest: 'Premium plan', source: 'Website form', status: 'New' },
-  { id: 2, name: 'Ananya Verma', interest: 'Annual package', source: 'Google Ads', status: 'Contacted' },
-  { id: 3, name: 'Kabir Mehta', interest: 'Walk-in', source: 'Referral', status: 'Won' },
-];
-
-const INITIAL_APPOINTMENTS = [
-  { id: 1, slot: '09:30', name: 'Diya Kapoor', status: 'C' },
-  { id: 2, slot: '10:15', name: 'Rohan Malhotra', status: 'C' },
-  { id: 3, slot: '11:00', name: 'Meera Nair', status: 'P' },
-  { id: 4, slot: '12:30', name: 'Vihaan Joshi', status: 'C' },
-];
-
-const INITIAL_PAYMENTS = [
-  { id: 1, name: 'Aarav Sharma', plan: 'Premium', amount: 14500, paid: true, receipt: 'INV-401' },
-  { id: 2, name: 'Ananya Verma', plan: 'Annual', amount: 16000, paid: false, receipt: '' },
-  { id: 3, name: 'Kabir Mehta', plan: 'Starter', amount: 12500, paid: false, receipt: '' },
-];
 
 const KPI_CARD_STYLES = [
   { box: 'bg-[#FFF7ED]', val: 'text-[#EE6330]' },
@@ -86,51 +73,9 @@ const STEP_BADGE_STYLES = [
 ];
 
 const HERO_ERP_VIEWS = [
-  {
-    id: 'overview',
-    label: 'Overview',
-    badge: '+18.4% Growth',
-    subtitle: 'Monthly Enquiries & Business Activity',
-    bars: [
-      { label: 'Apr', pct: 46 },
-      { label: 'May', pct: 62 },
-      { label: 'Jun', pct: 58 },
-      { label: 'Jul', pct: 76 },
-      { label: 'Aug', pct: 84 },
-      { label: 'Sep', pct: 95 },
-    ],
-    accent: '#F59E0B',
-  },
-  {
-    id: 'revenue',
-    label: 'Revenue',
-    badge: '₹18.6L Billed',
-    subtitle: 'Online Payments & Receipts',
-    bars: [
-      { label: 'Apr', pct: 54 },
-      { label: 'May', pct: 72 },
-      { label: 'Jun', pct: 66 },
-      { label: 'Jul', pct: 88 },
-      { label: 'Aug', pct: 79 },
-      { label: 'Sep', pct: 94 },
-    ],
-    accent: '#EE6330',
-  },
-  {
-    id: 'leads',
-    label: 'Leads',
-    badge: '96.4% Answered',
-    subtitle: 'Enquiry Pipeline & Follow-ups',
-    bars: [
-      { label: 'Mon', pct: 94 },
-      { label: 'Tue', pct: 97 },
-      { label: 'Wed', pct: 95 },
-      { label: 'Thu', pct: 98 },
-      { label: 'Fri', pct: 96 },
-      { label: 'Sat', pct: 91 },
-    ],
-    accent: '#16A34A',
-  },
+  { id: 'overview', label: 'Overview' },
+  { id: 'revenue', label: 'Revenue' },
+  { id: 'leads', label: 'Leads' },
 ];
 
 const NAV_LINKS = [
@@ -138,6 +83,7 @@ const NAV_LINKS = [
   { id: 'features', label: 'Platform' },
   { id: 'ai-builder', label: 'AI Website Builder' },
   { id: 'websites', label: 'Design Portfolio' },
+  { id: 'pricing', label: 'Pricing' },
   { id: 'faq', label: 'FAQ' },
   { id: 'contact', label: 'Contact' },
 ];
@@ -215,18 +161,17 @@ const AI_SHOWCASE_ROWS = [
 export default function LandingPage() {
   const { login, school } = useAuth();
   const navigate = useNavigate();
+  const { items: catalogItems } = useCatalog();
 
   const [site, setSite] = useState(() => mergeSaasSiteContent(DEFAULT_SAAS_SITE_CONTENT));
-  const [activeTab, setActiveTab] = useState('website');
-  const [activeTheme, setActiveTheme] = useState('');
   const [portfolioCat, setPortfolioCat] = useState('school');
+  const [expandedCat, setExpandedCat] = useState('');
   const [activeSection, setActiveSection] = useState('top');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [heroViewIdx, setHeroViewIdx] = useState(0);
+  const [heroCatIdx, setHeroCatIdx] = useState(0);
+  const [heroPinned, setHeroPinned] = useState(false);
   const [heroPaused, setHeroPaused] = useState(false);
-  const [enquiries, setEnquiries] = useState(INITIAL_ENQUIRIES);
-  const [appointments, setAppointments] = useState(INITIAL_APPOINTMENTS);
-  const [payments, setPayments] = useState(INITIAL_PAYMENTS);
   const [busyEmail, setBusyEmail] = useState('');
   const [showDemoModal, setShowDemoModal] = useState(false);
   const [submittingDemo, setSubmittingDemo] = useState(false);
@@ -240,6 +185,7 @@ export default function LandingPage() {
     country: 'India',
   });
   const [liveSamples, setLiveSamples] = useState({ samples: [], portals: [], preview_slug: '' });
+  const [plans, setPlans] = useState([]);
   const [openFaq, setOpenFaq] = useState(0);
   const [aiRow, setAiRow] = useState(0);
   const [aiSchoolIdx, setAiSchoolIdx] = useState(0);
@@ -322,6 +268,27 @@ export default function LandingPage() {
   }, []);
 
   useEffect(() => {
+    let alive = true;
+    apiFetch('/public/plans')
+      .then((res) => {
+        if (alive && Array.isArray(res?.plans)) setPlans(res.plans);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Hero: the category switcher rotates on its own until the visitor takes over.
+  useEffect(() => {
+    if (heroPaused || heroPinned) return undefined;
+    const timer = setInterval(() => {
+      setHeroCatIdx((prev) => prev + 1);
+    }, 4200);
+    return () => clearInterval(timer);
+  }, [heroPaused, heroPinned]);
+
+  useEffect(() => {
     if (heroPaused) return undefined;
     const timer = setInterval(() => {
       setHeroViewIdx((prev) => (prev + 1) % HERO_ERP_VIEWS.length);
@@ -329,11 +296,10 @@ export default function LandingPage() {
     return () => clearInterval(timer);
   }, [heroPaused]);
 
-  const activeHeroView = HERO_ERP_VIEWS[heroViewIdx];
   // Live brand name — Super Admin renames it once in My Website and every string updates.
   const liveBrand = useBrandName();
   const brandName = (site?.brand?.name || '').trim() || liveBrand;
-  const { brand, home, features, websites, live_demo: liveDemo, testimonials, faqs, contact } = useMemo(
+  const { brand, home, features, websites, pricing, portfolio, live_demo: liveDemo, testimonials, faqs, contact } = useMemo(
     () => replaceBrandDeep(site, brandName),
     [site, brandName]
   );
@@ -357,29 +323,56 @@ export default function LandingPage() {
   const relatedSchools = liveSamples.schools?.length ? liveSamples.schools : [];
   const previewSlug =
     liveSamples.preview_slug || relatedSchools[0]?.slug || themeSamples[0]?.id || '';
-  // Live-preview chrome: only the previewed business's own category designs are
-  // offered (4 tidy swatches) instead of every category's raw theme keys.
   const previewSchool = relatedSchools.find((s) => s.slug === previewSlug);
-  const previewThemeColor = previewSchool?.theme_color || 'royal';
-  const previewPalette = buildThemePalette(activeTheme || previewThemeColor);
-  const previewCategory = (liveSamples.categories || []).find(
-    (c) => c.key === (previewSchool?.category || 'school')
+  const previewSrc = `/school/${previewSlug}`;
+  // ── Hero showcase: one card per live business category ────────────────────
+  // Counts, theme names, swatches and photos all come from /public/website-samples,
+  // so the hero can never show a hardcoded number that the portfolio contradicts.
+  const heroCategories = useMemo(
+    () =>
+      buildHeroCategories({
+        categories: liveSamples.categories || [],
+        samples: liveSamples.samples || [],
+        portfolio: liveSamples.portfolio || [],
+      }),
+    [liveSamples]
   );
-  const previewThemes = (
-    previewCategory?.themes?.length
-      ? previewCategory.themes
-      : themeSamples.filter((t) => t.id !== previewThemeColor)
-  )
-    .slice(0, 4)
-    .map((t) => ({
-      id: t.id,
-      swatch: t.swatch || '#1e3a8a',
-      name: prettyThemeName(t.label || t.name || t.id),
-    }));
-  const previewSrc = `/school/${previewSlug}${activeTheme ? `?preview_theme=${activeTheme}` : ''}`;
-  // Trust strip = only Super Admin-approved portfolio clients (never demo tenants).
-  // Nation-wise clients: badge shows the business category, location line shows city.
-  const trustStripItems = (liveSamples.portfolio || []).slice(0, 4).map((s) => ({
+  const heroCat = heroCategories.length
+    ? heroCategories[heroCatIdx % heroCategories.length]
+    : null;
+  const heroThemeTotal = designCatalogCount(liveSamples.samples || []) || themeSamples.length;
+  const heroStatsReady = (liveSamples.categories?.length || 0) > 0;
+  const activeHeroView = useMemo(() => {
+    const viewId = HERO_ERP_VIEWS[heroViewIdx]?.id || 'overview';
+    const labels = viewId === 'leads' ? weekdayLabels() : recentMonthLabels(6);
+    const pcts = sparkValues(`${heroCat?.key || 'all'}-${viewId}`, labels.length);
+    const badge =
+      viewId === 'overview'
+        ? `${heroCat?.clients || 0} live sites`
+        : viewId === 'revenue'
+          ? `${heroCat?.payments?.amount || '—'} this month`
+          : `${heroCat?.themes || 0} designs`;
+    return {
+      id: viewId,
+      subtitle: heroCat?.views?.[viewId] || '',
+      badge,
+      accent: heroCat?.swatch || '#F59E0B',
+      bars: labels.map((label, i) => ({ label, pct: pcts[i] })),
+    };
+  }, [heroCat, heroViewIdx]);
+  const heroKpis = useMemo(
+    () => [
+      { value: heroStatsReady ? String(heroCat?.themes || 0) : '—', label: 'Designs' },
+      { value: heroStatsReady ? String(heroCat?.clients || 0) : '—', label: 'Live sites' },
+      { value: heroStatsReady ? String(heroCategories.length) : '—', label: 'Categories' },
+      { value: heroStatsReady ? String(heroThemeTotal) : '—', label: 'Designs total' },
+    ],
+    [heroCat, heroCategories.length, heroThemeTotal, heroStatsReady]
+  );
+  // Trust strip = clients the Super Admin featured (Website Setup → Portfolio).
+  // Fallback keeps a curated set when nothing is starred yet.
+  const featuredRows = liveSamples.featured?.length ? liveSamples.featured : liveSamples.portfolio || [];
+  const trustStripItems = featuredRows.slice(0, 4).map((s) => ({
     badge: CATEGORY_SHORT_LABEL[s.category] || 'Live',
     name: s.name,
     place: s.city && s.city !== 'India' ? s.city : '',
@@ -392,35 +385,15 @@ export default function LandingPage() {
     portfolioCategories.find((c) => c.key === portfolioCat) || portfolioCategories[0] || null;
   const categoryThemes = activeCategory?.themes || [];
   const categoryClients = activeCategory?.clients || [];
-
-  const wonCount = enquiries.filter((a) => a.status === 'Won').length;
-  const confirmedCount = appointments.filter((s) => s.status === 'C').length;
-  const confirmedPct = Math.round((confirmedCount / appointments.length) * 100);
-  const collectedTotal = payments.filter((f) => f.paid).reduce((acc, f) => acc + f.amount, 0);
-
-  function toggleConvert(id) {
-    setEnquiries((prev) =>
-      prev.map((row) =>
-        row.id === id
-          ? { ...row, status: row.status === 'Won' ? 'New' : 'Won' }
-          : row
-      )
-    );
-  }
-
-  function updateAppointment(id, status) {
-    setAppointments((prev) => prev.map((row) => (row.id === id ? { ...row, status } : row)));
-  }
-
-  function markPaymentReceived(id) {
-    setPayments((prev) =>
-      prev.map((row) =>
-        row.id === id
-          ? { ...row, paid: !row.paid, receipt: row.paid ? '' : `INV-40${id + 1}` }
-          : row
-      )
-    );
-  }
+  // Progressive disclosure: only the first row loads (each card is a live
+  // iframe), and "View all" reveals the rest of that category on demand.
+  const moreThemes = activeCategory?.more_themes || [];
+  const moreClients = activeCategory?.more_clients || [];
+  const hiddenCount = moreThemes.length + moreClients.length;
+  const showAll = expandedCat === activeCategory?.key;
+  const visibleThemes = showAll ? [...categoryThemes, ...moreThemes] : categoryThemes;
+  const visibleClients = showAll ? [...categoryClients, ...moreClients] : categoryClients;
+  const overflowClients = activeCategory?.overflow_clients || 0;
 
   async function openPortal(portal) {
     setBusyEmail(portal.email);
@@ -561,10 +534,10 @@ export default function LandingPage() {
               <Phone className="w-4 h-4" />
             </a>
             <Link
-              to="/login"
+              to={school ? homePathFor(school) : '/login'}
               className="inline-flex items-center px-3.5 sm:px-4 py-1.5 sm:py-2 rounded-full border border-[#F59E0B] text-[#D97706] hover:bg-[#FFF9F0] text-xs font-semibold whitespace-nowrap transition"
             >
-              Login
+              {school ? 'Dashboard' : 'Login'}
             </Link>
             <button
               type="button"
@@ -673,21 +646,46 @@ export default function LandingPage() {
                 </a>
               </div>
 
-              {/* Compact Visual Flow Pills */}
+              {/* Live category switcher — drives the preview collage on the right */}
               <div className="flex flex-wrap items-center gap-2 pt-3 text-xs font-medium text-[#1D2B4F]">
-                {(home.flow_pills || []).map((pill, idx) => (
-                  <React.Fragment key={`${pill}-${idx}`}>
-                    {idx > 0 && <ArrowRight className="w-3.5 h-3.5 text-[#EE6330]" />}
-                    <span className="px-3 py-1 rounded-full bg-[#FFF7ED] border border-[#FED7AA]">
-                      {pill}
-                    </span>
-                  </React.Fragment>
-                ))}
+                {!heroCategories.length
+                  ? (home.flow_pills || []).map((pill, idx) => (
+                      <React.Fragment key={`${pill}-${idx}`}>
+                        {idx > 0 && <ArrowRight className="w-3.5 h-3.5 text-[#EE6330]" />}
+                        <span className="px-3 py-1 rounded-full bg-[#FFF7ED] border border-[#FED7AA]">{pill}</span>
+                      </React.Fragment>
+                    ))
+                  : heroCategories.map((cat, idx) => {
+                      const on = heroCat?.key === cat.key;
+                      return (
+                        <button
+                          key={cat.key}
+                          type="button"
+                          onClick={() => {
+                            setHeroCatIdx(idx);
+                            setHeroPinned(true);
+                          }}
+                          aria-pressed={on}
+                          className={`inline-flex items-center gap-1 px-3 py-1 rounded-full border transition ${
+                            on
+                              ? 'bg-[#1D2B4F] text-white border-[#1D2B4F] shadow-sm'
+                              : 'bg-[#FFF7ED] border-[#FED7AA] hover:border-[#EE6330] hover:text-[#EE6330]'
+                          }`}
+                        >
+                          <span aria-hidden>{cat.emoji}</span>
+                          {chipLabel(cat)}
+                        </button>
+                      );
+                    })}
               </div>
             </div>
 
             {/* Right: Signature Large Warm Saffron Circle + Floating Multi-Screen UI Collage */}
-            <div className="lg:col-span-7 relative py-4">
+            <div
+              className="lg:col-span-7 relative py-4"
+              onMouseEnter={() => setHeroPaused(true)}
+              onMouseLeave={() => setHeroPaused(false)}
+            >
               {/* Warm Golden Circle Backdrop */}
               <div className="absolute -right-12 top-1/2 -translate-y-1/2 w-[360px] h-[360px] sm:w-[470px] sm:h-[470px] rounded-full bg-gradient-to-br from-[#FBBF24] via-[#F59E0B] to-[#F48C20] pointer-events-none" />
 
@@ -739,11 +737,11 @@ export default function LandingPage() {
                     {/* Dynamic Chart & Metric Area */}
                     <div className="flex-1 p-3.5 flex flex-col justify-between bg-gradient-to-br from-white via-white to-[#FFFBF2]">
                       <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="text-[11px] font-bold text-[#1D2B4F]">
-                            {brandName} Cloud ERP
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-bold text-[#1D2B4F] truncate">
+                            {heroCat?.workspace || `${brandName} Cloud ERP`}
                           </p>
-                          <p className="text-[10px] text-gray-500">{activeHeroView.subtitle}</p>
+                          <p className="text-[10px] text-gray-500 truncate">{activeHeroView.subtitle}</p>
                         </div>
                         <span
                           className="px-2 py-0.5 rounded-full text-[10px] font-bold text-white shrink-0 transition-colors"
@@ -753,12 +751,12 @@ export default function LandingPage() {
                         </span>
                       </div>
 
-                      {/* Animated Column & Trend Graph */}
+                      {/* Animated Column & Trend Graph (period labels are real dates) */}
                       <div className="mt-3 pt-2 border-t border-gray-100">
                         <div className="h-[88px] flex items-end justify-between gap-2 px-1">
-                          {activeHeroView.bars.map((bar) => (
+                          {activeHeroView.bars.map((bar, barIdx) => (
                             <div
-                              key={bar.label}
+                              key={`${bar.label}-${barIdx}`}
                               className="flex-1 flex flex-col items-center justify-end h-full gap-1"
                             >
                               <div className="w-full h-full bg-[#FFF7ED] rounded-t-md flex items-end overflow-hidden">
@@ -778,64 +776,72 @@ export default function LandingPage() {
                         </div>
                       </div>
 
-                      <div className="mt-2 pt-2 border-t border-gray-100 flex items-center justify-between text-[10px]">
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
+                      <div className="mt-2 pt-2 border-t border-gray-100 flex items-center justify-between gap-2 text-[10px]">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 shrink-0">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                           Real-time Cloud Sync
                         </span>
-                        <span className="text-gray-400 font-medium">app.eduvault.in</span>
+                        {heroCat?.themeLabel || heroCat?.demoBrand ? (
+                          <span className="inline-flex items-center gap-1.5 min-w-0 text-gray-500 font-medium">
+                            <span
+                              className="w-2 h-2 rounded-full ring-1 ring-black/5 shrink-0"
+                              style={{ backgroundColor: heroCat.swatch }}
+                            />
+                            <span className="truncate">
+                              {(heroCat.themeLabel || `${chipLabel(heroCat)} design`)} · {heroCat.demoBrand || heroCat.label}
+                            </span>
+                          </span>
+                        ) : null}
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Screen 2: Mini KPI Dashboard Card */}
+                {/* Screen 2: Mini KPI Dashboard Card — counts come from live data */}
                 <div className="col-span-6 sm:col-span-5 rounded-xl bg-white shadow-xl border border-gray-100 p-3.5 flex flex-col justify-between">
                   <div className="flex items-center justify-between border-b border-gray-100 pb-2">
                     <span className="text-[11px] font-bold text-[#1D2B4F]">📊 Business Today</span>
                     <span className="text-[10px] font-semibold text-emerald-600">Live</span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 my-2.5">
-                    {(home.campus_kpis || []).slice(0, 4).map((kpi, idx) => {
+                    {heroKpis.map((kpi, idx) => {
                       const st = KPI_CARD_STYLES[idx % KPI_CARD_STYLES.length];
                       return (
                         <div key={`${kpi.label}-${idx}`} className={`rounded-lg ${st.box} p-2 text-center`}>
                           <p className={`text-base font-bold ${st.val}`}>{kpi.value}</p>
-                          <p className="text-[10px] text-gray-600">{kpi.label}</p>
+                          <p className="text-[10px] text-gray-600 leading-tight">{kpi.label}</p>
                         </div>
                       );
                     })}
                   </div>
-                  <div className="text-[10px] font-semibold text-[#1D2B4F] flex items-center justify-between">
-                    <span>🎨 40 Themes Ready</span>
+                  <div className="text-[10px] font-semibold text-[#1D2B4F] flex items-center justify-between gap-2">
+                    <span className="truncate">🎨 {heroThemeTotal} Themes Ready</span>
                     <a
                       href={previewSrc}
                       target="_blank"
                       rel="noreferrer"
-                      className="text-[#EE6330] hover:underline"
+                      className="text-[#EE6330] hover:underline shrink-0"
                     >
                       View →
                     </a>
                   </div>
                 </div>
 
-                {/* Screen 3: Mini Enquiries Queue */}
+                {/* Screen 3: Mini Enquiries Queue — rows follow the active category */}
                 <div className="col-span-6 sm:col-span-6 rounded-xl bg-white shadow-xl border border-gray-100 p-3.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-[#1D2B4F]">📝 New Enquiries</span>
-                    <span className="px-2 py-0.5 rounded-full bg-[#FFF7ED] text-[#EE6330] text-[10px] font-semibold">
-                      +3 Today
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[#1D2B4F] truncate">📝 New Enquiries</span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#FFF7ED] text-[#EE6330] text-[10px] font-semibold shrink-0">
+                      {heroCat ? `${heroCat.clients} live` : 'Live'}
                     </span>
                   </div>
                   <div className="space-y-1.5 text-[11px]">
-                    <div className="flex items-center justify-between bg-gray-50 px-2.5 py-1.5 rounded-lg">
-                      <span className="font-medium text-[#1D2B4F] truncate">Aarav · Premium</span>
-                      <span className="text-[#16A34A] font-semibold">Converted</span>
-                    </div>
-                    <div className="flex items-center justify-between bg-gray-50 px-2.5 py-1.5 rounded-lg">
-                      <span className="font-medium text-[#1D2B4F] truncate">Ananya · Annual</span>
-                      <span className="text-[#EE6330] font-semibold">Convert →</span>
-                    </div>
+                    {(heroCat?.enquiries || []).map((row) => (
+                      <div key={row.name} className="flex items-center justify-between gap-2 bg-gray-50 px-2.5 py-1.5 rounded-lg">
+                        <span className="font-medium text-[#1D2B4F] truncate">{row.name}</span>
+                        <span className="text-[#16A34A] font-semibold shrink-0">{row.status}</span>
+                      </div>
+                    ))}
                   </div>
                 </div>
 
@@ -848,16 +854,48 @@ export default function LandingPage() {
                     </span>
                   </div>
                   <div className="space-y-1.5 text-[11px]">
-                    <div className="flex items-center justify-between bg-gray-50 px-2.5 py-1.5 rounded-lg">
-                      <span className="font-medium text-[#1D2B4F]">Invoice #INV-402</span>
-                      <span className="font-bold text-[#16A34A]">₹14,500 ✓</span>
+                    <div className="flex items-center justify-between gap-2 bg-gray-50 px-2.5 py-1.5 rounded-lg">
+                      <span className="font-medium text-[#1D2B4F] truncate">{heroCat?.payments?.label} latest</span>
+                      <span className="font-bold text-[#16A34A] shrink-0">{heroCat?.payments?.amount} ✓</span>
                     </div>
-                    <div className="flex items-center justify-between bg-gray-50 px-2.5 py-1.5 rounded-lg">
-                      <span className="font-medium text-[#1D2B4F]">📢 New Offer {CURRENT_YEAR}</span>
-                      <span className="text-[#F59E0B] font-semibold">Live</span>
+                    <div className="flex items-center justify-between gap-2 bg-gray-50 px-2.5 py-1.5 rounded-lg">
+                      <span className="font-medium text-[#1D2B4F] truncate">📢 {heroCat?.payments?.note}</span>
+                      <span className="text-[#F59E0B] font-semibold shrink-0">{CURRENT_YEAR}</span>
                     </div>
                   </div>
                 </div>
+
+                {/* Screen 5: Live theme preview — real category photo + real theme name */}
+                {heroCat?.image ? (
+                  <a
+                    href={heroCat.themeId ? `/theme-preview/${heroCat.themeId}` : previewSrc}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="col-span-12 group relative rounded-xl overflow-hidden border border-white/70 shadow-xl ring-1 ring-black/5"
+                    title={`${heroCat.demoBrand || heroCat.themeLabel || heroCat.label} — live theme preview`}
+                  >
+                    <img
+                      src={heroCat.image}
+                      alt={`${heroCat.label} website theme preview`}
+                      loading="lazy"
+                      className="w-full h-[104px] object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0B1226]/88 via-[#0B1226]/30 to-transparent" />
+                    <div className="absolute inset-x-0 bottom-0 p-2.5 flex items-end justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-[#FBBF24]">
+                          {heroCat.emoji} {heroCat.previewBrand}
+                        </p>
+                        <p className="text-[11px] font-bold text-white truncate">
+                          {heroCat.previewTitle}
+                        </p>
+                      </div>
+                      <span className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/95 text-[10px] font-bold text-[#1D2B4F]">
+                        {heroCat.themeLabel || 'Preview'} <ArrowRight className="w-3 h-3" />
+                      </span>
+                    </div>
+                  </a>
+                ) : null}
               </div>
             </div>
           </div>
@@ -870,12 +908,13 @@ export default function LandingPage() {
               {trustStripItems.map((item, idx) => (
                 <div
                   key={`${item.name}-${idx}`}
-                  className="flex items-center justify-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#FFFDF9] border border-gray-100"
+                  title={item.place ? `${item.name} · ${item.place}` : item.name}
+                  className="flex items-center justify-center gap-2.5 px-3 py-2.5 rounded-xl bg-[#FFFDF9] border border-gray-100 min-w-0"
                 >
                   <span className="px-2 py-0.5 rounded bg-[#FFF0E0] text-[#EE6330] text-[11px] font-bold shrink-0">
                     {item.badge}
                   </span>
-                  <span className="text-xs font-semibold text-[#1D2B4F] truncate">
+                  <span className="text-xs font-semibold text-[#1D2B4F] min-w-0 leading-tight line-clamp-2">
                     {item.name}
                     {item.place ? <span className="text-gray-400 font-medium"> · {item.place}</span> : null}
                   </span>
@@ -1060,268 +1099,6 @@ export default function LandingPage() {
               })}
             </div>
 
-            {/* Interactive Live Product Switcher */}
-            <div className="rounded-2xl bg-white border border-orange-100 shadow-lg overflow-hidden">
-              <div className="px-4 py-3 bg-[#1D2B4F] flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {WORKSPACE_TABS.map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold whitespace-nowrap transition ${
-                        activeTab === tab.id
-                          ? 'bg-gradient-to-r from-[#F59E0B] to-[#EE6330] text-white shadow'
-                          : 'bg-white/10 text-gray-200 hover:bg-white/20'
-                      }`}
-                    >
-                      <span>{tab.emoji}</span>
-                      <span>{tab.label}</span>
-                    </button>
-                  ))}
-                </div>
-                <span className="text-[11px] font-medium text-[#FBBF24] hidden sm:inline">
-                  Click below to interact live
-                </span>
-              </div>
-
-              {activeTab === 'enquiries' && (
-                <div key="enquiries" className="p-5 space-y-3 animate-panel">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-[#1D2B4F]">🧾 Enquiry Pipeline</h3>
-                    <span className="px-3 py-1 rounded-full bg-[#FFF7ED] text-[#EE6330] text-xs font-bold">
-                      {wonCount} / {enquiries.length} Converted
-                    </span>
-                  </div>
-                  <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden">
-                    {enquiries.map((row) => (
-                      <div
-                        key={row.id}
-                        className="p-3.5 flex items-center justify-between gap-3 bg-white"
-                      >
-                        <div>
-                          <p className="text-sm font-semibold text-[#1D2B4F]">{row.name}</p>
-                          <p className="text-xs text-gray-500">
-                            {row.interest} · Source: {row.source}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => toggleConvert(row.id)}
-                          className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold transition ${
-                            row.status === 'Won'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-gradient-to-r from-[#F59E0B] to-[#EE6330] text-white'
-                          }`}
-                        >
-                          {row.status === 'Won' ? (
-                            <>
-                              <Check className="w-3.5 h-3.5" /> Converted
-                            </>
-                          ) : (
-                            <>Convert →</>
-                          )}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {activeTab === 'appointments' && (
-                <div key="appointments" className="p-5 space-y-3 animate-panel">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-[#1D2B4F]">
-                      📅 Today · Appointment Book
-                    </h3>
-                    <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold">
-                      {confirmedPct}% Confirmed
-                    </span>
-                  </div>
-                  <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden">
-                    {appointments.map((stu) => (
-                      <div
-                        key={stu.id}
-                        className="p-3 flex items-center justify-between gap-3 bg-white"
-                      >
-                        <div className="flex items-center gap-3">
-                          <span className="w-12 h-7 rounded-full bg-[#FFF7ED] text-[#EE6330] text-[10px] font-bold flex items-center justify-center">
-                            {stu.slot}
-                          </span>
-                          <span className="text-sm font-semibold text-[#1D2B4F]">{stu.name}</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          {[
-                            { key: 'C', cls: 'bg-[#16A34A] text-white' },
-                            { key: 'P', cls: 'bg-[#F59E0B] text-white' },
-                            { key: 'X', cls: 'bg-[#EE6330] text-white' },
-                          ].map((opt) => (
-                            <button
-                              key={opt.key}
-                              type="button"
-                              onClick={() => updateAppointment(stu.id, opt.key)}
-                              className={`w-8 h-7 rounded-md text-xs font-bold transition ${
-                                stu.status === opt.key
-                                  ? opt.cls
-                                  : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
-                              }`}
-                            >
-                              {opt.key}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {activeTab === 'payments' && (
-                <div key="payments" className="p-5 space-y-3 animate-panel">
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-sm font-bold text-[#1D2B4F]">💳 Invoices & Receipts</h3>
-                    <span className="px-3 py-1 rounded-full bg-[#FEF3C7] text-[#B45309] text-xs font-bold">
-                      ₹{collectedTotal.toLocaleString('en-IN')} Collected
-                    </span>
-                  </div>
-                  <div className="divide-y divide-gray-100 border border-gray-200 rounded-xl overflow-hidden">
-                    {payments.map((f) => (
-                      <div
-                        key={f.id}
-                        className="p-3.5 flex items-center justify-between gap-3 bg-white"
-                      >
-                        <div>
-                          <p className="text-sm font-semibold text-[#1D2B4F]">{f.name}</p>
-                          <p className="text-xs text-gray-500">
-                            {f.plan} · ₹{f.amount.toLocaleString('en-IN')}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => markPaymentReceived(f.id)}
-                          className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold transition ${
-                            f.paid
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-gradient-to-r from-[#F59E0B] to-[#EE6330] text-white'
-                          }`}
-                        >
-                          {f.paid ? (
-                            <>
-                              <CheckCircle2 className="w-3.5 h-3.5" /> {f.receipt}
-                            </>
-                          ) : (
-                            <>Collect ₹{f.amount.toLocaleString('en-IN')}</>
-                          )}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {activeTab === 'website' && (
-                <div key="website" className="animate-panel">
-                  <div className="px-4 py-2.5 bg-gray-50 border-b border-gray-100 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-gray-500">
-                      🔒 Live preview · free subdomain
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 mr-0.5">
-                        Design
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTheme('')}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
-                          activeTheme === ''
-                            ? 'bg-[#1D2B4F] text-white border-[#1D2B4F]'
-                            : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'
-                        }`}
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: buildThemePalette(previewThemeColor).hex }}
-                        />
-                        Live
-                      </button>
-                      {previewThemes.map((t) => {
-                        const on = activeTheme === t.id;
-                        return (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => setActiveTheme(t.id)}
-                            title={`Preview the ${t.name} design`}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border whitespace-nowrap transition ${
-                              on
-                                ? 'bg-[#1D2B4F] text-white border-[#1D2B4F]'
-                                : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'
-                            }`}
-                          >
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: t.swatch }}
-                            />
-                            {t.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <div
-                    className="px-4 py-2 text-white flex items-center justify-between text-xs"
-                    style={{ backgroundColor: previewPalette.s700 }}
-                  >
-                    <span className="font-semibold truncate">
-                      {livePortals[0]?.name || 'Your Business Website'}
-                    </span>
-                    <a
-                      href={previewSrc}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline font-semibold whitespace-nowrap"
-                    >
-                      Open Live Site ↗
-                    </a>
-                  </div>
-                  <div className="bg-gray-100 overflow-hidden">
-                    <ThemeLivePreview
-                      src={previewSrc}
-                      title={
-                        previewThemes.find((t) => t.id === activeTheme)?.name ||
-                        livePortals[0]?.name ||
-                        'Live website preview'
-                      }
-                      height={760}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* 3 Campus Photography Visual Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              {(features.campus_cards || []).map((card, idx) => (
-                <div
-                  key={`${card.title}-${idx}`}
-                  className="group relative rounded-2xl overflow-hidden border border-orange-100 aspect-[16/10] bg-[#1D2B4F] shadow-sm"
-                >
-                  <img
-                    src={card.image}
-                    alt={card.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#1D2B4F]/85 via-[#1D2B4F]/15 to-transparent" />
-                  <span className="absolute top-3 right-3 px-3 py-1 rounded-full bg-[#FBBF24] text-[#1D2B4F] text-[11px] font-bold shadow">
-                    {card.tag}
-                  </span>
-                  <div className="absolute bottom-4 left-4 text-white flex items-center gap-2">
-                    <span className="text-xl">{card.emoji}</span>
-                    <h3 className="text-base font-bold">{card.title}</h3>
-                  </div>
-                </div>
-              ))}
-            </div>
           </div>
         </section>
 
@@ -1355,7 +1132,10 @@ export default function LandingPage() {
                     <button
                       key={cat.key}
                       type="button"
-                      onClick={() => setPortfolioCat(cat.key)}
+                      onClick={() => {
+                        setPortfolioCat(cat.key);
+                        setExpandedCat('');
+                      }}
                       className={`shrink-0 px-3.5 py-2 rounded-full text-[11px] font-bold border transition ${
                         on
                           ? 'bg-[#1D2B4F] text-white border-[#1D2B4F]'
@@ -1364,7 +1144,7 @@ export default function LandingPage() {
                     >
                       {cat.label}
                       <span className={`ml-1.5 ${on ? 'text-white/70' : 'text-gray-400'}`}>
-                        {(cat.themes?.length || 0) + (cat.clients?.length || 0)}
+                        {cat.total ?? ((cat.themes?.length || 0) + (cat.clients?.length || 0))}
                       </span>
                     </button>
                   );
@@ -1377,8 +1157,8 @@ export default function LandingPage() {
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-              {categoryClients.map((sch) => {
-                const previewHref = `/school/${sch.slug}${
+              {visibleClients.map((sch) => {
+                const previewHref = `${siteHref(sch.category || activeCategory?.key, sch.slug)}${
                   sch.preview_theme ? `?preview_theme=${encodeURIComponent(sch.preview_theme)}` : ''
                 }`;
                 return (
@@ -1405,7 +1185,7 @@ export default function LandingPage() {
                 );
               })}
 
-              {categoryThemes.map((theme) => {
+              {visibleThemes.map((theme) => {
                 const previewHref = `/theme-preview/${theme.id}`;
                 return (
                   <div
@@ -1437,10 +1217,36 @@ export default function LandingPage() {
               })}
             </div>
 
-            {categoryThemes.length === 0 && categoryClients.length === 0 && (
+            {visibleThemes.length === 0 && visibleClients.length === 0 && (
               <div className="rounded-2xl border border-dashed border-orange-200 bg-white p-10 text-center text-xs font-semibold text-gray-500">
                 This category is being designed — new themes appear here automatically.
               </div>
+            )}
+
+            {hiddenCount > 0 && (
+              <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
+                <p className="text-[11px] font-semibold text-gray-500">
+                  Showing {visibleThemes.length + visibleClients.length} of{' '}
+                  {activeCategory?.total ?? visibleThemes.length + visibleClients.length}{' '}
+                  {activeCategory?.label} designs
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setExpandedCat(showAll ? '' : activeCategory?.key || '')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#EE6330] text-[#EE6330] hover:bg-[#EE6330] hover:text-white text-[11px] font-bold transition"
+                >
+                  {showAll ? 'Show fewer' : `View all ${activeCategory?.total} designs`}
+                  {showAll ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            )}
+
+            {overflowClients > 0 && (
+              <p className="mt-4 text-center text-[11px] font-semibold text-gray-400">
+                {showAll
+                  ? `+${overflowClients} more live client sites in this category — open the Design Portfolio page to browse all.`
+                  : `+${overflowClients} more client sites available.`}
+              </p>
             )}
           </div>
         </section>
@@ -1517,7 +1323,7 @@ export default function LandingPage() {
                         )}
                         {sch.slug ? (
                           <a
-                            href={`/school/${sch.slug}`}
+                            href={siteHref(sch.category, sch.slug)}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FFF7ED] hover:bg-[#EE6330] text-[#EE6330] hover:text-white text-[11px] font-semibold transition"
@@ -1584,6 +1390,87 @@ export default function LandingPage() {
             </div>
           </div>
         </section>
+        )}
+
+        {/* Pricing (Super Admin plan catalogue — limits are enforced app-wide) */}
+        {plans.length > 0 && (
+          <section id="pricing" className="scroll-mt-20 py-16 bg-white border-b border-gray-100">
+            <div className="max-w-6xl mx-auto px-4 sm:px-6">
+              <div className="text-center max-w-2xl mx-auto mb-10">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#EE6330]">{pricing.eyebrow}</p>
+                <h2 className="text-2xl sm:text-3xl font-bold text-[#1D2B4F] mt-1">
+                  {pricing.heading}
+                </h2>
+                <p className="text-sm text-gray-500 mt-2">
+                  {pricing.subtitle}
+                </p>
+              </div>
+              <div className={`grid gap-5 ${plans.length > 3 ? 'md:grid-cols-2 xl:grid-cols-4' : 'md:grid-cols-3'}`}>
+                {plans.map((plan, planIdx) => {
+                  const featured = plans.length >= 2 && planIdx === 1;
+                  return (
+                    <div
+                      key={plan.id}
+                      className={`relative flex flex-col rounded-3xl border p-6 ${
+                        featured
+                          ? 'border-[#EE6330] bg-gradient-to-b from-[#FFF7ED] to-white shadow-lg'
+                          : 'border-gray-200 bg-white shadow-sm'
+                      }`}
+                    >
+                      {featured && (
+                        <span className="absolute -top-3 left-6 rounded-full bg-[#EE6330] px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-white">
+                          Most popular
+                        </span>
+                      )}
+                      <div className="text-sm font-bold text-[#1D2B4F]">{plan.name}</div>
+                      <div className="mt-2 flex items-end gap-1">
+                        {plan.custom_price ? (
+                          <span className="text-3xl font-extrabold text-[#1D2B4F]">Custom</span>
+                        ) : (
+                          <>
+                            <span className="text-3xl font-extrabold text-[#1D2B4F]">
+                              ₹{Number(plan.price || 0).toLocaleString('en-IN')}
+                            </span>
+                            <span className="mb-1 text-xs font-semibold text-gray-400">
+                              /{plan.billing_cycle_label?.toLowerCase() || 'month'}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <p className="mt-2 min-h-[36px] text-xs leading-relaxed text-gray-500">{plan.description}</p>
+                      <ul className="mt-4 flex-1 space-y-2">
+                        {(plan.limit_lines || []).map((line) => (
+                          <li key={line} className="flex items-start gap-2 text-xs text-gray-700">
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                            {line}
+                          </li>
+                        ))}
+                        {(plan.features || []).slice(0, 3).map((feature) => (
+                          <li key={feature} className="flex items-start gap-2 text-xs text-gray-500">
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-orange-300" />
+                            {feature}
+                          </li>
+                        ))}
+                      </ul>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' });
+                        }}
+                        className={`mt-5 w-full rounded-full px-4 py-2.5 text-xs font-bold transition ${
+                          featured
+                            ? 'bg-[#EE6330] text-white hover:bg-[#d9582a]'
+                            : 'border border-gray-300 text-[#1D2B4F] hover:border-[#EE6330] hover:text-[#EE6330]'
+                        }`}
+                      >
+                        {plan.custom_price ? (pricing.cta_custom_label || 'Talk to us') : (pricing.cta_label || 'Book a demo')}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
         )}
 
         {/* FAQ (CMS managed) */}
@@ -1725,8 +1612,8 @@ export default function LandingPage() {
                       className="w-full px-4 py-2.5 rounded-xl border border-gray-300 text-sm bg-white text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
                     >
                       <option value="">Business category</option>
-                      {SITE_CATEGORIES.map((c) => (
-                        <option key={c.id} value={c.id}>{c.label}</option>
+                      {catalogItems.map((c) => (
+                        <option key={c.key} value={c.key}>{c.label}</option>
                       ))}
                     </select>
                     <div className="grid grid-cols-[92px_1fr] gap-3">
@@ -1850,8 +1737,11 @@ export default function LandingPage() {
             <h4 className="text-xs font-bold uppercase tracking-wider text-white">Access</h4>
             <ul className="space-y-2 text-xs text-gray-400">
               <li>
-                <Link to="/login" className="hover:text-white transition">
-                  Client Login
+                <Link
+                  to={school ? homePathFor(school) : '/login'}
+                  className="hover:text-white transition"
+                >
+                  {school ? 'Dashboard' : 'Client Login'}
                 </Link>
               </li>
               <li>
@@ -2089,8 +1979,8 @@ export default function LandingPage() {
                     className="mt-1 w-full px-3 py-2 rounded-lg border border-gray-300 text-xs bg-white text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
                   >
                     <option value="">Select category</option>
-                    {SITE_CATEGORIES.map((c) => (
-                      <option key={c.id} value={c.id}>{c.label}</option>
+                    {catalogItems.map((c) => (
+                      <option key={c.key} value={c.key}>{c.label}</option>
                     ))}
                   </select>
                 </div>

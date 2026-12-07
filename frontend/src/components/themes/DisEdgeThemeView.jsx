@@ -27,6 +27,10 @@ import {
   X,
 } from 'lucide-react';
 import { resolveMediaUrl } from '../../api/client';
+import useSiteInlineEdit from './useSiteInlineEdit';
+import InlineEditLayer from './InlineEditLayer';
+import CustomBlocks from './CustomBlocks';
+import CustomPageView from './CustomPageView';
 import { getThemeImages } from '../../lib/themeImages';
 import SocialLinks from './SocialLinks';
 
@@ -39,7 +43,10 @@ const CLASSES = [
 export default function DisEdgeThemeView({
   slug,
   qs,
+  siteBase,
+  sitePrefixKey = 'school',
   activePage,
+  customPage = null,
   w,
   notices,
   pal,
@@ -66,14 +73,15 @@ export default function DisEdgeThemeView({
 
   // Super Admin → Client Control → Edit Theme (content controls)
   const controls = getThemeControls(w);
+  const { editMode, ed, edImg, edLogo, t, ts, tn, et, icon } = useSiteInlineEdit(w);
 
   const CAMPUS_LIFE_CARDS = [
-    { title: txt(controls, 'campus_card_1', 'Community Events'), image: imgs.classroom },
-    { title: txt(controls, 'campus_card_2', 'Cultural Events'), image: imgs.campus_life },
-    { title: txt(controls, 'campus_card_3', 'Sports Arena'), image: imgs.hero_campus },
+    { title: et(controls, 'campus_card_1', 'Community Events'), image: imgs.classroom, slot: 'classroom' },
+    { title: et(controls, 'campus_card_2', 'Cultural Events'), image: imgs.campus_life, slot: 'campus_life' },
+    { title: et(controls, 'campus_card_3', 'Sports Arena'), image: imgs.hero_campus, slot: 'hero_campus' },
   ];
 
-  const nav = siteNav(controls, slug, qs);
+  const nav = siteNav(controls, slug, qs, sitePrefixKey, siteBase);
   const isPlainGallery = plainGallery(controls);
 
   const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
@@ -99,6 +107,7 @@ export default function DisEdgeThemeView({
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-neutral-800 relative">
+      <InlineEditLayer enabled={editMode} />
       {/* 1. Deep Navy Top Utility Bar — same content on every theme */}
       {sectionOn(controls, 'header_bar') && (
         <SiteTopBar w={w} slug={slug} qs={qs} pal={pal} />
@@ -110,14 +119,14 @@ export default function DisEdgeThemeView({
           <Link to={`/school/${slug}${qs}`} className="flex items-center gap-3 min-w-0">
             <div className="w-11 h-11 rounded-full bg-white border-2 border-[#1c7c54] flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
               {w.logo_url ? (
-                <img src={resolveMediaUrl(w.logo_url)} alt={w.brand_name} className="w-full h-full object-contain p-1" />
+                <img src={resolveMediaUrl(w.logo_url)} {...edImg('logo_url')} alt={w.brand_name} className="w-full h-full object-contain p-1" />
               ) : (
-                <GraduationCap className="w-5 h-5 text-[#1c7c54]" />
+                icon('logo_mark', GraduationCap, 'w-5 h-5 text-[#1c7c54]')
               )}
             </div>
             <div className="min-w-0">
               <span className="block font-serif font-bold text-base sm:text-lg text-[#1c7c54] leading-tight truncate max-w-[240px] sm:max-w-[340px]">
-                {w.brand_name}
+                {ed('brand_name', w.brand_name)}
               </span>
             </div>
           </Link>
@@ -126,7 +135,7 @@ export default function DisEdgeThemeView({
             {nav.map((l) => {
               const active = activePage === l.id;
               return l.id === 'notices' ? (
-                <NavNoticePill key={l.id} to={l.to} id={l.id} label={l.label} active={active} color="#1c7c54" />
+                <NavNoticePill key={l.id} to={l.to} id={l.id} label={tn(controls, l.id, l.label)} active={active} color="#1c7c54" />
               ) : (
                 <Link
                   key={l.id}
@@ -134,7 +143,7 @@ export default function DisEdgeThemeView({
                   className="text-[11px] font-bold uppercase tracking-wider whitespace-nowrap transition"
                   style={active ? { color: '#1c7c54' } : { color: '#374151' }}
                 >
-                  {l.label}
+                  {tn(controls, l.id, l.label)}
                 </Link>
               );
             })}
@@ -144,6 +153,7 @@ export default function DisEdgeThemeView({
             <NavLoginButton
               to="/login"
               color="#1c7c54"
+              controls={controls}
               size="sm"
               className="hidden sm:inline-flex"
             />
@@ -165,7 +175,7 @@ export default function DisEdgeThemeView({
           <div className="w-72 bg-white h-full p-5 flex flex-col justify-between shadow-2xl">
             <div className="space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-neutral-100">
-                <span className="font-serif font-bold text-sm text-[#1c7c54] truncate">{w.brand_name}</span>
+                <span className="font-serif font-bold text-sm text-[#1c7c54] truncate">{ed('brand_name', w.brand_name)}</span>
                 <button type="button" onClick={() => setMobileMenu(false)} className="p-1 text-neutral-500">
                   <X className="w-5 h-5" />
                 </button>
@@ -177,7 +187,7 @@ export default function DisEdgeThemeView({
                       key={l.id}
                       to={l.to}
                       id={l.id}
-                      label={l.label}
+                      label={tn(controls, l.id, l.label)}
                       active={activePage === l.id}
                       color="#1c7c54"
                       size="sm"
@@ -191,7 +201,7 @@ export default function DisEdgeThemeView({
                     onClick={() => setMobileMenu(false)}
                     className="px-3 py-2 text-xs font-bold uppercase tracking-wider text-neutral-700"
                   >
-                    {l.label}
+                    {tn(controls, l.id, l.label)}
                   </Link>
                   )
                 ))}
@@ -203,11 +213,12 @@ export default function DisEdgeThemeView({
                 onClick={() => setMobileMenu(false)}
                 className="block w-full py-2.5 rounded-full bg-[#f5b82e] text-neutral-900 text-center text-xs font-bold"
               >
-                Admissions {admissionSession(w)}
+                {t(controls, 'btn_admission', 'Admissions')} {et(controls, 'admission_session', admissionSession(w))}
               </Link>
               <NavLoginButton
                 to="/login"
                 color="#1c7c54"
+                controls={controls}
                 onClick={() => setMobileMenu(false)}
                 className="w-full py-2.5 justify-center"
               />
@@ -225,6 +236,7 @@ export default function DisEdgeThemeView({
             <section className="w-full h-[320px] sm:h-[420px] lg:h-[470px] bg-neutral-200 overflow-hidden">
               <img
                 src={imgs.hero_campus}
+                {...edImg('theme_images.hero_campus')}
                 onError={onMediaError('hero_campus')}
                 alt={w.brand_name}
                 className="w-full h-full object-cover object-center"
@@ -238,26 +250,26 @@ export default function DisEdgeThemeView({
               <div className="relative rounded-2xl overflow-hidden bg-gradient-to-r from-[#ea8f37] via-[#e6842c] to-[#d97724] text-white px-6 sm:px-12 py-10 sm:py-12">
                 <div className="max-w-3xl space-y-3 relative z-10">
                   <p className="text-xs font-bold uppercase tracking-widest text-white/85">
-                    {w.board || 'Global Education'} · {w.years_excellence || 'Academic Excellence'}
+                    {et(controls, 'hero_board_line', `${w.board || 'Global Education'} · ${w.years_excellence || 'Academic Excellence'}`)}
                   </p>
                   <h1 className="font-serif text-2xl sm:text-4xl font-bold leading-tight">
-                    {w.hero_title || `Shaping Global Citizens at ${w.brand_name}`}
+                    {ed('hero_title', w.hero_title || `Shaping Global Citizens at ${w.brand_name}`)}
                   </h1>
                   <p className="text-xs sm:text-sm text-white/90 leading-relaxed max-w-2xl">
-                    {w.about_description || w.hero_subtitle}
+                    {ed('about_description', w.about_description || w.hero_subtitle, 'longtext')}
                   </p>
                   <div className="pt-2 flex flex-wrap items-center gap-3">
                     <Link
                       to={`/school/${slug}/admissions${qs}`}
                       className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#0d2d52] text-white text-xs font-bold hover:opacity-90"
                     >
-                      {txt(controls, 'hero_cta_primary', `Apply for ${admissionSession(w)}`)} <ArrowUpRight className="w-4 h-4" />
+                      {et(controls, 'hero_cta_primary', `Apply for ${admissionSession(w)}`)} <ArrowUpRight className="w-4 h-4" />
                     </Link>
                     <Link
                       to={`/school/${slug}/about${qs}`}
                       className="inline-flex items-center gap-1 text-xs font-bold underline underline-offset-4 text-white"
                     >
-                      {txt(controls, 'hero_cta_secondary', 'Read About Us')}
+                      {t(controls, 'hero_cta_secondary', 'Read About Us')}
                     </Link>
                   </div>
                 </div>
@@ -271,17 +283,17 @@ export default function DisEdgeThemeView({
               <div className="max-w-6xl mx-auto space-y-10">
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-10">
                   <p className="text-xs sm:text-sm text-white/95 max-w-xs leading-relaxed text-center sm:text-left">
-                    {txt(controls, 'campus_life_intro', 'Building a vibrant community of creative and accomplished learners ready for the world.')}
+                    {et(controls, 'campus_life_intro', 'Building a vibrant community of creative and accomplished learners ready for the world.')}
                   </p>
                   <h2 className="font-serif text-4xl sm:text-6xl font-normal leading-[0.95] tracking-tight text-center sm:text-left">
-                    {txt(controls, 'campus_life_heading_1', 'Campus')}
+                    {t(controls, 'campus_life_heading_1', 'Campus')}
                     <br />
-                    {txt(controls, 'campus_life_heading_2', 'Life')}
+                    {t(controls, 'campus_life_heading_2', 'Life')}
                   </h2>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-                  {CAMPUS_LIFE_CARDS.map((card) => (
+                  {CAMPUS_LIFE_CARDS.map((card, ci) => (
                     <Link
                       key={card.title}
                       to={`/school/${slug}/gallery${qs}`}
@@ -290,12 +302,13 @@ export default function DisEdgeThemeView({
                       <div className="aspect-[16/10] w-full overflow-hidden bg-white/15">
                         <img
                           src={card.image}
+                          {...edImg(`theme_images.${card.slot}`)}
                           alt={card.title}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
                       </div>
                       <span className="inline-flex items-center gap-1.5 font-serif text-base sm:text-lg text-white group-hover:underline underline-offset-4">
-                        {card.title}
+                        {et(controls, `campus_card_${ci + 1}`, card.title)}
                         <ArrowUpRight className="w-4 h-4" />
                       </span>
                     </Link>
@@ -311,21 +324,21 @@ export default function DisEdgeThemeView({
                 <div className="space-y-6">
                   <div className="flex flex-wrap items-end justify-between gap-3">
                     <div>
-                      <p className="text-xs font-bold uppercase tracking-widest text-[#ea8f37]">{txt(controls, 'academics_kicker', 'Academics')}</p>
+                      <p className="text-xs font-bold uppercase tracking-widest text-[#ea8f37]">{t(controls, 'academics_kicker', 'Academics')}</p>
                       <h2 className="font-serif text-2xl sm:text-3xl font-bold text-[#0d2d52] mt-1">
-                        {sectionTitle(controls, 'academics_title', txt(controls, 'academics_heading', 'Academic Wings & Facilities'))}
+                        {ts(controls, 'academics_title', txt(controls, 'academics_heading', 'Academic Wings & Facilities'))}
                       </h2>
                     </div>
                     <Link to={`/school/${slug}/academics${qs}`} className="text-xs font-bold text-[#1c7c54] hover:underline">
-                      {txt(controls, 'academics_cta', 'Explore Academics →')}
+                      {t(controls, 'academics_cta', 'Explore Academics →')}
                     </Link>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                     {(w.programs || []).slice(0, 6).map((p, idx) => (
                       <div key={idx} className="rounded-xl border border-neutral-200 p-5 bg-white space-y-2 hover:border-[#ea9c46] transition">
                         <span className="text-xs font-extrabold text-[#ea8f37]">0{idx + 1}</span>
-                        <h3 className="text-sm font-bold text-[#0d2d52]">{p.title}</h3>
-                        <p className="text-xs text-neutral-600 leading-relaxed">{p.description}</p>
+                        <h3 className="text-sm font-bold text-[#0d2d52]">{ed(`programs.${idx}.title`, p.title)}</h3>
+                        <p className="text-xs text-neutral-600 leading-relaxed">{ed(`programs.${idx}.description`, p.description, 'longtext')}</p>
                       </div>
                     ))}
                   </div>
@@ -334,7 +347,7 @@ export default function DisEdgeThemeView({
 
               {sectionOn(controls, 'notices') && notices.length > 0 && (
                 <div className="rounded-2xl bg-[#f4f5f7] p-6 sm:p-8 space-y-4">
-                  <h2 className="font-serif text-xl font-bold text-[#0d2d52]">{sectionTitle(controls, 'notices_title', 'Latest Campus Updates')}</h2>
+                  <h2 className="font-serif text-xl font-bold text-[#0d2d52]">{ts(controls, 'notices_title', 'Latest Campus Updates')}</h2>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     {notices.slice(0, 3).map((n) => (
                       <div key={n.id} className="bg-white rounded-xl p-4 border border-neutral-200/80 space-y-1.5">
@@ -352,10 +365,12 @@ export default function DisEdgeThemeView({
                 <div className="rounded-2xl border border-neutral-200 p-5 sm:p-7 bg-white">
                   <GalleryShowcase
                     photos={w.photos}
+              photoLimit={w.gallery_photo_limit || 50}
                     videos={w.videos}
                     pal={pal}
                     accent={pal.s400}
                     brand={w.brand_name}
+                    controls={controls}
                     heading="Campus Photo Gallery"
                     videoHeading="Campus Video Gallery"
                     radius={14}
@@ -371,17 +386,17 @@ export default function DisEdgeThemeView({
           <section className="max-w-4xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
               <p className="text-xs font-bold uppercase tracking-wider text-[#f5b82e]">
-                Session {admissionSession(w)} · {w.admissions_open ? 'Admissions Open' : 'Closed'}
+                {et(controls, 'admissions_kicker', `Session ${admissionSession(w)} · ${w.admissions_open ? 'Admissions Open' : 'Closed'}`)}
               </p>
-              <h1 className="font-serif text-2xl sm:text-3xl font-bold mt-1">{txt(controls, 'admissions_page_title', 'Online Admission Form')}</h1>
-              {w.classes_offered && <p className="text-xs text-white/80 mt-1">{w.classes_offered}</p>}
+              <h1 className="font-serif text-2xl sm:text-3xl font-bold mt-1">{t(controls, 'admissions_page_title', 'Online Admission Form')}</h1>
+              {w.classes_offered && <p className="text-xs text-white/80 mt-1">{et(controls, 'classes_offered', w.classes_offered)}</p>}
             </div>
 
             {w.admissions_open && sectionOn(controls, 'admission_form') ? (
               <form onSubmit={handleAdmissionInquirySubmit} className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 space-y-4">
                 <div className="grid grid-cols-1 gap-4">
                   <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_name', 'Your Name *')}</label>
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_name', 'Your Name *')}</label>
                     <input
                       required
                       value={admInquiry.name}
@@ -390,7 +405,7 @@ export default function DisEdgeThemeView({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_phone', 'Phone / Mobile Number *')}</label>
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_phone', 'Phone / Mobile Number *')}</label>
                     <input
                       required
                       type="tel"
@@ -401,12 +416,12 @@ export default function DisEdgeThemeView({
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-600 mb-1">{txt(controls, 'form_inquiry', 'Your Inquiry')}</label>
+                  <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_inquiry', 'Your Inquiry')}</label>
                   <textarea
                     rows={4}
                     value={admInquiry.message}
                     onChange={(e) => setAdmInquiry({ ...admInquiry, message: e.target.value })}
-                    placeholder={txt(controls, 'form_inquiry_placeholder', 'Class, session, fee structure or anything you want to ask…')}
+                    placeholder={t(controls, 'form_inquiry_placeholder', 'Class, session, fee structure or anything you want to ask…')}
                     className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg"
                   />
                 </div>
@@ -417,12 +432,12 @@ export default function DisEdgeThemeView({
                   style={{ backgroundColor: pal.s600 }}
                 >
                   <Send className="w-4 h-4" />
-                  {sendingAdmInquiry ? txt(controls, 'btn_sending', 'Submitting...') : txt(controls, 'btn_submit_inquiry', 'Submit Inquiry')}
+                  {sendingAdmInquiry ? t(controls, 'btn_sending', 'Submitting...') : t(controls, 'btn_submit_inquiry', 'Submit Inquiry')}
                 </button>
               </form>
             ) : (
               <div className="rounded-2xl border border-neutral-200 p-8 text-center text-sm text-neutral-600">
-                {txt(controls, 'adm_closed_note', 'Admissions are currently closed.')} {w.phone && <strong>{w.phone}</strong>}
+                {t(controls, 'adm_closed_note', 'Admissions are currently closed.')} {w.phone && <strong>{w.phone}</strong>}
               </div>
             )}
           </section>
@@ -432,14 +447,14 @@ export default function DisEdgeThemeView({
         {activePage === 'academics' && (
           <section className="max-w-6xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
-              <h1 className="font-serif text-2xl sm:text-3xl font-bold">{txt(controls, 'academics_page_title', 'Academics')}</h1>
+              <h1 className="font-serif text-2xl sm:text-3xl font-bold">{t(controls, 'academics_page_title', 'Academics')}</h1>
               {w.classes_offered && <p className="text-xs text-white/80 mt-1">{w.classes_offered}</p>}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {(w.programs || []).map((p, idx) => (
                 <div key={idx} className="rounded-xl border border-neutral-200 p-6 bg-white space-y-2">
                   <span className="text-xs font-extrabold text-[#ea8f37]">0{idx + 1}</span>
-                  <h2 className="text-base font-bold text-[#0d2d52]">{p.title}</h2>
+                  <h2 className="text-base font-bold text-[#0d2d52]">{ed(`programs.${idx}.title`, p.title)}</h2>
                   <p className="text-xs text-neutral-600 leading-relaxed">{p.description}</p>
                 </div>
               ))}
@@ -452,17 +467,19 @@ export default function DisEdgeThemeView({
           <section className="max-w-6xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl bg-[#ea9c46] text-white p-7">
               <h1 className="font-serif text-2xl sm:text-3xl font-bold">
-                {sectionTitle(controls, 'site_gallery_title', 'Campus Life & Student Achievers')}
+                {ts(controls, 'site_gallery_title', 'Campus Life & Student Achievers')}
               </h1>
             </div>
 
             {sectionOn(controls, 'site_gallery') && (
             <GalleryShowcase
               photos={w.photos}
+              photoLimit={w.gallery_photo_limit || 50}
               videos={w.videos}
               pal={pal}
               accent={pal.s400}
               brand={w.brand_name}
+              controls={controls}
               heading="Campus Photo Gallery"
               videoHeading="Campus Video Gallery"
               radius={14}
@@ -517,19 +534,19 @@ export default function DisEdgeThemeView({
         {activePage === 'about' && (
           <section className="max-w-4xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
-              <h1 className="font-serif text-2xl sm:text-3xl font-bold">{w.about_title || `About ${w.brand_name}`}</h1>
+              <h1 className="font-serif text-2xl sm:text-3xl font-bold">{ed('about_title', w.about_title || `About ${w.brand_name}`)}</h1>
             </div>
-            <p className="text-sm text-neutral-700 leading-7">{w.about_description}</p>
+            <p className="text-sm text-neutral-700 leading-7">{ed('about_description', w.about_description, 'longtext')}</p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'board_label', 'Board')}</span><strong className="mt-1 block">{w.board || txt(controls, 'board_label_fallback', 'CBSE')}</strong></div>
-              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'affiliation_label', 'Affiliation No.')}</span><strong className="mt-1 block">{w.affiliation_no || txt(controls, 'verified_label', 'Verified')}</strong></div>
-              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{txt(controls, 'school_code_label', 'School Code')}</span><strong className="mt-1 block">{w.school_code || txt(controls, 'verified_label', 'Verified')}</strong></div>
+              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{t(controls, 'board_label', 'Board')}</span><strong className="mt-1 block">{et(controls, 'board_value', w.board || 'CBSE')}</strong></div>
+              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{t(controls, 'affiliation_label', 'Affiliation No.')}</span><strong className="mt-1 block">{et(controls, 'affiliation_value', w.affiliation_no || 'Verified')}</strong></div>
+              <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{t(controls, 'school_code_label', 'School Code')}</span><strong className="mt-1 block">{et(controls, 'school_code_value', w.school_code || 'Verified')}</strong></div>
             </div>
             {w.principal_message && (
               <div className="rounded-2xl p-7 bg-[#ea9c46] text-white space-y-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-white/80">{txt(controls, 'principal_message_title', "Principal's Message")}</p>
-                <p className="text-base italic leading-relaxed">"{w.principal_message}"</p>
-                {w.principal_name && <p className="text-xs font-bold pt-1">— {w.principal_name}</p>}
+                <p className="text-xs font-bold uppercase tracking-wider text-white/80">{t(controls, 'principal_message_title', "Principal's Message")}</p>
+                <p className="text-base italic leading-relaxed">"{ed('principal_message', w.principal_message, 'longtext')}"</p>
+                {w.principal_name && <p className="text-xs font-bold pt-1">— {ed('leader_name', w.principal_name)}</p>}
               </div>
             )}
           </section>
@@ -544,8 +561,8 @@ export default function DisEdgeThemeView({
         {activePage === 'contact' && (
           <section className="max-w-5xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
-              <h1 className="font-serif text-2xl sm:text-3xl font-bold">{txt(controls, 'contact_title', 'Contact Campus')}</h1>
-              <p className="text-xs text-white/80 mt-1">{txt(controls, 'contact_subtitle', 'Reach out to our campus office for visits, admissions or general queries.')}</p>
+              <h1 className="font-serif text-2xl sm:text-3xl font-bold">{t(controls, 'contact_title', 'Contact Campus')}</h1>
+              <p className="text-xs text-white/80 mt-1">{t(controls, 'contact_subtitle', 'Reach out to our campus office for visits, admissions or general queries.')}</p>
             </div>
 
             {sectionOn(controls, 'contact_page') && (
@@ -574,6 +591,12 @@ export default function DisEdgeThemeView({
         )}
       </main>
 
+      {customPage && (
+        <CustomPageView page={customPage} controls={controls} category={w?.theme_category || w?.category || 'school'} pal={pal} index={customPage.index} backHref={slug ? `${siteBase || `/school/${slug}`}${qs}` : ''} />
+      )}
+
+      {!customPage && <CustomBlocks w={w} pal={pal} />}
+
       {/* Footer — same links & labels on every theme */}
       {sectionOn(controls, 'footer') && (
         <SiteFooter w={w} slug={slug} qs={qs} pal={pal} waHref={waHref} nav={nav} variant="light" image={imgs.hero_campus} />
@@ -592,3 +615,4 @@ export default function DisEdgeThemeView({
     </div>
   );
 }
+

@@ -1,11 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, CheckCircle2, Loader2, Sparkles, Square, Upload } from 'lucide-react';
 import { resolveMediaUrl } from '../api/client';
+import TypedText from './TypedText';
+import { aiIntro } from '../lib/siteIntro';
 
 // ChatGPT-style conversational composer for "Build with AI".
 // AI messages are plain text (no bubble); the user's messages are grey pills.
 export default function AiChatComposer({
   schoolName = '',
+  entity = 'school',
+  category = 'school',
+  seed = '',
   known = [],
   messages = [],
   busy = false,
@@ -14,6 +19,7 @@ export default function AiChatComposer({
   quickPrompts = [],
   onSend,
   progress = null,
+  liveNote = '',
   buildSteps = [],
   // Logo is asked first: its colour decides the website theme.
   askLogo = false,
@@ -26,9 +32,47 @@ export default function AiChatComposer({
   onStop,
 }) {
   const [text, setText] = useState('');
+  const [doneKeys, setDoneKeys] = useState({});
   const fileRef = useRef(null);
   const endRef = useRef(null);
   const boxRef = useRef(null);
+
+  // Each client gets its own opening line (10 variants, stable per tenant).
+  const greeting = useMemo(
+    () => aiIntro({ category, name: schoolName, seed }),
+    [category, schoolName, seed]
+  );
+
+  const intro = useMemo(() => {
+    const out = [{ key: 'greet', text: greeting }];
+    if (known.length) {
+      out.push({
+        key: 'details',
+        text: 'I auto-filled your registration details — nothing to type twice.',
+      });
+    }
+    if (showLogoCard) {
+      out.push({
+        key: 'logo',
+        text: logo.theme
+          ? `Brand colour detected — your website will use the ${logo.theme} theme.`
+          : `First, share your ${entity} logo. I will pick the website theme from your logo's brand colour.`,
+      });
+    }
+    if (logo.theme || !showLogoCard) {
+      out.push({
+        key: 'ask',
+        text: `Now tell me what makes your ${entity} special. I will pick the photos and write every page for you.`,
+      });
+    }
+    return out;
+  }, [greeting, known, showLogoCard, logo.theme, entity]);
+
+  const mark = (key) => setDoneKeys((s) => (s[key] ? s : { ...s, [key]: true }));
+
+  useEffect(() => {
+    setDoneKeys({});
+  }, [greeting]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
@@ -55,70 +99,64 @@ export default function AiChatComposer({
       <div className="flex-1 overflow-y-auto">
         {!hasThread ? (
           <div className="mx-auto w-full max-w-2xl px-4 sm:px-5 py-6 space-y-5">
-            <Message from="ai">
-              Hi! I can build {schoolName ? `${schoolName}'s` : 'your school'} website in a couple of minutes. I
-              already have your registration details.
-            </Message>
+            {intro.map((line, i) => {
+              const prev = i === 0 ? true : Boolean(doneKeys[intro[i - 1].key]);
+              if (!prev) return null;
+              return (
+                <React.Fragment key={line.key}>
+                  <Message from="ai">
+                    <TypedText text={line.text} speed={12} onDone={() => mark(line.key)} />
+                  </Message>
 
-            {known.length > 0 && (
-              <div className="pl-10 flex flex-wrap gap-1.5">
-                {known.map((k) => (
-                  <span
-                    key={k.label}
-                    className="text-[10px] font-medium text-slate-600 bg-slate-100 rounded-full px-2.5 py-1"
-                  >
-                    {k.label}: {k.value}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {showLogoCard ? (
-              <div className="flex gap-3">
-                <Avatar />
-                <div className="min-w-0 flex-1 space-y-2">
-                  <p className="text-sm leading-relaxed text-slate-800">
-                    {logo.theme
-                      ? `Brand colour detected — your website will use the ${logo.theme} theme.`
-                      : "First, share your school logo. I will pick the website theme from your logo's brand colour."}
-                  </p>
-                  <LogoRequestCard
-                    logo={logo}
-                    logoBusy={logoBusy}
-                    existing={Boolean(logo.url)}
-                    onPick={() => fileRef.current?.click()}
-                    onUseExisting={onUseExistingLogo}
-                    onSkip={onSkipLogo}
-                  />
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                    className="hidden"
-                    onChange={(e) => {
-                      onLogoUpload?.(e.target.files?.[0]);
-                      e.target.value = '';
-                    }}
-                  />
-                  {logo.theme && (
-                    <p className="text-sm leading-relaxed text-slate-800">
-                      Now tell me what makes your school special. I will pick the photos and write every page for
-                      you.
-                    </p>
+                  {line.key === 'details' && doneKeys.details && known.length > 0 && (
+                    <div className="pl-10 flex flex-wrap gap-1.5">
+                      {known.map((k, idx) => (
+                        <span
+                          key={k.label}
+                          className="text-[10px] font-medium text-slate-600 bg-slate-100 rounded-full px-2.5 py-1"
+                          style={{ animation: `fadeIn 260ms ease-out ${idx * 70}ms both` }}
+                        >
+                          {k.label}: {k.value}
+                        </span>
+                      ))}
+                    </div>
                   )}
-                </div>
-              </div>
-            ) : (
-              <Message from="ai">
-                Now tell me what makes your school special. I will pick the photos and write every page for you.
-              </Message>
-            )}
+
+                  {line.key === 'logo' && doneKeys.logo && (
+                    <div className="flex gap-3">
+                      <Avatar />
+                      <div className="min-w-0 flex-1">
+                        <LogoRequestCard
+                          entity={entity}
+                          logo={logo}
+                          logoBusy={logoBusy}
+                          existing={Boolean(logo.url)}
+                          onPick={() => fileRef.current?.click()}
+                          onUseExisting={onUseExistingLogo}
+                          onSkip={onSkipLogo}
+                        />
+                        <input
+                          ref={fileRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          className="hidden"
+                          onChange={(e) => {
+                            onLogoUpload?.(e.target.files?.[0]);
+                            e.target.value = '';
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </React.Fragment>
+              );
+            })}
           </div>
         ) : (
           <div className="mx-auto w-full max-w-2xl px-4 sm:px-5 py-5 space-y-6">
             {messages.map((m, i) => (
               <Message key={`${m.from}-${i}`} from={m.from}>
-                {m.text}
+                {m.from === 'ai' ? <TypedText text={m.text} speed={9} /> : m.text}
               </Message>
             ))}
             {busy && (
@@ -137,6 +175,13 @@ export default function AiChatComposer({
                           style={{ width: `${Math.min(100, progress ?? 0)}%` }}
                         />
                       </div>
+                      {liveNote ? (
+                        <p className="mt-1.5 text-[11px] leading-snug text-slate-600 line-clamp-2">
+                          <span className="font-semibold text-slate-500">Writing: </span>
+                          {liveNote}
+                          <span className="inline-block w-[2px] h-[11px] bg-slate-600 align-middle ml-0.5 animate-pulse" />
+                        </p>
+                      ) : null}
                       <div className="mt-2 space-y-1">
                         {buildSteps.map((s, i) => {
                           const pct = progress ?? 0;
@@ -282,7 +327,7 @@ function Avatar() {
 }
 
 // Inline "upload your logo" card shown inside the AI message.
-function LogoRequestCard({ logo, logoBusy, existing = false, onPick, onUseExisting, onSkip }) {
+function LogoRequestCard({ logo, entity = 'school', logoBusy, existing = false, onPick, onUseExisting, onSkip }) {
   const done = Boolean(logo?.theme);
   return (
     <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 max-w-md">
@@ -290,7 +335,7 @@ function LogoRequestCard({ logo, logoBusy, existing = false, onPick, onUseExisti
         {logo?.url ? (
           <img
             src={resolveMediaUrl(logo.url)}
-            alt="School logo"
+            alt={`${entity} logo`}
             className="w-11 h-11 rounded-lg object-contain bg-white border border-slate-200 shrink-0"
           />
         ) : (
@@ -304,7 +349,7 @@ function LogoRequestCard({ logo, logoBusy, existing = false, onPick, onUseExisti
               ? `Brand theme: ${logo.theme}`
               : existing
                 ? 'Logo already on file'
-                : 'School logo (PNG, JPG or SVG)'}
+                : `${entity.charAt(0).toUpperCase()}${entity.slice(1)} logo (PNG, JPG or SVG)`}
           </p>
           <p className="text-[10px] text-slate-500 truncate">
             {done

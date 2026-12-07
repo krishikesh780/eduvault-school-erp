@@ -14,7 +14,7 @@ import {
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { useBrandName } from '../lib/brandName';
-import { SITE_CATEGORIES } from '../lib/siteCategories';
+import { useCatalog } from '../lib/catalog';
 import { BrandMark } from '../components/BrandLogo';
 
 const BOARDS = ['CBSE', 'ICSE', 'State Board', 'IB / Cambridge'];
@@ -26,6 +26,7 @@ const BOARDS = ['CBSE', 'ICSE', 'State Board', 'IB / Cambridge'];
 export default function LoginPage() {
   const { login, register, forgotPassword } = useAuth();
   const brandName = useBrandName();
+  const { items: catalogItems } = useCatalog();
   const navigate = useNavigate();
   const [params] = useSearchParams();
 
@@ -57,8 +58,9 @@ export default function LoginPage() {
     document.title = `${brandName} — Sign in`;
   }, [brandName]);
 
+  const cats = catalogItems.map((c) => ({ id: c.key, label: c.label, hint: c.short || '' }));
   const activeCategory =
-    SITE_CATEGORIES.find((c) => c.id === reg.business_category) || SITE_CATEGORIES[0];
+    cats.find((c) => c.id === reg.business_category) || cats[0] || { id: 'school', label: 'School' };
   const isSchool = activeCategory.id === 'school';
 
   useEffect(() => {
@@ -197,7 +199,7 @@ export default function LoginPage() {
                 ))}
               </ul>
               <div className="mt-6 flex flex-wrap gap-1.5">
-                {SITE_CATEGORIES.map((c) => (
+                {cats.map((c) => (
                   <span
                     key={c.id}
                     className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-white/70"
@@ -314,7 +316,7 @@ export default function LoginPage() {
                       onChange={(e) => setReg({ ...reg, business_category: e.target.value })}
                       className={`${field} px-3`}
                     >
-                      {SITE_CATEGORIES.map((c) => (
+                      {cats.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.label} — {c.hint}
                         </option>

@@ -14,12 +14,6 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
     primary_cta: 'Request Free Demo',
     secondary_cta: 'See 40+ Live Designs',
     flow_pills: ['🏫 School', '🎯 Coaching', '🏥 Hospital', '⚖️ Tax', '🏋️ Gym', '🌐 Website'],
-    campus_kpis: [
-      { value: '10+', label: 'Business categories' },
-      { value: '40+', label: 'Website themes' },
-      { value: '24h', label: 'Go-live time' },
-      { value: '1', label: 'Login for all' },
-    ],
     trust_strip: [
       { badge: 'CBSE', name: 'Delhi Public International Academy' },
       { badge: 'ICSE', name: "St. Xavier's Global School" },
@@ -53,6 +47,22 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
       { id: 'royal', name: 'Theme 3', board: 'CBSE', swatch: '#0d2d52', image: '/samples/school-royal.png' },
       { id: 'indigo', name: 'Theme 4', board: 'IB', swatch: '#0b3c63', image: '/samples/school-indigo.png' },
     ],
+  },
+  pricing: {
+    eyebrow: 'Pricing',
+    heading: 'Plans that scale with your website',
+    subtitle:
+      'Theme limits, automation and plugins — every entitlement is enforced, not just listed.',
+    cta_label: 'Book a demo',
+    cta_custom_label: 'Talk to us',
+    note: 'All plans include a managed website, free subdomain and ongoing support.',
+  },
+  // Design Portfolio rendering controls (My Website → Portfolio tab).
+  portfolio: {
+    per_category: 4,
+    order: 'curated',
+    auto_all_max: 6,
+    client_cap: 12,
   },
   live_demo: {
     eyebrow: 'Instant Experience',

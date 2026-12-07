@@ -19,10 +19,13 @@ import { useAuth } from '../context/AuthContext';
 import AiWebsitePreviewFrame from './AiWebsitePreviewFrame';
 import WebsiteGalleryManager from './WebsiteGalleryManager';
 import WebsiteVideoManager from './WebsiteVideoManager';
+import WebsiteReviewsManager from './WebsiteReviewsManager';
 import AdminSitePagesEditor from './AdminSitePagesEditor';
 import { THEME_IMAGE_SLOTS } from '../lib/themeImages';
 import { galleryPhotosOf } from '../lib/galleryPhotos';
 import { mergeLiveSamples, normalizeSiteTheme, SITE_SAMPLE_THEMES, siteThemeById } from '../lib/siteThemes';
+import { FONT_CATALOG, FONT_SCOPES, FONT_WEIGHTS, resolveFontChoice } from '../lib/siteFonts';
+import { siteHref } from '../lib/siteRoutes';
 
 const INP =
   'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-200 focus:border-brand-400';
@@ -64,6 +67,9 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
   const [uploadingSlot, setUploadingSlot] = useState('');
   const [device, setDevice] = useState('desktop');
   const [refreshKey, setRefreshKey] = useState(0);
+  const [font, setFont] = useState({ family: '', scope: 'all', weight: 'regular' });
+  const [fontSaving, setFontSaving] = useState(false);
+  const [entitlements, setEntitlements] = useState(null);
   const logoRef = useRef(null);
 
   const set = (key, val) => setForm((prev) => ({ ...prev, [key]: val }));
@@ -93,14 +99,18 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
     });
     setThemeImages(data.theme_images && typeof data.theme_images === 'object' ? data.theme_images : {});
     setPhotos(galleryPhotosOf(data));
+    const f = data?.theme_controls?.font;
+    setFont(f && typeof f === 'object' ? { family: f.family || '', scope: f.scope || 'all', weight: f.weight || 'regular' } : { family: '', scope: 'all', weight: 'regular' });
   }
 
   async function load() {
     try {
-      const [data, sampleRes] = await Promise.all([
+      const [data, sampleRes, ent] = await Promise.all([
         apiFetch('/website/me'),
         apiFetch('/public/website-samples').catch(() => null),
+        apiFetch('/billing/me/entitlements').catch(() => null),
       ]);
+      if (ent) setEntitlements(ent);
       const myCat = account?.business_category || 'school';
       const rawSamples = Array.isArray(sampleRes?.samples) ? sampleRes.samples : [];
       const mine = rawSamples.filter((s) => (s.category || 'school') === myCat);
@@ -122,15 +132,36 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
   }, []);
 
   const activeTheme = useMemo(() => siteThemeById(form.theme_color, samples), [form.theme_color, samples]);
+  const fontChoice = resolveFontChoice({ font });
   const usingOwnSite = Boolean(site?.exists) && !!previewSlug && previewSlug === site?.slug;
   const slug = previewSlug || site?.slug || 'delhi-public-international-academy';
-  const previewSrc = `/school/${slug}?preview_theme=${encodeURIComponent(form.theme_color)}${
+  const siteBase = site?.public_path || siteHref(site?.category || account?.business_category, slug);
+  const previewSrc = `${siteBase}?preview_theme=${encodeURIComponent(form.theme_color)}${
     usingOwnSite ? '&own=1' : ''
   }&_v=${refreshKey}`;
   const idx = Math.max(0, samples.findIndex((t) => t.id === form.theme_color));
 
+  // Plan gate: themes outside the client's tier stay visible but locked.
+  const allowedThemeIds = Array.isArray(entitlements?.allowed_themes) ? entitlements.allowed_themes : null;
+  const themeLocked = (themeId) => Boolean(allowedThemeIds) && !allowedThemeIds.includes(themeId);
+  const canEditMoreThemes = (themeId) => {
+    if (!entitlements) return true;
+    const cap = Number(entitlements?.limits?.theme_edits_per_month || 0);
+    if (cap === 0) return true;
+    if ((entitlements?.usage?.themes_edited || []).includes(themeId)) return true;
+    return Number(entitlements?.usage?.theme_edits_used || 0) < cap;
+  };
+
   async function selectTheme(themeId) {
     if (themeId === form.theme_color) return;
+    if (themeLocked(themeId)) {
+      toast.error(`This design is not included in your ${entitlements?.plan?.name || 'current'} plan. Upgrade to unlock it.`);
+      return;
+    }
+    if (!canEditMoreThemes(themeId)) {
+      toast.error('Monthly theme-edit limit reached. Upgrade your plan or ask the platform team for more.');
+      return;
+    }
     set('theme_color', themeId);
     setRefreshKey((k) => k + 1);
     try {
@@ -146,7 +177,40 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
 
   function move(delta) {
     if (!samples.length) return;
-    selectTheme(samples[(idx + delta + samples.length) % samples.length].id);
+    const usable = samples.filter((t) => !themeLocked(t.id));
+    const list = usable.length ? usable : samples;
+    const pos = Math.max(0, list.findIndex((t) => t.id === form.theme_color));
+    selectTheme(list[(pos + delta + list.length) % list.length].id);
+  }
+
+  async function persistFont(next) {
+    setFontSaving(true);
+    try {
+      const controls = { ...(site?.theme_controls || {}), font: next };
+      const res = await apiFetch('/website/me/theme-controls', {
+        method: 'PUT',
+        body: JSON.stringify({ theme_controls: controls }),
+      });
+      const saved = res?.theme_controls?.font || next;
+      setFont({ family: saved.family || '', scope: saved.scope || 'all', weight: saved.weight || 'regular' });
+      if (res?.website) setSite(res.website);
+      else setSite((prev) => (prev ? { ...prev, theme_controls: res?.theme_controls || controls } : prev));
+      setRefreshKey((k) => k + 1);
+      toast.success('Font applied — live on every theme');
+    } catch (err) {
+      toast.error(err.message || 'Could not save font');
+    } finally {
+      setFontSaving(false);
+    }
+  }
+
+  function saveFontChoice() {
+    const choice = resolveFontChoice({ font });
+    return persistFont({ family: choice.family, scope: choice.scope, weight: choice.weight });
+  }
+
+  function resetFontChoice() {
+    return persistFont({ family: '', scope: 'all', weight: 'regular' });
   }
 
   async function handleLogo(file) {
@@ -258,7 +322,18 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
             <h2 className="text-xs sm:text-sm font-black text-slate-900">My Website · Step 1 — Live website design</h2>
-            <span className="text-[10px] sm:text-[11px] font-black text-slate-500 tabular-nums">{idx + 1} / {samples.length}</span>
+            <div className="flex items-center gap-2">
+              {entitlements?.plan?.name && (
+                <span
+                  className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600"
+                  title="Theme edits are counted per distinct design each month."
+                >
+                  {entitlements.plan.name} · {entitlements.usage?.theme_edits_used ?? 0}/
+                  {Number(entitlements.limits?.theme_edits_per_month || 0) || '∞'} edits
+                </span>
+              )}
+              <span className="text-[10px] sm:text-[11px] font-black text-slate-500 tabular-nums">{idx + 1} / {samples.length}</span>
+            </div>
           </div>
 
           <div className="p-2 sm:p-3">
@@ -295,9 +370,86 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
                 type="button"
                 onClick={() => selectTheme(t.id)}
                 aria-label={t.label}
-                className={`h-1.5 rounded-full transition-all ${t.id === form.theme_color ? 'w-6 bg-slate-900' : 'w-1.5 bg-slate-300 hover:bg-slate-400'}`}
+                title={themeLocked(t.id) ? 'Upgrade to unlock this design' : t.label}
+                className={`h-1.5 rounded-full transition-all ${
+                  themeLocked(t.id)
+                    ? 'w-1.5 bg-slate-200 opacity-50 cursor-not-allowed'
+                    : t.id === form.theme_color
+                      ? 'w-6 bg-slate-900'
+                      : 'w-1.5 bg-slate-300 hover:bg-slate-400'
+                }`}
               />
             ))}
+          </div>
+
+          {/* Typography — one font chooser that works on every theme & category */}
+          <div className="px-3 sm:px-4 pb-3 space-y-2">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 sm:p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-slate-900">
+                  Website font <span className="text-slate-400 font-semibold">· applies to every theme</span>
+                </span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${fontChoice.isDefault ? 'bg-white text-slate-500 border-slate-200' : 'bg-brand-50 text-brand-700 border-brand-200'}`}>
+                  {fontChoice.isDefault ? 'Theme default' : fontChoice.label}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                <select
+                  value={fontChoice.family || 'default'}
+                  onChange={(e) => setFont((f) => ({ ...f, family: e.target.value }))}
+                  className="w-full px-2 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white"
+                  aria-label="Font family"
+                >
+                  {FONT_CATALOG.map((f) => (
+                    <option key={f.id} value={f.id}>{f.label}</option>
+                  ))}
+                </select>
+                <select
+                  value={fontChoice.scope}
+                  onChange={(e) => setFont((f) => ({ ...f, scope: e.target.value }))}
+                  className="w-full px-2 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white"
+                  aria-label="Apply font to"
+                >
+                  {FONT_SCOPES.map((s) => (
+                    <option key={s.id} value={s.id}>{s.label}</option>
+                  ))}
+                </select>
+                <select
+                  value={fontChoice.weight}
+                  onChange={(e) => setFont((f) => ({ ...f, weight: e.target.value }))}
+                  className="w-full px-2 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white"
+                  aria-label="Font weight"
+                >
+                  {FONT_WEIGHTS.map((w) => (
+                    <option key={w.id} value={w.id}>{w.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 bg-white text-[12px] font-bold text-slate-800 truncate"
+                  style={{ fontFamily: fontChoice.isDefault ? undefined : fontChoice.stack, fontWeight: Number(fontChoice.weightValue) }}
+                >
+                  Aa — {form.brand_name || 'Your business'} 123
+                </span>
+                <button
+                  type="button"
+                  onClick={saveFontChoice}
+                  disabled={fontSaving}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-brand-600 text-white text-[10px] font-bold hover:bg-brand-700 disabled:opacity-50"
+                >
+                  {fontSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />} Apply
+                </button>
+                <button
+                  type="button"
+                  onClick={resetFontChoice}
+                  disabled={fontSaving}
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[10px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  Reset default
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="px-3 sm:px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
@@ -436,10 +588,40 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
             </button>
             <button
               type="button"
-              onClick={() => setStep('review')}
+              onClick={() => setStep('reviews')}
               className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black hover:bg-slate-800"
             >
-              Review &amp; publish <ArrowRight className="w-3.5 h-3.5" />
+              Reviews <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {step === 'reviews' && (
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200">
+            <h2 className="text-xs sm:text-sm font-black text-slate-900">My Website · Customer reviews</h2>
+            <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5">
+              Approve, hide or add reviews. Add the feedback your team has collected — only approved reviews go live on your website.
+            </p>
+          </div>
+          <div className="p-3 sm:p-4">
+            <WebsiteReviewsManager />
+          </div>
+          <div className="px-3 sm:px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setStep('content')}
+              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" /> Back
+            </button>
+            <button
+              type="button"
+              onClick={() => setStep('notices')}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black hover:bg-slate-800"
+            >
+              Next <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -455,6 +637,22 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
           </div>
           <div className="p-3 sm:p-4">
             <WebsiteNoticesPanel />
+          </div>
+          <div className="px-3 sm:px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setStep('reviews')}
+              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" /> Back
+            </button>
+            <button
+              type="button"
+              onClick={() => setStep('review')}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-black hover:bg-slate-800"
+            >
+              Review &amp; publish <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       )}
@@ -510,7 +708,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
               </button>
               {site?.is_published ? (
                 <a
-                  href={`/school/${slug}`}
+                  href={siteBase}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black hover:bg-emerald-700"

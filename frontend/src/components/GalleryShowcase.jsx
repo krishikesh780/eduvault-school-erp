@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Play, X } from 'lucide-react';
 import { resolveMediaUrl } from '../api/client';
+import useSiteInlineEdit from './themes/useSiteInlineEdit';
 
 // Shared photo + video gallery used by EVERY public theme.
 // Photos: every uploaded campus photo. Videos: embedded YouTube / Facebook / Instagram.
@@ -44,7 +45,11 @@ export default function GalleryShowcase({
   className = '',
   radius = 0,
   dark = false,
+  controls = {},
+  photoLimit = 50,
 }) {
+  const { editMode, et, photoGallery, photoAdd } = useSiteInlineEdit({ theme_controls: controls });
+  const photoAttrs = photoGallery(photos, { path: 'photos', label: 'Gallery photos', cap: photoLimit }).attrs;
   const primary = pal?.s600 || '#0f172a';
   const deep = pal?.s700 || primary;
   const soft = pal?.s50 || '#f8fafc';
@@ -89,21 +94,25 @@ export default function GalleryShowcase({
     return () => window.removeEventListener('keydown', onKey);
   }, [lightbox, playing, photoList.length]);
 
-  if (!photoList.length && !videoList.length) return null;
+  if (!photoList.length && !videoList.length) {
+    // Empty gallery: keep the editable list in the DOM so the editor can still
+    // add the first photo (WordPress-style "+" tile).
+    return editMode ? <div {...photoAttrs} className="hidden" aria-hidden="true" /> : null;
+  }
 
   return (
-    <div className={`space-y-8 ${className}`}>
+    <div className={`space-y-8 ${className}`} {...photoAttrs}>
       {photoList.length > 0 && (
         <section id="photo-gallery">
           <div className="flex items-end justify-between gap-3 mb-3">
             <div>
               <h2 className="text-xl sm:text-2xl font-black" style={{ color: dark ? '#fff' : primary }}>
-                {heading}
+                {et(controls, 'gallery_photos_title', heading)}
               </h2>
               <div className="mt-1 h-1 w-14" style={{ backgroundColor: gold }} />
             </div>
             <span className="text-[10px] font-bold uppercase tracking-widest opacity-60">
-              {photoList.length} photo{photoList.length > 1 ? 's' : ''}
+              {et(controls, 'gallery_photos_count', `${photoList.length} photo${photoList.length > 1 ? 's' : ''}`)}
             </span>
           </div>
 
@@ -129,6 +138,27 @@ export default function GalleryShowcase({
                 )}
               </button>
             ))}
+            {editMode && photoList.length < Math.max(1, Number(photoLimit) || 50) && (
+              <label
+                className="flex aspect-[4/3] w-full cursor-pointer flex-col items-center justify-center gap-1 border-2 border-dashed border-[#EE6330]/50 bg-orange-50/40 text-[#c2461c] hover:bg-orange-50"
+                style={{ borderRadius: radius }}
+                title={`Add photos (${photoList.length}/${photoLimit})`}
+              >
+                <span className="text-2xl font-light leading-none">+</span>
+                <span className="text-[10px] font-bold">Add photo</span>
+                <span className="text-[9px] opacity-70">{photoList.length}/{photoLimit}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    photoAdd('photos', e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
           </div>
         </section>
       )}
@@ -138,12 +168,12 @@ export default function GalleryShowcase({
           <div className="flex items-end justify-between gap-3 mb-3">
             <div>
               <h2 className="text-xl sm:text-2xl font-black" style={{ color: dark ? '#fff' : primary }}>
-                {videoHeading}
+                {et(controls, 'gallery_videos_title', videoHeading)}
               </h2>
               <div className="mt-1 h-1 w-14" style={{ backgroundColor: gold }} />
             </div>
             <span className="text-[10px] font-bold uppercase tracking-widest opacity-60">
-              {videoList.length} video{videoList.length > 1 ? 's' : ''}
+              {et(controls, 'gallery_videos_count', `${videoList.length} video${videoList.length > 1 ? 's' : ''}`)}
             </span>
           </div>
 
@@ -193,7 +223,7 @@ export default function GalleryShowcase({
             ))}
           </div>
           <p className="mt-2 text-[10px] opacity-60" style={{ color: dark ? '#cbd5e1' : undefined }}>
-            Tap any card to play it here, or open it on YouTube, Facebook or Instagram.
+            {et(controls, 'gallery_videos_hint', 'Tap any card to play it here, or open it on YouTube, Facebook or Instagram.')}
           </p>
         </section>
       )}

@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import {
   ExternalLink,
   Globe,
   Home,
   Inbox,
+  IndianRupee,
   Layers,
   Mail,
   MessageCircleQuestion,
@@ -22,19 +23,22 @@ import { useAuth } from '../context/AuthContext';
 import { applyPlatformTheme } from '../lib/brandTheme';
 import { refreshBrandName, setBrandName } from '../lib/brandName';
 import { DEFAULT_SAAS_SITE_CONTENT, mergeSaasSiteContent } from '../lib/saasSiteDefaults';
-import { CATEGORY_LABEL } from '../lib/siteCategories';
+import { categoryLabelFor, useCatalog } from '../lib/catalog';
+import { siteHref } from '../lib/siteRoutes';
 
 const TABS = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'features', label: 'Features', icon: Layers },
-  { id: 'websites', label: 'Websites', icon: Globe },
-  { id: 'live_demo', label: 'Schools', icon: MonitorPlay },
+  { id: 'websites', label: 'Portfolio', icon: Globe },
+  { id: 'pricing', label: 'Pricing', icon: IndianRupee },
+  { id: 'live_demo', label: 'Clients', icon: MonitorPlay },
   { id: 'reviews', label: 'Reviews', icon: MessageSquareQuote },
   { id: 'faqs', label: 'FAQ', icon: MessageCircleQuestion },
   { id: 'contact', label: 'Contact', icon: Mail },
 ];
 
 const LEAD_STATUSES = ['new', 'contacted', 'demo_done', 'closed'];
+const FEATURED_PAGE_SIZE = 12;
 
 function Input({ label, value, onChange, placeholder = '' }) {
   return (
@@ -66,7 +70,8 @@ function TextArea({ label, value, onChange, rows = 2 }) {
 }
 
 export default function AdminSaasSitePage() {
-  const { school } = useAuth();
+  const { school, hasPermission } = useAuth();
+  const { items: catalogItems } = useCatalog();
   const [activeTab, setActiveTab] = useState('home');
   const [content, setContent] = useState(() => mergeSaasSiteContent(DEFAULT_SAAS_SITE_CONTENT));
   const [leads, setLeads] = useState([]);
@@ -74,9 +79,67 @@ export default function AdminSaasSitePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [liveSamples, setLiveSamples] = useState({ samples: [], portals: [] });
+  const [portfolioCat, setPortfolioCat] = useState('');
+  // Trust-strip picker controls (search / category / page) — scales to 100s.
+  const [featuredQuery, setFeaturedQuery] = useState('');
+  const [featuredCat, setFeaturedCat] = useState('');
+  const [featuredPage, setFeaturedPage] = useState(0);
+  const [plans, setPlans] = useState([]);
+  // The landing page is registered as a Website Theme; this is that same record,
+  // so Super Admin sees one source of truth in both consoles.
+  const [platformTheme, setPlatformTheme] = useState(null);
+
+  // Design Portfolio — dynamic for every business category (School, Coaching,
+  // University, Digital Marketing, Real Estate, Pharmacy, Pathology, Tax, Gym,
+  // Hospital). Same API the public landing page renders.
+  const portfolioCategories = (liveSamples.categories || []).filter(
+    (c) => (c.themes?.length || 0) + (c.clients?.length || 0) > 0
+  );
+  const activePortfolioCat =
+    portfolioCategories.find((c) => c.key === portfolioCat) || portfolioCategories[0] || null;
+  const activeCategoryThemes = activePortfolioCat?.themes || [];
+  const activeCategoryClients = activePortfolioCat?.clients || [];
+  const relatedClients = (liveSamples.portfolio || []).length
+    ? liveSamples.portfolio
+    : liveSamples.schools || [];
+  // Home trust strip picker. Source = every client with a live site (not just
+  // the portfolio-visible ones), so a brand-new client can be starred too.
+  // At 100+ clients the list is searched, filtered and paged — never one wall.
+  const allClientRows = (liveSamples.schools || []).filter((c) => c.slug);
+  const featuredClients = [...allClientRows].sort(
+    (a, b) =>
+      Number(a.featured_rank || 0) - Number(b.featured_rank || 0) ||
+      String(a.name || '').localeCompare(String(b.name || ''))
+  );
+  const pickerRows = featuredClients.filter((c) => {
+    if (featuredCat && (c.category || 'school') !== featuredCat) return false;
+    const q = featuredQuery.trim().toLowerCase();
+    if (!q) return true;
+    return `${c.name || ''} ${c.city || ''} ${c.category || ''}`.toLowerCase().includes(q);
+  });
+  const pickerPages = Math.max(1, Math.ceil(pickerRows.length / FEATURED_PAGE_SIZE));
+  const pickerPageSafe = Math.min(featuredPage, pickerPages - 1);
+  const pickerSlice = pickerRows.slice(
+    pickerPageSafe * FEATURED_PAGE_SIZE,
+    pickerPageSafe * FEATURED_PAGE_SIZE + FEATURED_PAGE_SIZE
+  );
+  const featuredCount = allClientRows.filter((c) => Number(c.featured_rank) > 0).length;
+  const setFeaturedRank = async (client, rank) => {
+    try {
+      await apiFetch(`/website/admin/clients/${client.id}/portfolio`, {
+        method: 'PUT',
+        body: JSON.stringify({ featured_rank: rank, ...(rank ? { visible: true } : {}) }),
+      });
+      const res = await apiFetch('/public/website-samples');
+      if (res) setLiveSamples(res);
+      toast.success(rank ? `${client.name} → slot ${rank}` : `${client.name} removed from strip`);
+    } catch (err) {
+      toast.error(err.message || 'Could not update the trust strip');
+    }
+  };
 
   useEffect(() => {
-    if (school?.role !== 'super_admin') return;
+    if (!hasPermission('platform.websites.manage')) return;
     let alive = true;
     apiFetch('/public/website-samples')
       .then((res) => {
@@ -89,17 +152,20 @@ export default function AdminSaasSitePage() {
   }, [school?.role]);
 
   useEffect(() => {
-    if (school?.role !== 'super_admin') return;
+    if (!hasPermission('platform.websites.manage')) return;
     let alive = true;
     Promise.all([
       apiFetch('/website/admin/saas-site'),
       apiFetch('/website/admin/demo-requests'),
+      apiFetch('/public/plans').catch(() => ({ plans: [] })),
     ])
-      .then(([siteRes, leadRes]) => {
+      .then(([siteRes, leadRes, planRes]) => {
         if (!alive) return;
         setContent(mergeSaasSiteContent(siteRes?.content));
         setUpdatedAt(siteRes?.updated_at || '');
+        setPlatformTheme(siteRes?.theme || null);
         setLeads(leadRes?.items || []);
+        setPlans(planRes?.plans || []);
       })
       .catch((err) => toast.error(err.message || 'Failed to load website settings'))
       .finally(() => alive && setLoading(false));
@@ -108,7 +174,7 @@ export default function AdminSaasSitePage() {
     };
   }, [school?.role]);
 
-  if (school?.role !== 'super_admin') {
+  if (!hasPermission('platform.websites.manage')) {
     return <Navigate to="/dashboard" replace />;
   }
 
@@ -164,6 +230,7 @@ export default function AdminSaasSitePage() {
       });
       setContent(mergeSaasSiteContent(res.content));
       setUpdatedAt(res.updated_at || '');
+      if (res.theme) setPlatformTheme(res.theme);
       applyPlatformTheme(res.content?.brand?.theme);
       if (res.content?.brand?.name) setBrandName(res.content.brand.name);
       refreshBrandName();
@@ -182,6 +249,7 @@ export default function AdminSaasSitePage() {
       const res = await apiFetch('/website/admin/saas-site/reset', { method: 'POST' });
       setContent(mergeSaasSiteContent(res.content));
       setUpdatedAt(res.updated_at || '');
+      if (res.theme) setPlatformTheme(res.theme);
       applyPlatformTheme(res.content?.brand?.theme);
       if (res.content?.brand?.name) setBrandName(res.content.brand.name);
       refreshBrandName();
@@ -221,16 +289,16 @@ export default function AdminSaasSitePage() {
       {/* Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4 bg-white border border-orange-100 rounded-2xl p-5 shadow-sm">
         <div>
-          <h1 className="text-xl font-bold text-[#1D2B4F]">My Website</h1>
+          <h1 className="text-xl font-bold text-[#1D2B4F]">Platform Website</h1>
           <p className="text-xs text-gray-500 mt-0.5">
-            Home · Features · Websites · Live Demo · Contact
+            Home · Features · Websites · Clients · Reviews · FAQ · Contact
             {updatedAt && ` · Saved ${new Date(updatedAt).toLocaleTimeString()}`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <a
-            href="/"
+            href="/site"
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#F59E0B] text-xs font-semibold text-[#D97706] hover:bg-[#FFF9F0] transition"
@@ -282,6 +350,58 @@ export default function AdminSaasSitePage() {
           </button>
         ))}
       </div>
+
+      {/* Same theme record that powers Website Themes — one source of truth. */}
+      {platformTheme && (
+        <div className="flex flex-wrap items-center gap-4 bg-white border border-orange-100 rounded-2xl p-4 shadow-sm">
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0"
+              style={{ background: platformTheme.swatch || '#1D2B4F' }}
+            >
+              <Layers className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#1D2B4F] truncate">
+                {platformTheme.label}
+                <span className="ml-2 px-1.5 py-0.5 rounded-full bg-orange-50 text-[#EE6330] text-[9px] font-bold uppercase tracking-wide">
+                  Website Theme
+                </span>
+                <span
+                  className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wide ${
+                    platformTheme.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {platformTheme.is_active ? 'Live' : 'Off'}
+                </span>
+              </p>
+              <p className="text-[11px] text-gray-500 truncate">
+                {(platformTheme.design?.sections || []).length} schema sections ·{' '}
+                {platformTheme.schema_score || 0}% visual text schema · edits here and in
+                Themes &amp; Templates stay in sync
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <span className="w-4 h-4 rounded-full border border-white shadow" style={{ background: platformTheme.swatch }} title="Primary colour" />
+            <span className="w-4 h-4 rounded-full border border-white shadow" style={{ background: platformTheme.accent }} title="Accent colour" />
+            <Link
+              to="/admin/themes"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-orange-200 text-[11px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED] transition"
+            >
+              Themes &amp; Templates
+            </Link>
+            <a
+              href={`/theme-preview/${encodeURIComponent(platformTheme.key)}?edit=1`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1D2B4F] text-white text-[11px] font-semibold hover:opacity-90 transition"
+            >
+              Visual Editor
+            </a>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
@@ -393,7 +513,7 @@ export default function AdminSaasSitePage() {
               {/* Hero Flow Pills */}
               <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-[#1D2B4F]">Hero Flow Pills</h2>
+                  <h2 className="text-sm font-bold text-[#1D2B4F]">Hero Pills (fallback)</h2>
                   <button
                     type="button"
                     onClick={() => addListItem('home', 'flow_pills', '✨ New Module')}
@@ -402,6 +522,10 @@ export default function AdminSaasSitePage() {
                     <Plus className="w-3.5 h-3.5" /> Add Pill
                   </button>
                 </div>
+                <p className="text-[11px] text-gray-500 -mt-1">
+                  Shown only until the live category catalog loads. The hero normally lists every
+                  business category automatically.
+                </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {(content.home.flow_pills || []).map((pill, i) => (
                     <div key={i} className="flex items-center gap-1.5">
@@ -423,57 +547,19 @@ export default function AdminSaasSitePage() {
                 </div>
               </div>
 
-              {/* Hero Campus KPIs */}
-              <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-[#1D2B4F]">Hero &quot;Campus Today&quot; Metrics</h2>
-                  <button
-                    type="button"
-                    onClick={() => addListItem('home', 'campus_kpis', { value: '100+', label: 'Metric' })}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-xs font-semibold transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Metric
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                  {(content.home.campus_kpis || []).map((kpi, i) => (
-                    <div key={i} className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 min-w-0">
-                      <input
-                        type="text"
-                        value={kpi.value}
-                        onChange={(e) => updateListItem('home', 'campus_kpis', i, { value: e.target.value })}
-                        placeholder="Value"
-                        className="w-20 shrink-0 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
-                      />
-                      <input
-                        type="text"
-                        value={kpi.label}
-                        onChange={(e) => updateListItem('home', 'campus_kpis', i, { label: e.target.value })}
-                        placeholder="Label"
-                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => removeListItem('home', 'campus_kpis', i)}
-                        className="p-1.5 shrink-0 text-rose-500 hover:bg-rose-50 rounded-lg"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              {/* Hero metrics are computed live from the theme/client catalog
+                  (/public/website-samples) — nothing to configure here. */}
 
               {/* Campus Trust Strip */}
               <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-[#1D2B4F]">Campus Trust Strip</h2>
+                  <h2 className="text-sm font-bold text-[#1D2B4F]">Trust Strip</h2>
                   <button
                     type="button"
-                    onClick={() => addListItem('home', 'trust_strip', { badge: 'CBSE', name: 'New Partner School' })}
+                    onClick={() => addListItem('home', 'trust_strip', { badge: 'NEW', name: 'Client Name' })}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-xs font-semibold transition"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Add School
+                    <Plus className="w-3.5 h-3.5" /> Add Item
                   </button>
                 </div>
                 <div className="space-y-2.5">
@@ -483,14 +569,14 @@ export default function AdminSaasSitePage() {
                         type="text"
                         value={item.badge}
                         onChange={(e) => updateListItem('home', 'trust_strip', i, { badge: e.target.value })}
-                        placeholder="Board"
+                        placeholder="Category"
                         className="w-24 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold"
                       />
                       <input
                         type="text"
                         value={item.name}
                         onChange={(e) => updateListItem('home', 'trust_strip', i, { name: e.target.value })}
-                        placeholder="School Name"
+                        placeholder="Client name"
                         className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
                       />
                       <button
@@ -590,12 +676,12 @@ export default function AdminSaasSitePage() {
 
               <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-[#1D2B4F]">Campus Visual Cards</h2>
+                  <h2 className="text-sm font-bold text-[#1D2B4F]">Visual Cards</h2>
                   <button
                     type="button"
                     onClick={() =>
                       addListItem('features', 'campus_cards', {
-                        image: '/images/campus-life.jpg',
+                        image: '/stock/pexels-12903168.webp',
                         emoji: '🏫',
                         title: 'New Highlight',
                         tag: 'Live Module',
@@ -658,7 +744,7 @@ export default function AdminSaasSitePage() {
           {activeTab === 'websites' && (
             <>
               <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-4 shadow-sm">
-                <h2 className="text-sm font-bold text-[#1D2B4F]">Websites Showcase Header</h2>
+                <h2 className="text-sm font-bold text-[#1D2B4F]">Design Portfolio Section Header</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <Input
                     label="Eyebrow Label"
@@ -678,49 +764,376 @@ export default function AdminSaasSitePage() {
                 </div>
               </div>
 
-              <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
+              <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-4 shadow-sm">
+                <div>
+                  <h2 className="text-sm font-bold text-[#1D2B4F]">Display Rules · Per Category</h2>
+                  <p className="text-[11px] text-gray-500">
+                    Each card is a live site preview, so the first row is shown and the rest sits
+                    behind “View all N designs”. Recommended: 4 per category, curated order.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Input
+                    label="Designs per category (0 = show all)"
+                    value={String(content.portfolio?.per_category ?? 4)}
+                    onChange={(v) => setField('portfolio', 'per_category', Number(v.replace(/[^\d]/g, '')) || 0)}
+                  />
+                  <Input
+                    label="Show all when a category has ≤ N designs"
+                    value={String(content.portfolio?.auto_all_max ?? 6)}
+                    onChange={(v) => setField('portfolio', 'auto_all_max', Number(v.replace(/[^\d]/g, '')) || 0)}
+                  />
+                  <Input
+                    label="Max client websites per category (performance cap)"
+                    value={String(content.portfolio?.client_cap ?? 12)}
+                    onChange={(v) => setField('portfolio', 'client_cap', Number(v.replace(/[^\d]/g, '')) || 0)}
+                  />
+                  <label className="block">
+                    <span className="text-xs font-semibold text-[#1D2B4F]">Display order</span>
+                    <select
+                      value={content.portfolio?.order || 'curated'}
+                      onChange={(e) => setField('portfolio', 'order', e.target.value)}
+                      className="mt-1 w-full px-3 py-2 rounded-xl border border-orange-200/80 bg-white text-sm text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
+                    >
+                      <option value="curated">Curated — stable, same order every visit</option>
+                      <option value="random">Random — rotate on every visit</option>
+                    </select>
+                  </label>
+                </div>
+                <p className="text-[11px] text-gray-500">
+                  Live client websites take the first slots, then theme designs fill the rest.
+                  Small categories (<i>≤ N</i>) skip the button and show everything at once.
+                  The client cap keeps the live iframe count bounded at any tenant count.
+                </p>
+              </div>
+
+              <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-4 shadow-sm">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h2 className="text-sm font-bold text-[#1D2B4F]">Website Sample Templates</h2>
+                    <h2 className="text-sm font-bold text-[#1D2B4F]">Design Portfolio · All Categories</h2>
                     <p className="text-[11px] text-gray-500">
-                      Auto-synced — same API as the client dashboard “Sample Website &amp; Color”.
+                      Auto-synced — every business category with its live designs and client websites.
                     </p>
                   </div>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
-                    LIVE
+                    LIVE · {portfolioCategories.length} CATEGORIES
                   </span>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {(liveSamples.samples || []).map((tpl, i) => (
-                    <div
-                      key={tpl.id || i}
-                      className="rounded-xl border border-slate-200 bg-slate-50 overflow-hidden"
-                    >
-                      <div className="aspect-[16/9] bg-slate-200 overflow-hidden">
-                        {liveSamples.preview_slug ? (
-                          <ThemeLivePreview
-                            src={`/school/${liveSamples.preview_slug}?preview_theme=${encodeURIComponent(tpl.id)}`}
-                            title={`${tpl.label || 'Theme'} live preview`}
-                            height={520}
-                          />
-                        ) : (
-                          <img src={tpl.image} alt={tpl.label} className="w-full h-full object-cover object-top" />
-                        )}
+
+                {portfolioCategories.length > 0 ? (
+                  <>
+                    <div className="flex flex-wrap gap-1.5">
+                      {portfolioCategories.map((cat) => {
+                        const on = activePortfolioCat?.key === cat.key;
+                        return (
+                          <button
+                            key={cat.key}
+                            type="button"
+                            onClick={() => setPortfolioCat(cat.key)}
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-[11px] font-bold border transition ${
+                              on
+                                ? 'bg-[#1D2B4F] text-white border-[#1D2B4F]'
+                                : 'bg-white text-gray-600 border-gray-200 hover:border-[#EE6330] hover:text-[#EE6330]'
+                            }`}
+                          >
+                            {cat.label}
+                            <span className={`text-[10px] ${on ? 'text-white/70' : 'text-gray-400'}`}>
+                              {cat.total ?? ((cat.themes?.length || 0) + (cat.clients?.length || 0))}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {activePortfolioCat?.blurb && (
+                      <p className="text-[11px] text-gray-500">{activePortfolioCat.blurb}</p>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {activeCategoryClients.map((client) => {
+                        const href = `${siteHref(client.category || activePortfolioCat?.key, client.slug)}${
+                          client.preview_theme ? `?preview_theme=${encodeURIComponent(client.preview_theme)}` : ''
+                        }`;
+                        return (
+                          <div key={`client-${client.slug}`} className="rounded-xl border border-slate-200 bg-slate-50 overflow-hidden flex flex-col">
+                            <div className="relative bg-slate-200 overflow-hidden border-b border-slate-200">
+                              <ThemeLivePreview src={href} title={client.name} height={900} />
+                            </div>
+                            <div className="p-2.5 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-[#1D2B4F] truncate">{client.name}</div>
+                                <div className="text-[10px] text-gray-500 truncate">
+                                  {categoryLabelFor(catalogItems, client.category) || activePortfolioCat?.label || 'Client'}
+                                  {client.city ? ` · ${client.city}` : ''}
+                                </div>
+                              </div>
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-orange-200 text-[10px] font-bold text-[#EE6330] hover:bg-[#EE6330] hover:text-white transition"
+                              >
+                                Open <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {activeCategoryThemes.map((theme) => {
+                        const href = `/theme-preview/${theme.id}`;
+                        return (
+                          <div key={`theme-${theme.id}`} className="rounded-xl border border-slate-200 bg-slate-50 overflow-hidden flex flex-col">
+                            <div className="relative bg-slate-200 overflow-hidden border-b border-slate-200">
+                              <ThemeLivePreview src={href} title={theme.label} height={900} />
+                            </div>
+                            <div className="p-2.5 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full ring-1 ring-white shadow shrink-0"
+                                    style={{ backgroundColor: theme.swatch }}
+                                  />
+                                  <span className="text-xs font-bold text-[#1D2B4F] truncate">{theme.label}</span>
+                                </div>
+                                <div className="text-[10px] text-gray-500 truncate">{theme.tag || activePortfolioCat?.short}</div>
+                              </div>
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-orange-200 text-[10px] font-bold text-[#EE6330] hover:bg-[#EE6330] hover:text-white transition"
+                              >
+                                Preview <ExternalLink className="w-3 h-3" />
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {activeCategoryThemes.length === 0 && activeCategoryClients.length === 0 && (
+                      <div className="rounded-xl border border-dashed border-orange-200 bg-[#FFFDF9] p-8 text-center text-xs font-semibold text-gray-500">
+                        This category is being designed — new themes appear here automatically.
                       </div>
-                      <div className="p-2.5 space-y-1">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full ring-1 ring-white shadow"
-                            style={{ backgroundColor: tpl.swatch }}
+                    )}
+                  </>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {(liveSamples.samples || []).map((tpl, i) => (
+                      <div
+                        key={tpl.id || i}
+                        className="rounded-xl border border-slate-200 bg-slate-50 overflow-hidden"
+                      >
+                        <div className="relative bg-slate-200 overflow-hidden border-b border-slate-200">
+                          <ThemeLivePreview
+                            src={`/theme-preview/${tpl.id}`}
+                            title={`${tpl.label || 'Theme'} live preview`}
+                            height={900}
                           />
-                          <span className="text-xs font-bold text-[#1D2B4F]">
-                            {tpl.label || `Sample ${i + 1}`}
-                          </span>
                         </div>
-                        <div className="text-[10px] text-gray-500">{tpl.tag}</div>
+                        <div className="p-2.5 space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full ring-1 ring-white shadow"
+                              style={{ backgroundColor: tpl.swatch }}
+                            />
+                            <span className="text-xs font-bold text-[#1D2B4F]">
+                              {tpl.label || `Sample ${i + 1}`}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-gray-500">{tpl.tag}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-4 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-[#1D2B4F]">Home Trust Strip · Featured Clients</h2>
+                    <p className="text-[11px] text-gray-500">
+                      The 4 client cards just below the hero. Pick a slot per client —
+                      unstarred clients are skipped, and QA/test tenants never appear.
+                    </p>
+                  </div>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
+                    {featuredCount} FEATURED
+                  </span>
+                </div>
+
+                {/* Search + category filter: usable with 5 clients or 500. */}
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr,180px] gap-2">
+                  <input
+                    type="search"
+                    value={featuredQuery}
+                    onChange={(e) => {
+                      setFeaturedQuery(e.target.value);
+                      setFeaturedPage(0);
+                    }}
+                    placeholder={`Search ${allClientRows.length} clients by name or city…`}
+                    className="w-full px-3 py-2 rounded-xl border border-orange-200/80 bg-white text-sm text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
+                  />
+                  <select
+                    value={featuredCat}
+                    onChange={(e) => {
+                      setFeaturedCat(e.target.value);
+                      setFeaturedPage(0);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-orange-200/80 bg-white text-sm text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
+                  >
+                    <option value="">All categories</option>
+                    {catalogItems.map(({ key, label }) => (
+                      <option key={key} value={key}>{label}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {pickerRows.length ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {pickerSlice.map((client) => (
+                      <div
+                        key={`featured-${client.slug}`}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                          Number(client.featured_rank) > 0
+                            ? 'border-[#F59E0B]/60 bg-[#FFF9F0]'
+                            : 'border-slate-200 bg-slate-50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-[#1D2B4F] truncate">{client.name}</div>
+                          <div className="text-[10px] text-gray-500 truncate">
+                            {categoryLabelFor(catalogItems, client.category) || client.category || 'Client'}
+                            {client.city && client.city !== 'India' ? ` · ${client.city}` : ' · city missing'}
+                          </div>
+                        </div>
+                        <select
+                          value={String(client.featured_rank || 0)}
+                          onChange={(e) => setFeaturedRank(client, Number(e.target.value))}
+                          className="shrink-0 text-[11px] font-bold px-2 py-1 rounded-lg border border-orange-200 bg-white text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
+                        >
+                          <option value="0">Off</option>
+                          <option value="1">Slot 1</option>
+                          <option value="2">Slot 2</option>
+                          <option value="3">Slot 3</option>
+                          <option value="4">Slot 4</option>
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-gray-500">
+                    {allClientRows.length ? 'No client matches that search.' : 'No client with a live site yet.'}
+                  </p>
+                )}
+
+                {pickerPages > 1 && (
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <p className="text-[11px] text-gray-500">
+                      {pickerPageSafe * FEATURED_PAGE_SIZE + 1}–
+                      {Math.min((pickerPageSafe + 1) * FEATURED_PAGE_SIZE, pickerRows.length)} of {pickerRows.length}
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={pickerPageSafe === 0}
+                        onClick={() => setFeaturedPage(pickerPageSafe - 1)}
+                        className="px-2.5 py-1 rounded-lg border border-orange-200 bg-white text-[11px] font-bold text-[#1D2B4F] disabled:opacity-40"
+                      >
+                        Prev
+                      </button>
+                      <span className="text-[11px] font-bold text-[#1D2B4F]">
+                        {pickerPageSafe + 1} / {pickerPages}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={pickerPageSafe >= pickerPages - 1}
+                        onClick={() => setFeaturedPage(pickerPageSafe + 1)}
+                        className="px-2.5 py-1 rounded-lg border border-orange-200 bg-white text-[11px] font-bold text-[#1D2B4F] disabled:opacity-40"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* PRICING TAB */}
+          {activeTab === 'pricing' && (
+            <>
+              <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-4 shadow-sm">
+                <div>
+                  <h2 className="text-sm font-bold text-[#1D2B4F]">Pricing Section Copy</h2>
+                  <p className="text-[11px] text-gray-500">
+                    Plan cards come live from Admin → Billing catalog. Only the section copy is edited here.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Input
+                    label="Eyebrow Label"
+                    value={content.pricing?.eyebrow || ''}
+                    onChange={(v) => setField('pricing', 'eyebrow', v)}
+                  />
+                  <Input
+                    label="Section Heading"
+                    value={content.pricing?.heading || ''}
+                    onChange={(v) => setField('pricing', 'heading', v)}
+                  />
+                </div>
+                <TextArea
+                  label="Subtitle"
+                  value={content.pricing?.subtitle || ''}
+                  onChange={(v) => setField('pricing', 'subtitle', v)}
+                  rows={2}
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Input
+                    label="Plan Button Label"
+                    value={content.pricing?.cta_label || ''}
+                    onChange={(v) => setField('pricing', 'cta_label', v)}
+                  />
+                  <Input
+                    label="Custom Plan Button Label"
+                    value={content.pricing?.cta_custom_label || ''}
+                    onChange={(v) => setField('pricing', 'cta_custom_label', v)}
+                  />
+                </div>
+                <Input
+                  label="Footnote"
+                  value={content.pricing?.note || ''}
+                  onChange={(v) => setField('pricing', 'note', v)}
+                />
+              </div>
+
+              <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-[#1D2B4F]">Live Plans</h2>
+                  <Link
+                    to="/admin/billing"
+                    className="text-[11px] font-bold text-[#EE6330] hover:underline"
+                  >
+                    Edit plans & entitlements →
+                  </Link>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {plans.map((plan) => (
+                    <div key={plan.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                      <div className="text-xs font-bold text-[#1D2B4F]">{plan.name}</div>
+                      <div className="text-[11px] text-gray-500">
+                        {plan.custom_price ? 'Custom pricing' : `₹${Number(plan.price || 0).toLocaleString('en-IN')} / ${plan.billing_cycle_label || 'month'}`}
+                      </div>
+                      <div className="mt-1 text-[10px] font-semibold text-gray-400">
+                        {(plan.limit_lines || []).length} entitlement lines
                       </div>
                     </div>
                   ))}
+                  {plans.length === 0 && (
+                    <p className="text-[11px] text-gray-500">No plans in the billing catalog yet.</p>
+                  )}
                 </div>
               </div>
             </>
@@ -730,7 +1143,7 @@ export default function AdminSaasSitePage() {
           {activeTab === 'live_demo' && (
             <>
               <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-4 shadow-sm">
-                <h2 className="text-sm font-bold text-[#1D2B4F]">Related Schools Section Header</h2>
+                <h2 className="text-sm font-bold text-[#1D2B4F]">Related Clients Section Header</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <Input
                     label="Eyebrow Label"
@@ -753,44 +1166,57 @@ export default function AdminSaasSitePage() {
               <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
                 <div className="flex items-center justify-between">
                   <div>
-                    <h2 className="text-sm font-bold text-[#1D2B4F]">Related Client Schools</h2>
+                    <h2 className="text-sm font-bold text-[#1D2B4F]">Related Clients · All Categories</h2>
                     <p className="text-[11px] text-gray-500">
-                      Auto-generated from live client schools — no fixed names, same API as the landing page.
+                      Auto-generated from Super Admin–approved clients — no fixed names, same API as the landing page.
                     </p>
                   </div>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
-                    LIVE
+                    LIVE · {relatedClients.length}
                   </span>
                 </div>
-                {(liveSamples.schools || []).length === 0 ? (
+                {relatedClients.length === 0 ? (
                   <div className="p-6 text-center text-xs text-gray-500">
-                    No active client school yet — this list fills automatically.
+                    No approved client yet — this list fills automatically.
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {(liveSamples.schools || []).map((sch, i) => (
-                      <div
-                        key={`${sch.id}-${i}`}
-                        className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200"
-                      >
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[#EE6330]">
-                          {sch.board} · {sch.city}
-                        </span>
-                        <span className="text-xs font-semibold text-[#1D2B4F] flex-1 min-w-[140px]">
-                          {sch.name}
-                        </span>
-                        <span className="text-[10px] text-gray-500">{sch.students} students</span>
-                        <span
-                          className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
-                            sch.is_published
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : 'bg-gray-200 text-gray-600'
-                          }`}
+                    {relatedClients.map((client, i) => {
+                      const href = `${siteHref(client.category, client.slug)}${
+                        client.preview_theme ? `?preview_theme=${encodeURIComponent(client.preview_theme)}` : ''
+                      }`;
+                      return (
+                        <div
+                          key={`${client.id || client.slug}-${i}`}
+                          className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200"
                         >
-                          {sch.is_published ? 'SITE LIVE' : 'SITE SOON'}
-                        </span>
-                      </div>
-                    ))}
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[#EE6330]">
+                            {categoryLabelFor(catalogItems, client.category) || 'Client'}
+                            {client.city && client.city !== 'India' ? ` · ${client.city}` : ''}
+                          </span>
+                          <span className="text-xs font-semibold text-[#1D2B4F] flex-1 min-w-[140px]">
+                            {client.name}
+                          </span>
+                          <span
+                            className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
+                              client.is_published
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-gray-200 text-gray-600'
+                            }`}
+                          >
+                            {client.is_published ? 'SITE LIVE' : 'SITE SOON'}
+                          </span>
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-orange-200 text-[10px] font-bold text-[#EE6330] hover:bg-[#EE6330] hover:text-white transition"
+                          >
+                            Open <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1125,7 +1551,7 @@ export default function AdminSaasSitePage() {
                               <div className="font-semibold">{lead.school_name || '—'}</div>
                               {lead.category && (
                                 <div className="text-[11px] text-slate-400">
-                                  {CATEGORY_LABEL[lead.category] || lead.category}
+                                  {categoryLabelFor(catalogItems, lead.category) || lead.category}
                                   {lead.country ? ` · ${lead.country}` : ''}
                                 </div>
                               )}

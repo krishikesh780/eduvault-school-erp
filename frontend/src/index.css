@@ -41,14 +41,25 @@ html {
   scroll-behavior: smooth;
 }
 
-h1, h2, h3, h4, .font-display {
-  font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-}
+/* App chrome inherits Poppins from `body`. Public website themes set their own
+   font-family on the theme root, so a global heading rule must NOT override it
+   (that would pin every theme's headings to Poppins). */
 
 @keyframes fadeInPanel {
   from {
     opacity: 0;
     transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
   }
   to {
     opacity: 1;

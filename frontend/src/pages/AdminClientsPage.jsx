@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  Activity,
   AlertCircle,
   Blocks,
   Building2,
   CheckCircle2,
   Copy,
+  CreditCard,
   ExternalLink,
+  FileText,
   Globe,
   KeyRound,
   Loader2,
@@ -18,6 +21,7 @@ import {
   Power,
   RefreshCw,
   Search,
+  ShieldCheck,
   Trash2,
   UserPlus,
   Users,
@@ -28,21 +32,23 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
-import { SITE_CATEGORIES } from '../lib/siteCategories';
+import { catalogSnapshot, useCatalog } from '../lib/catalog';
 import { useAuth } from '../context/AuthContext';
 import WebsiteVideoManager from '../components/WebsiteVideoManager';
 import AdminAiWebsiteBuilder from '../components/AdminAiWebsiteBuilder';
-import AdminSitePagesEditor from '../components/AdminSitePagesEditor';
 import { PRESET_THEME_HEX, resolveThemeHex } from '../lib/brandTheme';
+import { siteHref, sitePrefix } from '../lib/siteRoutes';
+import { siteCopy } from '../lib/siteCategoryCopy';
+import { categoryModules, categoryRecommendedKeys } from '../lib/categoryModules';
 import ThemeLivePreview from '../components/ThemeLivePreview';
 import AdminFeaturesPage from './AdminFeaturesPage';
+import ClientOverview from '../components/client-control/ClientOverview';
+import ClientAccessPanel from '../components/client-control/ClientAccessPanel';
+import ClientBillingPanel from '../components/client-control/ClientBillingPanel';
+import ClientDocumentsPanel from '../components/client-control/ClientDocumentsPanel';
+import ClientActivityPanel from '../components/client-control/ClientActivityPanel';
 
 const BOARDS = ['CBSE', 'ICSE', 'IB', 'IB / Cambridge', 'Cambridge', 'State Board'];
-const DOMAIN_STATUS = [
-  { id: 'none', label: 'No custom domain' },
-  { id: 'pending_dns', label: 'Pending DNS' },
-  { id: 'verified_ssl', label: 'Verified & SSL' },
-];
 const ROLE_OPTIONS = [
   { id: 'school_admin', label: 'School Admin' },
   { id: 'coordinator', label: 'Coordinator' },
@@ -57,20 +63,208 @@ const EMPTY_NEW = {
   password: '',
   phone: '',
   city: '',
+  category: 'school',
   board: 'CBSE',
   slug: '',
-  theme_key: 'emerald',
+  theme_key: '',
   publish: true,
   brand_name: '',
   tagline: '',
   address: '',
   classes_offered: '',
   school_hours: '',
-  facebook_url: '',
+  social_links: [],
 };
 
-function StatusPill({ active }) {
-  return active ? (
+// Legacy engine layouts (Theme 2/3/4) are skeletons, not portfolio designs.
+const LEGACY_THEME_KEYS = ['emerald', 'crimson', 'royal', 'indigo'];
+const isPortfolioDesign = (t) => !LEGACY_THEME_KEYS.includes(String(t?.key || '').toLowerCase());
+
+// One business category per client — used by the list filter and module scoping.
+const CATS = () =>
+  catalogSnapshot().map((c) => ({ id: c.key, label: c.label, hint: c.short || '' }));
+const rowCategory = (r) =>
+  String(r?.category || r?.business_category || r?.website?.category || 'school').toLowerCase();
+const rowCategoryLabel = (r) =>
+  CATS().find((c) => c.id === rowCategory(r))?.label || rowCategory(r);
+
+// Networks available in the add/remove social editor (icon-free, label driven).
+const SOCIAL_NETWORKS = [
+  { id: 'facebook', label: 'Facebook', ph: 'https://facebook.com/yourpage' },
+  { id: 'instagram', label: 'Instagram', ph: 'https://instagram.com/yourpage' },
+  { id: 'linkedin', label: 'LinkedIn', ph: 'https://linkedin.com/company/yourfirm' },
+  { id: 'twitter', label: 'Twitter / X', ph: 'https://x.com/yourhandle' },
+  { id: 'youtube', label: 'YouTube', ph: 'https://youtube.com/@yourchannel' },
+  { id: 'whatsapp', label: 'WhatsApp', ph: 'https://wa.me/919811004401' },
+  { id: 'threads', label: 'Threads', ph: 'https://threads.net/@yourhandle' },
+  { id: 'telegram', label: 'Telegram', ph: 'https://t.me/yourchannel' },
+];
+
+// Per-category wording for the New Client form (no role/branch hardcoding).
+const NEW_CATEGORY_LABELS = {
+  school: {
+    title: 'New Client School',
+    subtitle: 'School, owner login and live website — one step.',
+    name: 'School Name *',
+    namePh: 'Delhi Public School',
+    owner: 'Owner / Principal *',
+    ownerPh: 'Dr. Meera Sharma',
+    emailPh: 'owner@school.edu.in',
+    classes: 'Classes Offered',
+    classesPh: 'Playway to Class 8',
+    hours: 'School Hours',
+    hoursPh: 'Monday–Saturday, 9:00 AM – 4:00 PM',
+    address: 'Campus Address',
+    edu: true,
+  },
+  coaching: {
+    title: 'New Client Institute',
+    subtitle: 'Institute, owner login and live website — one step.',
+    name: 'Institute Name *',
+    namePh: 'Aakash Prime Academy',
+    owner: 'Owner / Director *',
+    ownerPh: 'Prof. Rajeev Menon',
+    emailPh: 'owner@institute.edu.in',
+    classes: 'Courses / Batches',
+    classesPh: 'JEE · NEET · Foundation',
+    hours: 'Batch Hours',
+    hoursPh: 'Monday–Saturday, 7:00 AM – 9:00 PM',
+    address: 'Centre Address',
+    edu: true,
+  },
+  university: {
+    title: 'New Client University',
+    subtitle: 'University, owner login and live website — one step.',
+    name: 'University Name *',
+    namePh: 'Northfield University',
+    owner: 'Owner / Registrar *',
+    ownerPh: 'Prof. Meera Krishnan',
+    emailPh: 'registrar@university.edu',
+    classes: 'Programmes',
+    classesPh: 'B.Tech · MBA · B.Sc',
+    hours: 'Office Hours',
+    hoursPh: 'Monday–Friday, 9:00 AM – 5:00 PM',
+    address: 'Campus Address',
+    edu: true,
+  },
+  digital_marketing: {
+    title: 'New Client Agency',
+    subtitle: 'Agency, owner login and live website — one step.',
+    name: 'Agency Name *',
+    namePh: 'Pixel & Pulse Media',
+    owner: 'Owner / Founder *',
+    ownerPh: 'Ishaan Kapoor',
+    emailPh: 'founder@agency.com',
+    classes: 'Services',
+    classesPh: 'SEO · Paid Ads · Branding',
+    hours: 'Working Hours',
+    hoursPh: 'Monday–Friday, 10:00 AM – 7:00 PM',
+    address: 'Office Address',
+    edu: false,
+  },
+  real_estate: {
+    title: 'New Client Agency',
+    subtitle: 'Property firm, owner login and live website — one step.',
+    name: 'Firm Name *',
+    namePh: 'Skyline Realty Partners',
+    owner: 'Owner / Partner *',
+    ownerPh: 'Vikram Sethi',
+    emailPh: 'partner@realty.com',
+    classes: 'Services',
+    classesPh: 'Residential · Commercial · Advisory',
+    hours: 'Working Hours',
+    hoursPh: 'Monday–Saturday, 10:00 AM – 7:00 PM',
+    address: 'Office Address',
+    edu: false,
+  },
+  pharmacy: {
+    title: 'New Client Pharmacy',
+    subtitle: 'Store, owner login and live website — one step.',
+    name: 'Store Name *',
+    namePh: 'Carewell Pharmacy',
+    owner: 'Owner / Pharmacist *',
+    ownerPh: 'Dr. Nisha Verma',
+    emailPh: 'owner@pharmacy.com',
+    classes: 'Services',
+    classesPh: 'Refills · Home delivery · OTC',
+    hours: 'Store Hours',
+    hoursPh: 'Monday–Sunday, 8:00 AM – 10:00 PM',
+    address: 'Store Address',
+    edu: false,
+  },
+  pathology: {
+    title: 'New Client Lab',
+    subtitle: 'Diagnostic lab, owner login and live website — one step.',
+    name: 'Lab Name *',
+    namePh: 'AccuLab Diagnostics',
+    owner: 'Owner / Lab Director *',
+    ownerPh: 'Dr. Arjun Nair',
+    emailPh: 'director@lab.com',
+    classes: 'Tests / Packages',
+    classesPh: 'CBC · Lipid · Full body',
+    hours: 'Lab Hours',
+    hoursPh: 'Monday–Saturday, 7:00 AM – 8:00 PM',
+    address: 'Lab Address',
+    edu: false,
+  },
+  tax: {
+    title: 'New Client Firm',
+    subtitle: 'Tax firm, owner login and live website — one step.',
+    name: 'Firm Name *',
+    namePh: 'Ledger & Co. CPA',
+    owner: 'Owner / Managing Partner *',
+    ownerPh: 'Sarah Whitfield, CPA',
+    emailPh: 'partner@taxfirm.com',
+    classes: 'Services',
+    classesPh: 'US tax · ITR · Bookkeeping',
+    hours: 'Working Hours',
+    hoursPh: 'Monday–Friday, 9:00 AM – 6:00 PM',
+    address: 'Office Address',
+    edu: false,
+  },
+  gym: {
+    title: 'New Client Gym',
+    subtitle: 'Gym, owner login and live website — one step.',
+    name: 'Gym Name *',
+    namePh: 'Iron House Fitness',
+    owner: 'Owner / Head Coach *',
+    ownerPh: 'Karan Malhotra',
+    emailPh: 'owner@gym.com',
+    classes: 'Programmes',
+    classesPh: 'Strength · HIIT · Personal training',
+    hours: 'Gym Hours',
+    hoursPh: 'Monday–Sunday, 5:00 AM – 11:00 PM',
+    address: 'Studio Address',
+    edu: false,
+  },
+  hospital: {
+    title: 'New Client Hospital',
+    subtitle: 'Hospital / clinic, owner login and live website — one step.',
+    name: 'Hospital / Clinic Name *',
+    namePh: 'Carepoint Multispeciality',
+    owner: 'Owner / Medical Director *',
+    ownerPh: 'Dr. Ritu Sharma',
+    emailPh: 'director@hospital.com',
+    classes: 'Departments',
+    classesPh: 'Cardiology · Ortho · Paediatrics',
+    hours: 'OPD Hours',
+    hoursPh: 'Monday–Saturday, 8:00 AM – 8:00 PM',
+    address: 'Hospital Address',
+    edu: false,
+  },
+};
+
+// 'https://WWW.School.edu.in/about' -> 'school.edu.in' (same rule as the backend).
+function normalizeDomainInput(raw) {
+  let value = String(raw || '').trim().toLowerCase();
+  if (!value) return '';
+  value = value.replace(/^https?:\/\//, '').split('/')[0].split('?')[0].split('#')[0];
+  value = value.split(':')[0].replace(/\.$/, '');
+  if (value.startsWith('www.')) value = value.slice(4);
+  return value;
+}
+
+function StatusPill({ active }) {  return active ? (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
       <CheckCircle2 className="w-3 h-3" /> Active
     </span>
@@ -93,6 +287,7 @@ function DebouncedThemePreview({ src, title, height }) {
 
 export default function AdminClientsPage() {
   const { school } = useAuth();
+  useCatalog();
   const [params, setParams] = useSearchParams();
   const [tab, setTab] = useState(params.get('tab') === 'modules' ? 'modules' : 'clients');
 
@@ -105,6 +300,7 @@ export default function AdminClientsPage() {
   const [rejectNote, setRejectNote] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(null);
   const [pane, setPane] = useState('profile');
   const [siteMode, setSiteMode] = useState('ai');
@@ -112,18 +308,27 @@ export default function AdminClientsPage() {
   const [profile, setProfile] = useState({});
   const [site, setSite] = useState({});
   const [dnsCheck, setDnsCheck] = useState(null);
+  const [dnsInfo, setDnsInfo] = useState(null);
   const [featDraft, setFeatDraft] = useState([]);
   const [applyAllClients, setApplyAllClients] = useState(false);
   const [featAllKeys, setFeatAllKeys] = useState([]);
 
   const [newOpen, setNewOpen] = useState(false);
   const [newForm, setNewForm] = useState(EMPTY_NEW);
+  const [newAllThemes, setNewAllThemes] = useState(false);
   const [credentials, setCredentials] = useState(null);
 
   const [userForm, setUserForm] = useState(null);
   const [editUser, setEditUser] = useState(null);
   const [themes, setThemes] = useState([]);
   const [showInactiveThemes, setShowInactiveThemes] = useState(false);
+  // '' = the client's own business category, 'all' = every portfolio design.
+  const [themeScope, setThemeScope] = useState('');
+  // Design Portfolio picker: category chosen in the dropdown (themes + preview
+  // switch instantly, before saving).
+  const [portfolioCat, setPortfolioCat] = useState('');
+  // Short-lived token so draft (unpublished) clients can preview every design.
+  const [previewToken, setPreviewToken] = useState('');
   const [creds, setCreds] = useState({ email: '', password: '', principal_name: '' });
   const [hosting, setHosting] = useState({ root_domain: 'selectionaim.com', scheme: 'https' });
 
@@ -199,6 +404,100 @@ export default function AdminClientsPage() {
 
   const selected = useMemo(() => rows.find((r) => r.id === selectedId) || null, [rows, selectedId]);
 
+  // Category chip = show only that category's clients (and select the first one).
+  useEffect(() => {
+    if (categoryFilter === 'all') return;
+    const inFilter = rows.filter((r) => rowCategory(r) === categoryFilter);
+    if (!inFilter.length) return;
+    if (selected && rowCategory(selected) === categoryFilter) return;
+    setSelectedId(inFilter[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [categoryFilter, rows]);
+
+  // Client's own business category → only that category's themes are offered in
+  // Advanced, with the theme chosen at client creation already applied.
+  const clientCategory = rowCategory(selected);
+  // Sidebar modules are category-scoped: a gym never sees "Admissions / Notices".
+  const clientModules = useMemo(
+    () => categoryModules(clientCategory, modules),
+    [clientCategory, modules]
+  );
+  const themeCategory = themeScope === 'all' ? 'all' : themeScope || clientCategory;
+  const clientThemes = useMemo(() => {
+    if (!themes.length) return themes;
+    if (themeCategory === 'all') {
+      return themes.filter((t) => isPortfolioDesign(t) || t.key === site.theme_color);
+    }
+    const scoped = themes.filter(
+      (t) => String(t.category || 'school') === themeCategory && (isPortfolioDesign(t) || t.key === site.theme_color)
+    );
+    const list = scoped;
+    // Keep the already-applied theme visible even if it lives in another category.
+    const current = themes.find((t) => t.key === site.theme_color);
+    return current && !list.some((t) => t.key === current.key) ? [...list, current] : list;
+  }, [themes, themeCategory, site.theme_color]);
+  const clientCategoryLabel =
+    CATS().find((c) => c.id === clientCategory)?.label || clientCategory;
+  const themeCategoryLabel =
+    themeCategory === 'all'
+      ? 'All categories'
+      : CATS().find((c) => c.id === themeCategory)?.label || clientCategory;
+  // Preview URL for any design: always the client's own data, never the landing page.
+  const themePreviewBase = site.slug
+    ? siteHref(selected?.category || selected?.business_category || clientCategory, site.slug)
+    : '';
+  const themePreviewUrl = (key) => {
+    if (!themePreviewBase) return `/theme-preview/${encodeURIComponent(key)}`;
+    const q = new URLSearchParams({ preview_theme: key, own: '1' });
+    if (previewToken) q.set('preview_token', previewToken);
+    return `${themePreviewBase}?${q.toString()}`;
+  };
+  // Design Portfolio picker: every shipped design, grouped by business category.
+  const portfolioThemeGroups = useMemo(() => {
+    const order = CATS().map((c) => c.id);
+    const applied = site.portfolio_theme || site.theme_color;
+    const groups = new Map();
+    for (const t of themes) {
+      if (!isPortfolioDesign(t) && t.key !== applied) continue;
+      const cat = String(t.category || 'school');
+      if (!groups.has(cat)) groups.set(cat, []);
+      groups.get(cat).push(t);
+    }
+    return [...groups.entries()]
+      .sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))
+      .map(([key, list]) => ({
+        key,
+        label: CATS().find((c) => c.id === key)?.label || key,
+        themes: list,
+      }));
+  }, [themes, site.portfolio_theme, site.theme_color]);
+
+  // Category currently driving the Design Portfolio picker. Defaults to the
+  // category of the design already chosen for this client.
+  const portfolioActiveCat =
+    portfolioCat ||
+    String(
+      themes.find((t) => t.key === (site.portfolio_theme || site.theme_color))?.category || clientCategory || 'school'
+    );
+  const portfolioThemes = useMemo(() => {
+    const group = portfolioThemeGroups.find((g) => g.key === portfolioActiveCat);
+    return group ? group.themes : [];
+  }, [portfolioThemeGroups, portfolioActiveCat]);
+  const portfolioPreviewKey = site.portfolio_theme || site.theme_color;
+  const pickPortfolioCategory = (cat) => {
+    setPortfolioCat(cat);
+    const first = portfolioThemeGroups.find((g) => g.key === cat)?.themes?.[0];
+    // Selecting a category switches the design + preview immediately — Save
+    // only persists it to the landing page portfolio.
+    if (first) setSite((s) => ({ ...s, portfolio_theme: first.key }));
+  };
+  const pickPortfolioTheme = (key) => {
+    const row = themes.find((t) => t.key === key);
+    if (row && row.category) setPortfolioCat(String(row.category));
+    setSite((s) => ({ ...s, portfolio_theme: key }));
+  };
+  const profileCopy = siteCopy(profile.category || clientCategory);
+
   useEffect(() => {
     if (!selected) return;
     setProfile({
@@ -207,10 +506,19 @@ export default function AdminClientsPage() {
       email: selected.email || '',
       phone: selected.phone || '',
       city: selected.city || '',
-      board: selected.board || 'CBSE',
+      board:
+        selected.board ||
+        (['school', 'coaching', 'university'].includes(
+          String(selected.category || selected.business_category || 'school').toLowerCase()
+        )
+          ? 'CBSE'
+          : ''),
       affiliation_no: selected.affiliation_no || '',
       school_code: selected.school_code || '',
       category: selected.category || selected.business_category || 'school',
+      social_links: Object.entries(selected.website?.social || {})
+        .filter(([, url]) => String(url || '').trim())
+        .map(([network, url]) => ({ network, url })),
     });
     const w = selected.website || {};
     setSite({
@@ -221,7 +529,7 @@ export default function AdminClientsPage() {
       theme_color: w.theme_color || w.requested_theme || 'royal',
       dns_record_type: w.dns_record_type || 'CNAME',
       dns_host: w.dns_host || 'www',
-      dns_target: w.dns_target || 'schools.eduvault.in',
+      dns_target: w.dns_target || w.dns_instructions?.target || '',
       dns_verified_at: w.dns_verified_at || null,
       gallery_photo_limit: Number(w.gallery_photo_limit) || 50,
       gallery_video_limit: Number(w.gallery_video_limit) || 50,
@@ -229,16 +537,48 @@ export default function AdminClientsPage() {
       portfolio_theme: w.portfolio_theme || w.theme_color || 'royal',
     });
     setDnsCheck(w.dns_last_check && w.dns_last_check.checked_at ? w.dns_last_check : null);
+    setDnsInfo(w.dns_instructions || null);
+    // Only this category's modules are meaningful for the client's sidebar.
     setFeatDraft([...(selected.enabled_keys || [])]);
     setApplyAllClients(false);
     setFeatAllKeys([]);
     setCreds({ email: selected.email || '', password: '', principal_name: selected.principal_name || '' });
+    setThemeScope('');
     setSiteMode(selected.website?.is_published ? 'pages' : 'ai');
-  }, [selectedId, selected]);
+    // Only reset the editor when a DIFFERENT client is selected — not on every
+    // in-place patch (applying a theme must keep the Advanced pane open).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
+
+  // Keep the Advanced theme strip in sync when the backend realigns the theme
+  // (e.g. after a category change) without resetting the open pane.
+  useEffect(() => {
+    const w = selected?.website || {};
+    if (!w.theme_color) return;
+    setSite((s) => (s.theme_color === w.theme_color ? s : { ...s, theme_color: w.theme_color }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.website?.theme_color]);
+
+  // Draft clients are not public yet — a short-lived token lets every design
+  // preview open inside Client Control without exposing the site.
+  useEffect(() => {
+    setPreviewToken('');
+    if (!selected?.id) return undefined;
+    let alive = true;
+    apiFetch(`/website/admin/clients/${selected.id}/ai-builder/preview-token`)
+      .then((res) => {
+        if (alive) setPreviewToken(res?.token || '');
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [selected?.id]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
+      if (categoryFilter !== 'all' && rowCategory(r) !== categoryFilter) return false;
       if (statusFilter === 'active' && (r.status || 'active') !== 'active') return false;
       if (statusFilter === 'suspended' && (r.status || 'active') === 'active') return false;
       if (!q) return true;
@@ -249,7 +589,25 @@ export default function AdminClientsPage() {
         (r.website?.slug || '').toLowerCase().includes(q)
       );
     });
-  }, [rows, search, statusFilter]);
+  }, [rows, search, statusFilter, categoryFilter]);
+
+  // Category chips: only categories that actually have clients, with counts.
+  const categoryCounts = useMemo(() => {
+    const counts = {};
+    rows.forEach((r) => {
+      const key = rowCategory(r);
+      counts[key] = (counts[key] || 0) + 1;
+    });
+    return counts;
+  }, [rows]);
+  const categoryOptions = useMemo(
+    () => CATS().filter((c) => categoryCounts[c.id]).concat(
+      Object.keys(categoryCounts)
+        .filter((id) => !CATS().some((c) => c.id === id))
+        .map((id) => ({ id, label: id }))
+    ),
+    [categoryCounts]
+  );
 
   const kpi = useMemo(
     () => ({
@@ -399,12 +757,17 @@ export default function AdminClientsPage() {
         method: 'PUT',
         body: JSON.stringify({ theme_color: themeKey }),
       });
+      const appliedCategory = String(res.theme_category || '').toLowerCase();
+      const crossedIndustry = Boolean(appliedCategory) && appliedCategory !== clientCategory;
       setSite((s) => ({
         ...s,
         theme_color: res.theme_color,
         theme_label: res.theme_label,
         theme_swatch: res.theme_swatch,
         theme_accent: res.theme_accent,
+        portfolio_theme: res.portfolio_theme || s.portfolio_theme,
+        // Cross-industry designs drop the old uploads so the new stock set shows.
+        theme_images: crossedIndustry ? {} : s.theme_images,
       }));
       patchSelected({
         website: {
@@ -416,9 +779,15 @@ export default function AdminClientsPage() {
           theme_swatch: res.theme_swatch,
           theme_accent: res.theme_accent,
           requested_theme: res.theme_color,
+          portfolio_theme: res.portfolio_theme || (selected.website || {}).portfolio_theme,
+          theme_images: crossedIndustry ? {} : (selected.website || {}).theme_images,
         },
       });
-      toast.success(`Theme applied: ${res.theme_label || themeKey}`);
+      toast.success(
+        crossedIndustry
+          ? `Theme applied live: ${res.theme_label || themeKey} (${appliedCategory} imagery loaded)`
+          : `Theme applied live: ${res.theme_label || themeKey}`
+      );
     } catch (err) {
       toast.error(err.message || 'Could not apply theme');
     } finally {
@@ -517,20 +886,56 @@ export default function AdminClientsPage() {
     }
   }
 
-  async function saveDns() {
+  async function removeDomain() {
     if (!selected) return;
     setBusy('dns');
     try {
       const res = await apiFetch(`/website/admin/clients/${selected.id}/dns`, {
         method: 'PUT',
+        body: JSON.stringify({ custom_domain: '' }),
+      });
+      setSite((s) => ({ ...s, custom_domain: '', domain_status: 'none' }));
+      setDnsCheck(null);
+      if (res.dns) setDnsInfo(res.dns);
+      patchSelected({
+        website: { ...(selected.website || {}), ...res, dns_last_check: {} },
+      });
+      toast.success('Custom domain removed');
+    } catch (err) {
+      toast.error(err.message || 'Could not remove domain');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function syncAllMappings() {
+    setBusy('sync');
+    try {
+      const res = await apiFetch('/website/admin/domain-mappings/reconcile', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      toast.success(`Hosting synced — ${res.active}/${res.checked} domains active`);
+      await load(false);
+      if (res.hosting?.enabled === false && res.hosting?.problem) toast.info(res.hosting.problem);
+    } catch (err) {
+      toast.error(err.message || 'Could not sync domain mappings');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function saveDns() {    if (!selected) return;
+    setBusy('dns');
+    try {
+      const res = await apiFetch(`/website/admin/clients/${selected.id}/dns`, {
+        method: 'PUT',
         body: JSON.stringify({
-          custom_domain: site.custom_domain,
-          dns_record_type: site.dns_record_type,
-          dns_host: site.dns_host,
-          dns_target: site.dns_target,
+          custom_domain: normalizeDomainInput(site.custom_domain),
         }),
       });
-      setSite((s) => ({ ...s, domain_status: res.domain_status }));
+      setSite((s) => ({ ...s, custom_domain: res.custom_domain, domain_status: res.domain_status }));
+      if (res.dns) setDnsInfo(res.dns);
       patchSelected({
         website: {
           ...(selected.website || {}),
@@ -538,7 +943,6 @@ export default function AdminClientsPage() {
           dns_last_check: res.custom_domain ? selected.website?.dns_last_check || {} : {},
         },
       });
-      if (!res.custom_domain) setDnsCheck(null);
       toast.success(res.message || 'DNS configuration saved');
     } catch (err) {
       toast.error(err.message || 'Could not save DNS');
@@ -555,11 +959,24 @@ export default function AdminClientsPage() {
     }
     setBusy('verify');
     try {
+      // Re-check always verifies what is in the box — save the typed domain first
+      // when it differs from what the server last stored.
+      const typed = normalizeDomainInput(site.custom_domain);
+      const stored = normalizeDomainInput(selected.website?.custom_domain || '');
+      if (typed && typed !== stored) {
+        const saved = await apiFetch(`/website/admin/clients/${selected.id}/dns`, {
+          method: 'PUT',
+          body: JSON.stringify({ custom_domain: typed }),
+        });
+        if (saved.dns) setDnsInfo(saved.dns);
+        setSite((s) => ({ ...s, custom_domain: saved.custom_domain, domain_status: saved.domain_status }));
+      }
       const res = await apiFetch(`/website/admin/clients/${selected.id}/dns/verify`, {
         method: 'POST',
         body: JSON.stringify({}),
       });
       setDnsCheck(res);
+      if (res.dns) setDnsInfo(res.dns);
       setSite((s) => ({ ...s, domain_status: res.domain_status, dns_verified_at: res.ok ? res.checked_at : null }));
       patchSelected({
         website: {
@@ -581,17 +998,23 @@ export default function AdminClientsPage() {
   async function saveFeatures() {
     if (!selected) return;
     setBusy('features');
+    // Never ship another category's modules (school Admissions on a gym, etc.).
+    const scopedKeys = featDraft.filter((k) => clientModules.some((m) => m.module_key === k));
     try {
       const res = await apiFetch(`/features/admin/schools/${selected.id}`, {
         method: 'PUT',
-        body: JSON.stringify({ enabled_keys: featDraft }),
+        body: JSON.stringify({ enabled_keys: scopedKeys }),
       });
-      patchSelected({ enabled_keys: [...featDraft] });
+      patchSelected({ enabled_keys: [...scopedKeys] });
 
       if (applyAllClients) {
         const bulk = await apiFetch('/features/admin/schools-apply-all', {
           method: 'POST',
-          body: JSON.stringify({ enabled_keys: featDraft }),
+          body: JSON.stringify({
+            enabled_keys: scopedKeys,
+            category: clientCategory,
+            scope_keys: clientModules.map((m) => m.module_key),
+          }),
         });
         toast.success(bulk.message || 'Applied to all clients');
         setApplyAllClients(false);
@@ -601,23 +1024,24 @@ export default function AdminClientsPage() {
       }
 
       // Per-feature "All clients" ticks: push only those modules to every client.
-      const bulkKeys = featAllKeys.filter((k) => modules.some((m) => m.module_key === k));
+      const bulkKeys = featAllKeys.filter((k) => clientModules.some((m) => m.module_key === k));
       if (bulkKeys.length) {
+        const sameCategoryIds = rows.filter((r) => rowCategory(r) === clientCategory).map((r) => r.id);
         for (const key of bulkKeys) {
-          const mod = modules.find((m) => m.module_key === key);
+          const mod = clientModules.find((m) => m.module_key === key) || modules.find((m) => m.module_key === key);
           if (!mod) continue;
           await apiFetch(`/features/admin/modules/${mod.id}/assign`, {
             method: 'POST',
             body: JSON.stringify({
-              scope: 'all',
-              school_ids: [],
-              enabled: featDraft.includes(key),
+              scope: 'selected',
+              school_ids: sameCategoryIds,
+              enabled: scopedKeys.includes(key),
               set_default: false,
             }),
           });
         }
         toast.success(
-          `${bulkKeys.length} feature(s) ${bulkKeys.length > 1 ? 'applied' : 'applied'} to all clients`
+          `${bulkKeys.length} feature(s) applied to all ${clientCategoryLabel} clients`
         );
         setFeatAllKeys([]);
         await load();
@@ -732,6 +1156,15 @@ export default function AdminClientsPage() {
     }
   }
 
+  function openNewClient() {
+    const first = themes.find(
+      (t) => String(t.category || 'school') === 'school' && isPortfolioDesign(t) && t.is_active !== false
+    );
+    setNewAllThemes(false);
+    setNewForm({ ...EMPTY_NEW, ...(first ? { theme_key: first.key } : {}) });
+    setNewOpen(true);
+  }
+
   async function createClient(e) {
     e.preventDefault();
     setBusy('create');
@@ -769,13 +1202,93 @@ export default function AdminClientsPage() {
     site.root_domain || selected?.website?.root_domain || hosting.root_domain || 'selectionaim.com';
   const domainVerified =
     (site.domain_status ?? selected?.website?.domain_status ?? 'none') === 'verified_ssl';
+  const domainStatusKey = site.domain_status ?? selected?.website?.domain_status ?? 'none';
+  const DOMAIN_BADGES = {
+    none: ['No domain', 'bg-gray-100 text-gray-500 border-gray-200'],
+    pending_dns: ['Pending verification', 'bg-amber-50 text-amber-700 border-amber-200'],
+    misconfigured: ['Misconfigured', 'bg-rose-50 text-rose-700 border-rose-200'],
+    verified_ssl: ['Valid configuration', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
+  };
+  const [domainLabel, domainBadgeCls] = DOMAIN_BADGES[domainStatusKey] || DOMAIN_BADGES.none;
+  const siteSavedDomain = Boolean(selected?.website?.custom_domain);
+  // Records are derived from the domain currently in the box, so they appear the
+  // moment a valid domain is typed — no "save first, records later" dead end.
+  const dnsRecords = useMemo(() => {
+    const raw = String(site.custom_domain || customDomain || '').trim().toLowerCase();
+    let host = raw.replace(/^https?:\/\//, '').split('/')[0].split('?')[0].trim().replace(/\.$/, '');
+    if (host.startsWith('www.')) host = host.slice(4);
+    if (!host || !host.includes('.')) return [];
+    const target = dnsInfo?.target || `cname.${rootDomain}`;
+    const apexes = (dnsInfo?.apex_ips || []).slice(0, 4);
+    // Fresh clients have no token yet — the TXT row appears once the domain is added.
+    const token = siteSavedDomain ? dnsInfo?.verification_txt_value || '' : '';
+    const rows = apexes.length
+      ? apexes.map((ip) => ({ key: 'apex', type: 'A', host: '@', value: ip }))
+      : [{ key: 'apex', type: 'ALIAS', host: '@', value: target }];
+    rows.push({ key: 'www', type: 'CNAME', host: 'www', value: target });
+    if (token) rows.push({ key: 'ownership', type: 'TXT', host: `_smartweb.${host}`, value: token });
+    return rows;
+  }, [site.custom_domain, customDomain, dnsInfo, rootDomain]);
+  const checkByKey = useMemo(() => {
+    const map = {};
+    for (const c of dnsCheck?.checks || []) map[c.key] = c;
+    return map;
+  }, [dnsCheck]);
+  const recordCopyText = dnsRecords
+    .map((r) => `${r.type}\t${r.host}\t${r.value}`)
+    .join('\n');
+  // Every address this site answers on, in one table (Vercel "Domains" pattern).
+  const domainRows = useMemo(() => {
+    const typed = normalizeDomainInput(site.custom_domain || '');
+    const stored = normalizeDomainInput(selected?.website?.custom_domain || '');
+    const custom = typed || stored;
+    const root = rootDomain;
+    return [
+      {
+        key: 'custom',
+        domain: custom,
+        type: 'Custom domain',
+        status: custom ? domainLabel : 'Not connected',
+        badge: custom ? domainBadgeCls : DOMAIN_BADGES.none[1],
+        url: domainVerified && custom ? `${scheme}://${custom}` : '',
+        placeholder: 'Add the domain the client owns',
+      },
+      {
+        key: 'subdomain',
+        domain: siteSlug ? `${siteSlug}.${root}` : '',
+        type: 'Free subdomain',
+        status: sitePublished ? 'Live' : 'Draft',
+        badge: sitePublished
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          : 'bg-amber-50 text-amber-700 border-amber-200',
+        url: siteSlug ? `${scheme}://${siteSlug}.${root}` : '',
+        placeholder: 'Set a slug first',
+      },
+      {
+        key: 'path',
+        domain: siteSlug ? `/${sitePrefix(selected?.category)}/${siteSlug}` : '',
+        type: 'Website path',
+        status: 'Always on',
+        badge: 'bg-gray-100 text-gray-600 border-gray-200',
+        url: siteSlug ? siteHref(selected?.website?.category || selected?.category, siteSlug) : '',
+        placeholder: 'Set a slug first',
+      },
+    ];
+  }, [
+    site.custom_domain, siteSlug, sitePublished, rootDomain, scheme,
+    domainLabel, domainBadgeCls, domainVerified, selected?.website?.custom_domain, selected?.category,
+  ]);
   const customUrl = customDomain ? `${scheme}://${customDomain}` : '';
   const subdomainUrl = siteSlug ? `${scheme}://${siteSlug}.${rootDomain}` : '';
-  const slugUrl = siteSlug ? `/school/${siteSlug}` : '';
+  const slugUrl = siteSlug ? siteHref(selected?.website?.category || selected?.category, siteSlug) : '';
   // Open priority: custom domain → free subdomain → /school/slug path.
   // A custom domain that is still pending DNS falls back to the next working link.
+  const baseOpenUrl = domainVerified && customUrl ? customUrl : subdomainUrl || slugUrl;
+  // Draft sites are token-gated: append the short-lived preview token.
   const openSiteUrl =
-    domainVerified && customUrl ? customUrl : subdomainUrl || slugUrl;
+    !sitePublished && previewToken && baseOpenUrl
+      ? `${baseOpenUrl}${baseOpenUrl.includes('?') ? '&' : '?'}preview_token=${previewToken}`
+      : baseOpenUrl;
   const liveUrl = openSiteUrl;
   const domainTargets = [
     {
@@ -792,7 +1305,7 @@ export default function AdminClientsPage() {
     },
     {
       id: 'slug',
-      label: 'Website path (/school/slug)',
+      label: `Website path (/${sitePrefix(selected?.website?.category || selected?.category)}/slug)`,
       url: slugUrl,
       active: !(domainVerified && customUrl) && !subdomainUrl && Boolean(slugUrl),
     },
@@ -800,11 +1313,37 @@ export default function AdminClientsPage() {
 
   // Live draft preview for the New Client modal: renders the chosen theme with
   // the data typed in, against any existing school slug as a render host.
-  const previewHostSlug =
-    siteSlug || rows.find((r) => r.website?.slug)?.website?.slug || 'delhi-public-international-academy';
-  const newPreviewUrl = (() => {
+  const newCategory = newForm.category || 'school';
+  const catMeta = NEW_CATEGORY_LABELS[newCategory] || NEW_CATEGORY_LABELS.school;
+  // Category-wise theme list: every design shipped for the selected category,
+  // exactly as it appears in the public Business Design Portfolio.
+  const newThemeOptions = (() => {
+    const usable = themes.filter((t) => isPortfolioDesign(t) || t.key === newForm.theme_key);
+    const list = newAllThemes
+      ? usable
+      : usable.filter((t) => String(t.category || 'school') === newCategory);
+    const scoped = list.length ? list : newAllThemes ? usable : [];
+    return [...scoped].sort((a, b) => Number(b.is_active !== false) - Number(a.is_active !== false));
+  })();
+
+  function pickNewCategory(id) {
+    const first =
+      themes.find((t) => String(t.category || 'school') === id && t.is_active !== false) ||
+      themes.find((t) => String(t.category || 'school') === id);
+    setNewForm((f) => ({
+      ...f,
+      category: id,
+      theme_key: first ? first.key : '',
+      board: ['school', 'coaching', 'university'].includes(id) ? f.board || 'CBSE' : '',
+    }));
+  }
+
+  const previewHostSlug = siteSlug || rows.find((r) => r.website?.slug)?.website?.slug || '';
+  const buildNewPreviewUrl = (themeKey) => {
+    if (!previewHostSlug) return `/theme-preview/${encodeURIComponent(themeKey || '')}`;
     const p = new URLSearchParams();
-    p.set('preview_theme', newForm.theme_key || 'emerald');
+    if (themeKey) p.set('preview_theme', themeKey);
+    p.set('pv_cat', newCategory);
     if ((newForm.school_name || '').trim()) p.set('pv_name', newForm.school_name.trim());
     if ((newForm.brand_name || '').trim()) p.set('pv_name', newForm.brand_name.trim());
     if ((newForm.city || '').trim()) p.set('pv_city', newForm.city.trim());
@@ -814,10 +1353,12 @@ export default function AdminClientsPage() {
     if ((newForm.address || '').trim()) p.set('pv_address', newForm.address.trim());
     if ((newForm.classes_offered || '').trim()) p.set('pv_classes', newForm.classes_offered.trim());
     if ((newForm.school_hours || '').trim()) p.set('pv_hours', newForm.school_hours.trim());
-    if ((newForm.facebook_url || '').trim()) p.set('pv_fb', newForm.facebook_url.trim());
+    const firstFacebook = (newForm.social_links || []).find((l) => l.network === 'facebook' && (l.url || '').trim());
+    if (firstFacebook) p.set('pv_fb', firstFacebook.url.trim());
     if ((newForm.tagline || '').trim()) p.set('pv_tagline', newForm.tagline.trim());
-    return `/school/${previewHostSlug}?${p.toString()}`;
-  })();
+    return `${siteHref(newCategory, previewHostSlug)}?${p.toString()}`;
+  };
+  const newPreviewUrl = buildNewPreviewUrl(newForm.theme_key || '');
 
   return (
     <div className="px-4 py-3 max-w-[1440px] mx-auto space-y-3">
@@ -863,10 +1404,7 @@ export default function AdminClientsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setNewForm(EMPTY_NEW);
-                  setNewOpen(true);
-                }}
+                onClick={openNewClient}
                 className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-[#1D2B4F] hover:bg-[#2a3d6e] text-white text-[11px] font-semibold"
               >
                 <Plus className="w-3.5 h-3.5" /> New Client
@@ -1008,6 +1546,21 @@ export default function AdminClientsPage() {
                   </button>
                 ))}
               </div>
+              {/* Business-category filter — selecting a category narrows the
+                  client list to that vertical and opens its first client. */}
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="w-full px-2.5 py-1.5 text-[10px] font-semibold rounded-lg border border-orange-200/80 bg-white text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
+                title="Filter clients by business category"
+              >
+                <option value="all">All categories ({rows.length})</option>
+                {categoryOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label} ({categoryCounts[c.id]})
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="max-h-[calc(100vh-150px)] overflow-y-auto divide-y divide-orange-50">
@@ -1035,7 +1588,7 @@ export default function AdminClientsPage() {
                       <div className="min-w-0">
                         <div className="text-[11px] font-bold text-[#1D2B4F] truncate">{r.school_name}</div>
                         <div className="text-[10px] text-gray-500 truncate">
-                          {r.board} · {r.city || 'India'}
+                          {rowCategoryLabel(r)} · {r.city || 'India'}
                         </div>
                       </div>
                       <span
@@ -1133,42 +1686,65 @@ export default function AdminClientsPage() {
                   </div>
                 </div>
 
-                <div className="flex gap-0.5 overflow-x-auto">
-                  {[
-                    { id: 'profile', label: 'Profile', icon: Building2 },
-                    { id: 'login', label: 'Login', icon: KeyRound },
-                    { id: 'website', label: 'Website', icon: Palette },
-                    { id: 'domain', label: 'Domain', icon: Globe },
-                    { id: 'features', label: 'Features', icon: Blocks },
-                    { id: 'users', label: 'Users', icon: Users },
-                  ].map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setPane(p.id)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold whitespace-nowrap transition ${
-                        pane === p.id
-                          ? 'bg-[#1D2B4F] text-white'
-                          : 'text-gray-500 hover:bg-[#FFF7ED] hover:text-[#1D2B4F]'
-                      }`}
-                    >
-                      <p.icon className="w-3 h-3" /> {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                {/* Client Control: 10 grouped sections, vertical rail on desktop. */}
+                <div className="flex flex-col lg:flex-row gap-3">
+                  <nav className="flex lg:flex-col gap-0.5 overflow-x-auto lg:overflow-visible lg:w-44 shrink-0">
+                    {[
+                      { id: 'overview', label: 'Overview', icon: Activity },
+                      { id: 'profile', label: 'Identity & Login', icon: Building2 },
+                      { id: 'website', label: 'Website & Theme', icon: Palette },
+                      { id: 'domain', label: 'Domain', icon: Globe },
+                      { id: 'features', label: 'Modules', icon: Blocks },
+                      { id: 'users', label: 'Users & Roles', icon: Users },
+                      { id: 'billing', label: 'Billing & Plan', icon: CreditCard },
+                      { id: 'documents', label: 'Documents', icon: FileText },
+                      { id: 'activity', label: 'Activity', icon: Activity },
+                      { id: 'access', label: 'Access & Permissions', icon: ShieldCheck },
+                    ].map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setPane(p.id)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold whitespace-nowrap lg:w-full lg:text-left transition ${
+                          pane === p.id
+                            ? 'bg-[#1D2B4F] text-white'
+                            : 'text-gray-500 hover:bg-[#FFF7ED] hover:text-[#1D2B4F]'
+                        }`}
+                      >
+                        <p.icon className="w-3 h-3 shrink-0" /> {p.label}
+                      </button>
+                    ))}
+                  </nav>
 
-              <div className="p-3.5">
-                {pane === 'profile' && (
+                  <div className="flex-1 min-w-0">
+                    {pane === 'overview' && (
+                      <ClientOverview schoolId={selected.id} onJump={setPane} />
+                    )}
+                    {pane === 'billing' && <ClientBillingPanel schoolId={selected.id} />}
+                    {pane === 'documents' && <ClientDocumentsPanel schoolId={selected.id} />}
+                    {pane === 'activity' && <ClientActivityPanel schoolId={selected.id} />}
+                    {pane === 'access' && <ClientAccessPanel schoolId={selected.id} />}
+                    {pane === 'features' && <ClientAccessPanel schoolId={selected.id} mode="modules" />}
+                    {pane === 'profile' && (
                   <div className="space-y-3">
+                    <div className="flex items-center justify-between rounded-lg border border-orange-200/70 bg-[#FFFDF9] px-3 py-2">
+                      <span className="text-[11px] font-semibold text-gray-600">Owner login &amp; credentials</span>
+                      <button
+                        type="button"
+                        onClick={() => setPane('login')}
+                        className="text-[11px] font-semibold text-[#B45309] hover:underline"
+                      >
+                        Open login settings →
+                      </button>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {[
-                        ['school_name', 'School Name'],
-                        ['principal_name', 'Owner / Principal'],
+                        ['school_name', profileCopy.entityField],
+                        ['principal_name', `Owner / ${profileCopy.leader}`],
                         ['phone', 'Phone'],
                         ['city', 'City'],
-                        ['affiliation_no', 'Affiliation No.'],
-                        ['school_code', 'School Code'],
+                        ['affiliation_no', profileCopy.edu ? 'Affiliation No.' : 'Certifications / licences'],
+                        ...(profileCopy.edu ? [['school_code', 'School Code']] : []),
                       ].map(([key, label]) => (
                         <label key={key} className="block">
                           <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">{label}</span>
@@ -1186,13 +1762,14 @@ export default function AdminClientsPage() {
                           onChange={(e) => setProfile((p) => ({ ...p, category: e.target.value }))}
                           className="mt-1 w-full px-3 py-2 text-xs border border-orange-200/80 rounded-lg bg-white"
                         >
-                          {SITE_CATEGORIES.map((c) => (
+                          {CATS().map((c) => (
                             <option key={c.id} value={c.id}>
                               {c.label}
                             </option>
                           ))}
                         </select>
                       </label>
+                      {['school', 'coaching', 'university'].includes(profile.category || 'school') && (
                       <label className="block">
                         <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Board</span>
                         <select
@@ -1210,6 +1787,85 @@ export default function AdminClientsPage() {
                           )}
                         </select>
                       </label>
+                      )}
+                    </div>
+
+                    {/* Social links — add/remove any number of network links */}
+                    <div className="rounded-xl border border-orange-200 bg-[#FFFDF9] p-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-[#c2461c]">Social media links</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setProfile((p) => {
+                              const links = p.social_links || [];
+                              const used = new Set(links.map((l) => l.network));
+                              const next = SOCIAL_NETWORKS.find((n) => !used.has(n.id)) || SOCIAL_NETWORKS[0];
+                              return { ...p, social_links: [...links, { network: next.id, url: '' }] };
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-orange-300 text-[10px] font-bold text-[#c2461c] hover:bg-[#FFF3EA]"
+                        >
+                          <Plus className="w-3 h-3" /> Add link
+                        </button>
+                      </div>
+                      {(profile.social_links || []).length === 0 ? (
+                        <p className="mt-1 text-[10px] text-gray-400">No social links yet.</p>
+                      ) : (
+                        <div className="mt-1.5 space-y-1.5">
+                          {(profile.social_links || []).map((link, idx) => {
+                            const meta = SOCIAL_NETWORKS.find((n) => n.id === link.network) || SOCIAL_NETWORKS[0];
+                            return (
+                              <div key={idx} className="flex items-center gap-1.5">
+                                <select
+                                  value={link.network}
+                                  onChange={(e) =>
+                                    setProfile((p) => ({
+                                      ...p,
+                                      social_links: p.social_links.map((l, i) =>
+                                        i === idx ? { ...l, network: e.target.value } : l
+                                      ),
+                                    }))
+                                  }
+                                  className="w-28 shrink-0 px-2 py-2 text-[11px] border border-orange-200 rounded-lg bg-white"
+                                >
+                                  {SOCIAL_NETWORKS.map((n) => (
+                                    <option key={n.id} value={n.id}>
+                                      {n.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                <input
+                                  value={link.url || ''}
+                                  onChange={(e) =>
+                                    setProfile((p) => ({
+                                      ...p,
+                                      social_links: p.social_links.map((l, i) =>
+                                        i === idx ? { ...l, url: e.target.value } : l
+                                      ),
+                                    }))
+                                  }
+                                  placeholder={meta.ph}
+                                  className="flex-1 min-w-0 px-2 py-2 text-xs border border-orange-200 rounded-lg"
+                                />
+                                <button
+                                  type="button"
+                                  title="Remove link"
+                                  onClick={() =>
+                                    setProfile((p) => ({
+                                      ...p,
+                                      social_links: p.social_links.filter((_, i) => i !== idx),
+                                    }))
+                                  }
+                                  className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 shrink-0"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center justify-end pt-1">
                       <button
@@ -1314,7 +1970,7 @@ export default function AdminClientsPage() {
                         {siteMode === 'ai'
                           ? 'Theme → Photos → AI content → Publish'
                           : siteMode === 'pages'
-                            ? 'Every page of the theme · add / edit / delete'
+                            ? 'Preview only · Edit opens in a new tab'
                             : site.is_published
                               ? 'Live'
                               : 'Draft'}
@@ -1333,23 +1989,71 @@ export default function AdminClientsPage() {
                           />
                           Show in Design Portfolio
                         </label>
-                        <select
-                          value={site.portfolio_theme || site.theme_color || 'royal'}
-                          onChange={(e) => setSite((s) => ({ ...s, portfolio_theme: e.target.value }))}
-                          className="px-2 py-1 text-[11px] font-semibold border border-orange-200/80 rounded-md bg-white"
-                        >
-                          {themes.map((t) => (
-                            <option key={t.key} value={t.key}>{t.label}</option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={savePortfolio}
-                          disabled={busy === 'portfolio'}
-                          className="px-2.5 py-1 rounded-md bg-[#EE6330] text-white text-[10px] font-bold disabled:opacity-50"
-                        >
-                          {busy === 'portfolio' ? 'Saving…' : 'Save'}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {/* Category first: the theme list + preview follow it instantly. */}
+                          <select
+                            value={portfolioActiveCat}
+                            onChange={(e) => pickPortfolioCategory(e.target.value)}
+                            title="Portfolio category"
+                            className="px-2 py-1 text-[11px] font-bold border border-[#1D2B4F]/30 rounded-md bg-[#1D2B4F] text-white max-w-[190px]"
+                          >
+                            {portfolioThemeGroups.map((g) => (
+                              <option key={g.key} value={g.key}>{g.label}</option>
+                            ))}
+                          </select>
+                          <select
+                            value={portfolioPreviewKey || ''}
+                            onChange={(e) => pickPortfolioTheme(e.target.value)}
+                            title="Portfolio theme"
+                            className="px-2 py-1 text-[11px] font-semibold border border-orange-200/80 rounded-md bg-white max-w-[190px]"
+                          >
+                            {portfolioThemes.map((t) => (
+                              <option key={t.key} value={t.key}>{t.label}</option>
+                            ))}
+                            {portfolioPreviewKey && !portfolioThemes.some((t) => t.key === portfolioPreviewKey) && (
+                              <option value={portfolioPreviewKey}>
+                                {themes.find((t) => t.key === portfolioPreviewKey)?.label || portfolioPreviewKey}
+                              </option>
+                            )}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={savePortfolio}
+                            disabled={busy === 'portfolio'}
+                            className="px-2.5 py-1 rounded-md bg-[#EE6330] text-white text-[10px] font-bold disabled:opacity-50"
+                          >
+                            {busy === 'portfolio' ? 'Saving…' : 'Save'}
+                          </button>
+                        </div>
+                      </div>
+                      {/* Instant preview of the picked category design, using this client's own data. */}
+                      <div className="rounded-lg border border-orange-100 bg-white overflow-hidden">
+                        <div className="flex items-center justify-between px-2 py-1 bg-white border-b border-orange-100">
+                          <span className="text-[10px] font-bold text-[#1D2B4F] truncate">
+                            {portfolioThemes.find((t) => t.key === portfolioPreviewKey)?.label ||
+                              themes.find((t) => t.key === portfolioPreviewKey)?.label ||
+                              portfolioPreviewKey || 'Preview'}
+                            <span className="ml-1 font-medium text-gray-400">
+                              · {portfolioThemeGroups.find((g) => g.key === portfolioActiveCat)?.label || portfolioActiveCat}
+                            </span>
+                          </span>
+                          <a
+                            href={themePreviewUrl(portfolioPreviewKey)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1D2B4F] text-white text-[9px] font-bold"
+                          >
+                            <ExternalLink className="w-2.5 h-2.5" /> Open
+                          </a>
+                        </div>
+                        {portfolioPreviewKey ? (
+                          <ThemeLivePreview
+                            key={portfolioPreviewKey}
+                            src={themePreviewUrl(portfolioPreviewKey)}
+                            title="Design portfolio preview"
+                            height={340}
+                          />
+                        ) : null}
                       </div>
                       <p className="text-[10px] text-gray-500">
                         Selected clients appear live on the landing page portfolio with this theme preview.
@@ -1360,15 +2064,53 @@ export default function AdminClientsPage() {
                       <AdminAiWebsiteBuilder
                         schoolId={selected.id}
                         website={selected.website}
+                        themes={themes}
                         onWebsite={(next) => next && patchSelected({ website: { ...(selected.website || {}), ...next } })}
                         onPublished={() => load()}
                       />
                     ) : siteMode === 'pages' ? (
-                      <AdminSitePagesEditor
-                        schoolId={selected.id}
-                        website={selected.website}
-                        onSaved={(next) => next && patchSelected({ website: { ...(selected.website || {}), ...next } })}
-                      />
+                      // Edit Theme — exactly the Website Themes → View flow:
+                      // View opens the client's real website in its own tab with a
+                      // floating Edit pill; Edit jumps straight into the panels.
+                      <div className="rounded-xl border border-orange-200 bg-white overflow-hidden">
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#FFFDF9] border-b border-orange-100">
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-bold text-[#1D2B4F] truncate">
+                              Theme preview ·{' '}
+                              {clientThemes.find((t) => t.key === site.theme_color)?.label ||
+                                site.theme_label || site.theme_color}
+                            </div>
+                            <div className="text-[9px] text-gray-400 truncate">
+                              View opens the live site in a tab — Edit edits every panel.
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                window.open(`/admin/client-site/${selected.id}`, '_blank', 'noopener')
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-orange-200 text-[9px] font-bold text-gray-600"
+                            >
+                              <ExternalLink className="w-3 h-3" /> View
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                window.open(`/admin/client-site/${selected.id}?edit=1`, '_blank', 'noopener')
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#EE6330] text-white text-[9px] font-bold"
+                            >
+                              <PenSquare className="w-3 h-3" /> Edit
+                            </button>
+                          </div>
+                        </div>
+                        <ThemeLivePreview
+                          src={themePreviewUrl(site.theme_color)}
+                          title="Client theme preview"
+                          height={620}
+                        />
+                      </div>
                     ) : (
                     <div className="space-y-3">
                     {/* Status + brand colour strip */}
@@ -1386,21 +2128,24 @@ export default function AdminClientsPage() {
                       </button>
                       <div className="flex items-center gap-1.5">
                         <span className="text-[10px] font-bold uppercase tracking-wide text-gray-400">Accent</span>
-                        {Object.entries(PRESET_THEME_HEX).map(([id, hex]) => (
+                        {clientThemes.slice(0, 6).map((t) => (
                           <button
-                            key={id}
+                            key={t.key}
                             type="button"
-                            onClick={() => setSite((s) => ({ ...s, theme_color: id }))}
-                            title={id}
+                            onClick={() => setSite((s) => ({ ...s, theme_color: t.key }))}
+                            title={t.label}
                             className={`w-5 h-5 rounded-full border-2 ${
-                              site.theme_color === id ? 'border-[#1D2B4F]' : 'border-transparent'
+                              site.theme_color === t.key ? 'border-[#1D2B4F]' : 'border-transparent'
                             }`}
-                            style={{ backgroundColor: hex }}
+                            style={{ backgroundColor: t.swatch || '#888' }}
                           />
                         ))}
                         <input
                           type="color"
-                          value={resolveThemeHex(site.theme_color)}
+                          value={
+                            clientThemes.find((t) => t.key === site.theme_color)?.swatch ||
+                            resolveThemeHex(site.theme_color)
+                          }
                           onChange={(e) => setSite((s) => ({ ...s, theme_color: e.target.value }))}
                           className="w-6 h-6 rounded cursor-pointer border border-orange-200 bg-transparent"
                         />
@@ -1411,25 +2156,73 @@ export default function AdminClientsPage() {
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400">
-                          Theme · serving {themes.find((t) => t.key === site.theme_color)?.label || site.theme_label || site.theme_color || '—'}
+                          Theme · serving {clientThemes.find((t) => t.key === site.theme_color)?.label || site.theme_label || site.theme_color || '—'}
                         </div>
-                        <label className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-gray-500">
-                          <input
-                            type="checkbox"
-                            checked={showInactiveThemes}
-                            onChange={(e) => setShowInactiveThemes(e.target.checked)}
-                            className="accent-[#EE6330]"
-                          />
-                          Inactive
-                        </label>
+                        <div className="flex items-center gap-3">
+                          <select
+                            value={themeScope}
+                            onChange={(e) => setThemeScope(e.target.value)}
+                            className="px-2 py-1 text-[10px] font-semibold border border-orange-200 rounded-md bg-white max-w-[190px]"
+                            title="Show portfolio designs from"
+                          >
+                            <option value="">{clientCategoryLabel} designs</option>
+                            <option value="all">All categories</option>
+                            {CATS().filter((c) => c.id !== clientCategory).map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                          <label className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-gray-500">
+                            <input
+                              type="checkbox"
+                              checked={showInactiveThemes}
+                              onChange={(e) => setShowInactiveThemes(e.target.checked)}
+                              className="accent-[#EE6330]"
+                            />
+                            Inactive
+                          </label>
+                        </div>
+                      </div>
+                      <div className="mb-1.5 text-[10px] text-gray-500">
+                        {themeCategoryLabel} · {clientThemes.filter((t) => showInactiveThemes || t.is_active || t.key === site.theme_color).length} designs
+                      </div>
+
+                      {/* Applied-theme live site: applying any design repaints this
+                          frame instantly — no save/reload needed. */}
+                      <div className="mb-2 rounded-xl border border-orange-200 bg-white overflow-hidden">
+                        <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#FFFDF9] border-b border-orange-100">
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-bold text-[#1D2B4F] truncate">
+                              Live client website ·{' '}
+                              {clientThemes.find((t) => t.key === site.theme_color)?.label || site.theme_color}
+                            </div>
+                            <div className="text-[9px] text-gray-400 truncate">
+                              Applying a design updates this frame + the published site immediately.
+                            </div>
+                          </div>
+                          <a
+                            href={themePreviewUrl(site.theme_color)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#1D2B4F] text-white text-[9px] font-bold"
+                          >
+                            <ExternalLink className="w-3 h-3" /> Open
+                          </a>
+                        </div>
+                        <ThemeLivePreview
+                          src={themePreviewUrl(site.theme_color)}
+                          title="Live client website — applied theme"
+                          height={520}
+                        />
                       </div>
 
                       <div className="grid grid-cols-2 xl:grid-cols-3 gap-2.5">
-                        {themes
+                        {clientThemes
                           .filter((t) => showInactiveThemes || t.is_active || t.key === site.theme_color)
                           .map((t) => {
                             const active = (site.theme_color || '') === t.key;
-                            const prevSrc = `/school/${site.slug || ''}?preview_theme=${encodeURIComponent(t.key)}&own=1`;
+                            const prevSrc = themePreviewUrl(t.key);
                             return (
                               <div
                                 key={t.key}
@@ -1521,12 +2314,6 @@ export default function AdminClientsPage() {
                         <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400 flex items-center gap-1.5">
                           <Video className="w-3 h-3 text-[#EE6330]" /> Videos
                         </div>
-                        <a
-                          href={`/admin/websites?school=${selected.id}`}
-                          className="text-[10px] font-semibold text-[#EE6330] hover:underline"
-                        >
-                          Edit photos →
-                        </a>
                       </div>
                       <WebsiteVideoManager
                         website={selected?.website}
@@ -1663,246 +2450,295 @@ export default function AdminClientsPage() {
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2 text-[10px] text-gray-500">
-                        <span className="font-mono truncate">/school/{site.slug || 'slug'}</span>
+                        <span className="font-mono truncate">
+                          /{sitePrefix(site.category)}/{site.slug || 'slug'}
+                        </span>
                         <span className={`font-semibold ${site.is_published ? 'text-emerald-600' : 'text-amber-600'}`}>
                           {site.is_published ? 'Live' : 'Draft'}
                         </span>
                       </div>
                     </div>
 
-                    {/* ---- CUSTOM DOMAIN ---- */}
-                    <div className="rounded-xl border border-orange-100 bg-white p-3 space-y-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400 flex items-center gap-1.5">
-                        <Globe className="w-3 h-3 text-[#EE6330]" /> Custom domain
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <label className="block">
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Custom Domain</span>
-                          <input
-                            value={site.custom_domain || ''}
-                            onChange={(e) =>
-                              setSite((s) => {
-                                const val = e.target.value;
-                                const clean = val.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
-                                const labels = clean.split('.').filter(Boolean);
-                                const host = clean ? (labels.length > 2 ? labels[0] : '@') : s.dns_host;
-                                return {
-                                  ...s,
-                                  custom_domain: val,
-                                  dns_host: clean ? host : s.dns_host,
-                                  dns_target:
-                                    s.dns_record_type === 'CNAME' && !s.dns_target
-                                      ? 'schools.eduvault.in'
-                                      : s.dns_target,
-                                  domain_status: val ? (s.domain_status === 'none' ? 'pending_dns' : s.domain_status) : 'none',
-                                };
-                              })
-                            }
-                            placeholder="www.school.edu.in"
-                            className="mt-1 w-full px-3 py-2 text-xs font-mono border border-orange-200/80 rounded-lg focus:outline-none focus:border-[#F59E0B]"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Domain / SSL Status</span>
-                          <select
-                            value={site.domain_status || 'none'}
-                            onChange={(e) => setSite((s) => ({ ...s, domain_status: e.target.value }))}
-                            disabled={!site.custom_domain}
-                            className="mt-1 w-full px-3 py-2 text-xs border border-orange-200/80 rounded-lg bg-white disabled:opacity-50"
-                          >
-                            {DOMAIN_STATUS.map((d) => (
-                              <option key={d.id} value={d.id}>
-                                {d.label}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
-                    </div>
-
-                    {/* ---- DNS / CNAME CONFIGURATION ---- */}
-                    <div className="rounded-xl border border-orange-100 bg-[#FFFDF9] p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
+                    {/* ================= DOMAINS TABLE ================= */}
+                    <div className="rounded-xl border border-orange-100 bg-white overflow-hidden">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-orange-100/70">
                         <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400 flex items-center gap-1.5">
-                          <Globe className="w-3 h-3 text-[#EE6330]" /> DNS records
+                          <Globe className="w-3 h-3 text-[#EE6330]" /> Domains
                         </div>
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                            site.domain_status === 'verified_ssl'
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              : site.custom_domain
-                                ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                : 'bg-gray-100 text-gray-500 border-gray-200'
-                          }`}
-                        >
-                          {site.domain_status === 'verified_ssl'
-                            ? 'DNS Verified'
-                            : site.custom_domain
-                              ? 'Pending DNS'
-                              : 'No Domain'}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <label className="block">
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Record Type</span>
-                          <select
-                            value={site.dns_record_type || 'CNAME'}
-                            onChange={(e) => setSite((s) => ({ ...s, dns_record_type: e.target.value }))}
-                            className="mt-1 w-full px-2 py-2 text-xs font-mono border border-orange-200/80 rounded-lg bg-white"
-                          >
-                            <option value="CNAME">CNAME</option>
-                            <option value="A">A</option>
-                          </select>
-                        </label>
-                        <label className="block">
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Host / Name</span>
-                          <input
-                            value={site.dns_host || ''}
-                            onChange={(e) => setSite((s) => ({ ...s, dns_host: e.target.value }))}
-                            placeholder="www"
-                            className="mt-1 w-full px-2 py-2 text-xs font-mono border border-orange-200/80 rounded-lg focus:outline-none focus:border-[#F59E0B]"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">
-                            {site.dns_record_type === 'A' ? 'Target IP' : 'Target (Value)'}
-                          </span>
-                          <input
-                            value={site.dns_target || ''}
-                            onChange={(e) => setSite((s) => ({ ...s, dns_target: e.target.value }))}
-                            placeholder={site.dns_record_type === 'A' ? '203.0.113.10' : 'schools.eduvault.in'}
-                            className="mt-1 w-full px-2 py-2 text-xs font-mono border border-orange-200/80 rounded-lg focus:outline-none focus:border-[#F59E0B]"
-                          />
-                        </label>
-                      </div>
-
-                      {site.custom_domain && (
-                        <div className="rounded-lg border border-orange-100 bg-white p-2.5 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="text-[9px] font-bold uppercase tracking-wide text-gray-400">
-                              Add these records at the client&apos;s domain provider
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                copyText(
-                                  [
-                                    `Type: ${site.dns_record_type || 'CNAME'}`,
-                                    `Host: ${site.dns_host || 'www'}`,
-                                    `Value: ${site.dns_target || 'schools.eduvault.in'}`,
-                                    '',
-                                    'TXT',
-                                    `Host: _eduvault.${site.custom_domain}`,
-                                    `Value: eduvault-site-${selected?.website?.id || ''}`,
-                                  ].join('\n')
-                                )
-                              }
-                              className="text-[9px] font-semibold text-[#EE6330] hover:underline shrink-0"
-                            >
-                              Copy all
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-3 gap-1.5 text-[10px] font-mono">
-                            {[
-                              ['Type', site.dns_record_type || 'CNAME'],
-                              ['Host', site.dns_host || 'www'],
-                              ['Target', site.dns_target || 'schools.eduvault.in'],
-                            ].map(([label, val]) => (
-                              <div key={label} className="bg-gray-50 rounded px-1.5 py-1 min-w-0">
-                                <div className="text-[8px] uppercase text-gray-400 font-sans font-bold">{label}</div>
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="truncate text-[#1D2B4F]">{val}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => copyText(val)}
-                                    className="text-gray-400 hover:text-[#EE6330] shrink-0"
-                                  >
-                                    <Copy className="w-2.5 h-2.5" />
-                                  </button>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                          <div className="flex items-center justify-between gap-2 rounded bg-amber-50/70 px-1.5 py-1">
-                            <div className="min-w-0">
-                              <div className="text-[8px] uppercase text-amber-700 font-bold">TXT · ownership check</div>
-                              <div className="font-mono text-[9px] text-amber-800 truncate">
-                                _eduvault.{site.custom_domain}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => copyText(`_eduvault.${site.custom_domain}`)}
-                              className="text-amber-600 hover:text-amber-800 shrink-0"
-                            >
-                              <Copy className="w-2.5 h-2.5" />
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {dnsCheck?.checked_at && (
-                        <div
-                          className={`rounded-lg border p-2.5 text-[10px] space-y-1 ${
-                            dnsCheck.ok
-                              ? 'border-emerald-200 bg-emerald-50'
-                              : 'border-rose-200 bg-rose-50'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className={`font-bold ${dnsCheck.ok ? 'text-emerald-700' : 'text-rose-700'}`}>
-                              {dnsCheck.ok ? 'DNS correctly mapped' : 'DNS not resolved yet'}
-                            </span>
-                            <span className="text-gray-500">
-                              {dnsCheck.elapsed_ms} ms
-                              {dnsCheck.checked_at
-                                ? ` · ${new Date(dnsCheck.checked_at).toLocaleString()}`
-                                : ''}
-                            </span>
-                          </div>
-                          <div className="font-mono text-gray-600 break-all">
-                            {dnsCheck.domain_ips?.length
-                              ? `school domain → ${dnsCheck.domain_ips.join(', ')}`
-                              : 'school domain → no A record found'}
-                          </div>
-                          <div className="font-mono text-gray-600 break-all">
-                            {dnsCheck.target_ips?.length
-                              ? `${dnsCheck.target} → ${dnsCheck.target_ips.join(', ')}`
-                              : `${dnsCheck.target} → not resolvable`}
-                          </div>
-                          {!dnsCheck.ok && (
-                            <div className="text-gray-500">
-                              DNS propagation can take up to 24 hours. Save the record, wait, then verify again.
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="flex flex-wrap items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={saveDns}
-                          disabled={busy === 'dns'}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-orange-200 bg-white text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED] disabled:opacity-50"
-                        >
-                          {busy === 'dns' ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
-                          Save DNS
-                        </button>
                         <button
                           type="button"
                           onClick={verifyDns}
-                          disabled={busy === 'verify' || !site.custom_domain}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#EE6330] hover:bg-[#d95526] text-white text-[10px] font-semibold disabled:opacity-50"
+                          disabled={busy === 'verify' || !normalizeDomainInput(site.custom_domain)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-orange-200 text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED] disabled:opacity-40"
                         >
-                          {busy === 'verify' ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : (
-                            <RefreshCw className="w-3 h-3" />
-                          )}
-                          Verify DNS
+                          <RefreshCw className={`w-3 h-3 ${busy === 'verify' ? 'animate-spin' : ''}`} /> Re-check DNS
+                        </button>
+                        <button
+                          type="button"
+                          onClick={syncAllMappings}
+                          disabled={busy === 'sync'}
+                          title="Register every client domain with Google (managed SSL)"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-orange-200 text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED] disabled:opacity-40"
+                        >
+                          <ShieldCheck className={`w-3 h-3 ${busy === 'sync' ? 'animate-pulse' : ''}`} /> Sync hosting
                         </button>
                       </div>
+                      <table className="w-full text-left">
+                        <thead>
+                          <tr className="bg-gray-50 text-[9px] font-bold uppercase tracking-wide text-gray-400">
+                            <th className="px-3 py-1.5 font-bold">Domain</th>
+                            <th className="px-2 py-1.5 font-bold w-[104px]">Type</th>
+                            <th className="px-2 py-1.5 font-bold w-[136px]">Status</th>
+                            <th className="px-2 py-1.5 font-bold w-[78px] text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-orange-50">
+                          {domainRows.map((r) => (
+                            <tr key={r.key}>
+                              <td className="px-3 py-2">
+                                {r.domain ? (
+                                  <span className="font-mono text-[11px] text-[#1D2B4F] break-all">{r.domain}</span>
+                                ) : (
+                                  <span className="text-[10px] text-gray-400 italic">{r.placeholder}</span>
+                                )}
+                              </td>
+                              <td className="px-2 py-2 text-[10px] text-gray-500 whitespace-nowrap">{r.type}</td>
+                              <td className="px-2 py-2">
+                                <span className={`inline-block px-1.5 py-0.5 rounded border text-[9px] font-bold whitespace-nowrap ${r.badge}`}>
+                                  {r.status}
+                                </span>
+                              </td>
+                              <td className="px-2 py-2">
+                                <div className="flex items-center justify-end gap-1">
+                                  {r.domain && (
+                                    <button
+                                      type="button"
+                                      onClick={() => copyText(r.url || r.domain)}
+                                      title="Copy"
+                                      className="p-1 rounded border border-orange-100 text-gray-400 hover:text-[#EE6330]"
+                                    >
+                                      <Copy className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                  {r.url && (
+                                    <a
+                                      href={r.url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      title="Open"
+                                      className="p-1 rounded border border-orange-100 text-gray-400 hover:text-[#EE6330]"
+                                    >
+                                      <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  )}
+                                  {r.key === 'custom' && r.domain && (
+                                    <button
+                                      type="button"
+                                      onClick={removeDomain}
+                                      disabled={busy === 'dns'}
+                                      title="Remove"
+                                      className="p-1 rounded border border-orange-100 text-gray-400 hover:text-rose-600 disabled:opacity-40"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      <div className="flex flex-col sm:flex-row gap-2 px-3 py-2 border-t border-orange-100/70 bg-[#FFFDF9]">
+                        <input
+                          value={site.custom_domain || ''}
+                          onChange={(e) =>
+                            setSite((s) => ({
+                              ...s,
+                              custom_domain: e.target.value.trim().toLowerCase(),
+                              domain_status: e.target.value.trim() ? s.domain_status || 'pending_dns' : 'none',
+                            }))
+                          }
+                          placeholder="school.edu.in"
+                          className="flex-1 px-2.5 py-1.5 text-[11px] font-mono bg-white border border-orange-200/80 rounded-md focus:outline-none focus:border-[#F59E0B]"
+                        />
+                        <button
+                          type="button"
+                          onClick={saveDns}
+                          disabled={busy === 'dns' || !normalizeDomainInput(site.custom_domain)}
+                          className="px-3 py-1.5 rounded-md bg-[#EE6330] hover:bg-[#d95526] text-white text-[10px] font-semibold disabled:opacity-40 inline-flex items-center justify-center gap-1"
+                        >
+                          {busy === 'dns' ? <Loader2 className="w-3 h-3 animate-spin" /> : null} Add domain
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* ================= DNS RECORDS TABLE ================= */}
+                    <div className="rounded-xl border border-orange-100 bg-white overflow-hidden">
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-orange-100/70">
+                        <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400 flex items-center gap-1.5">
+                          <Globe className="w-3 h-3 text-[#EE6330]" /> DNS records
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => copyText(recordCopyText)}
+                          disabled={!dnsRecords.length}
+                          className="text-[10px] font-semibold text-[#EE6330] hover:underline disabled:opacity-40"
+                        >
+                          Copy all
+                        </button>
+                      </div>
+
+                      {dnsRecords.length === 0 ? (
+                        <p className="px-3 py-3 text-[10px] text-gray-500">
+                          Type the client&apos;s domain above (e.g. kumartax.com) — the exact records appear here instantly.
+                        </p>
+                      ) : (
+                        <table className="w-full text-left">
+                          <thead>
+                            <tr className="bg-gray-50 text-[9px] font-bold uppercase tracking-wide text-gray-400">
+                              <th className="px-3 py-1.5 font-bold w-[62px]">Type</th>
+                              <th className="px-2 py-1.5 font-bold w-[32%]">Name</th>
+                              <th className="px-2 py-1.5 font-bold">Value</th>
+                              <th className="px-2 py-1.5 font-bold w-[84px] text-right">Check</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-orange-50">
+                            {dnsRecords.map((r) => {
+                              const res = checkByKey[r.key];
+                              // Multiple apex A rows share one check: mark each row
+                              // by whether *that* IP answered, not the set result.
+                              const rowOk = res
+                                ? r.type === 'A'
+                                  ? (res.found || []).includes(r.value)
+                                  : res.ok
+                                : null;
+                              return (
+                                <tr key={`${r.key}-${r.value}`}>
+                                  <td className="px-3 py-2 font-mono text-[10px] font-bold text-[#1D2B4F]">{r.type}</td>
+                                  <td className="px-2 py-2 font-mono text-[10px] text-gray-600 break-all">{r.host}</td>
+                                  <td className="px-2 py-2 font-mono text-[10px] text-gray-600 break-all">{r.value}</td>
+                                  <td className="px-2 py-2">
+                                    <div className="flex items-center justify-end gap-1">
+                                      {rowOk === null ? (
+                                        <span className="text-[9px] text-gray-300">—</span>
+                                      ) : (
+                                        <span
+                                          className={`text-[10px] font-bold ${rowOk ? 'text-emerald-600' : 'text-rose-500'}`}
+                                          title={rowOk ? 'Correct' : 'Not matching yet'}
+                                        >
+                                          {rowOk ? 'Valid' : 'Invalid'}
+                                        </span>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => copyText(r.value)}
+                                        title="Copy value"
+                                        className="p-0.5 text-gray-400 hover:text-[#EE6330]"
+                                      >
+                                        <Copy className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      )}
+
+                      {site.custom_domain && dnsCheck?.checked_at && (
+                        <div
+                          className={`px-3 py-2 border-t text-[10px] flex flex-wrap items-center justify-between gap-1 ${
+                            dnsCheck.ok
+                              ? 'border-emerald-100 bg-emerald-50 text-emerald-800'
+                              : 'border-amber-100 bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          <span className="font-semibold">
+                            {dnsCheck.ok
+                              ? 'Domain valid — SSL active'
+                              : dnsCheck.status === 'misconfigured'
+                                ? 'Records found but values do not match'
+                                : 'Waiting for DNS propagation'}
+                          </span>
+                          <span className="flex items-center gap-2 text-gray-500">
+                            <span
+                              title={dnsCheck.mapping?.message || dnsCheck.hosting?.problem || ''}
+                              className={`px-1.5 py-0.5 rounded border font-bold ${
+                                dnsCheck.mapping?.state === 'active'
+                                  ? 'border-emerald-200 bg-white text-emerald-700'
+                                  : dnsCheck.mapping?.state === 'provisioning'
+                                    ? 'border-amber-200 bg-white text-amber-700'
+                                    : dnsCheck.mapping?.state === 'error'
+                                      ? 'border-rose-200 bg-white text-rose-600'
+                                      : 'border-gray-200 bg-white text-gray-500'
+                              }`}
+                            >
+                              {dnsCheck.mapping?.state === 'active'
+                                ? 'SSL live'
+                                : dnsCheck.mapping?.state === 'provisioning'
+                                  ? 'SSL provisioning'
+                                  : dnsCheck.mapping?.state === 'error'
+                                    ? 'Mapping error'
+                                    : dnsCheck.mapping?.state === 'manual'
+                                      ? 'Mapping manual'
+                                      : 'Not mapped'}
+                            </span>
+                            checked {new Date(dnsCheck.checked_at).toLocaleTimeString()} · {dnsCheck.elapsed_ms} ms
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* ================= PLATFORM SUBDOMAIN TABLE ================= */}
+                    <div className="rounded-xl border border-orange-100 bg-white overflow-hidden">
+                      <div className="px-3 py-2 border-b border-orange-100/70 text-[10px] font-bold uppercase tracking-wide text-gray-400 flex items-center gap-1.5">
+                        <Globe className="w-3 h-3 text-[#EE6330]" /> Subdomain on {site.root_domain || hosting.root_domain}
+                      </div>
+                      <table className="w-full text-left">
+                        <thead>
+                          <tr className="bg-gray-50 text-[9px] font-bold uppercase tracking-wide text-gray-400">
+                            <th className="px-3 py-1.5 font-bold w-[62px]">Type</th>
+                            <th className="px-2 py-1.5 font-bold w-[32%]">Name</th>
+                            <th className="px-2 py-1.5 font-bold">Value</th>
+                            <th className="px-2 py-1.5 font-bold w-[44px] text-right" />
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-orange-50">
+                          {[
+                            { host: site.slug || 'kumar-tax', note: 'this client' },
+                            { host: '*', note: 'all future clients' },
+                          ].map((r) => {
+                            const value = dnsInfo?.target || 'ghs.googlehosted.com';
+                            return (
+                              <tr key={r.host}>
+                                <td className="px-3 py-2 font-mono text-[10px] font-bold text-[#1D2B4F]">CNAME</td>
+                                <td className="px-2 py-2 font-mono text-[10px] text-gray-600 break-all">
+                                  {r.host}
+                                  <span className="ml-1.5 font-sans text-[9px] text-gray-400">{r.note}</span>
+                                </td>
+                                <td className="px-2 py-2 font-mono text-[10px] text-gray-600 break-all">{value}</td>
+                                <td className="px-2 py-2 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() => copyText(`CNAME\t${r.host}\t${value}`)}
+                                    title="Copy"
+                                    className="p-0.5 text-gray-400 hover:text-[#EE6330]"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                      <ul className="px-3 py-2 border-t border-orange-100/70 text-[10px] text-gray-500 space-y-0.5">
+                        <li>• Subdomains point at the same Google target as mapped custom domains.</li>
+                        <li>• Wildcard <span className="font-mono">*</span> covers every future client in one record; the apex still needs its own <span className="font-mono">@</span> + <span className="font-mono">www</span>.</li>
+                        <li>• Each client subdomain must be registered as a mapping before it serves traffic — custom domains already are (automatic on save).</li>
+                        <li>• No TXT ownership record is needed for subdomains of your own root domain.</li>
+                      </ul>
                     </div>
 
                     <div className="flex items-center justify-end gap-2 pt-1">
@@ -1919,144 +2755,6 @@ export default function AdminClientsPage() {
                   </div>
                 )}
 
-                {pane === 'features' && (
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400">
-                        Sidebar modules
-                      </div>
-                      <a
-                        href="/admin/clients?tab=modules"
-                        className="text-[10px] font-semibold text-[#EE6330] hover:underline"
-                      >
-                        Module catalog →
-                      </a>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {modules.map((m) => {
-                        const on = featDraft.includes(m.module_key);
-                        const allOn = featAllKeys.includes(m.module_key);
-                        return (
-                          <div
-                            key={m.module_key}
-                            className={`px-3 py-2 rounded-lg border ${
-                              on ? 'border-emerald-300 bg-emerald-50' : 'border-orange-100 bg-white'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setFeatDraft((prev) =>
-                                  prev.includes(m.module_key)
-                                    ? prev.filter((k) => k !== m.module_key)
-                                    : [...prev, m.module_key]
-                                )
-                              }
-                              className="w-full flex items-center justify-between gap-2 text-left"
-                            >
-                              <div className="min-w-0">
-                                <div className="text-xs font-semibold text-[#1D2B4F] truncate">{m.label}</div>
-                                <div className="text-[9px] text-gray-500 truncate">
-                                  {m.group_label} · {m.path}
-                                </div>
-                              </div>
-                              <span
-                                className={`w-8 h-4 rounded-full relative shrink-0 transition ${
-                                  on ? 'bg-emerald-500' : 'bg-gray-300'
-                                }`}
-                              >
-                                <span
-                                  className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition ${
-                                    on ? 'left-4' : 'left-0.5'
-                                  }`}
-                                />
-                              </span>
-                            </button>
-                            <label
-                              className="mt-1.5 flex items-center gap-1.5 cursor-pointer border-t border-black/5 pt-1.5"
-                              title="Tick = apply this feature (on/off as shown above) to every client school"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={allOn}
-                                onChange={(e) =>
-                                  setFeatAllKeys((prev) =>
-                                    e.target.checked
-                                      ? [...prev, m.module_key]
-                                      : prev.filter((k) => k !== m.module_key)
-                                  )
-                                }
-                                className="h-3 w-3 rounded border-gray-300 text-[#EE6330] focus:ring-[#F59E0B]"
-                              />
-                              <span className="text-[9px] font-semibold text-gray-500">
-                                All clients — {on ? 'enable' : 'disable'} this feature for everyone
-                              </span>
-                            </label>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {featAllKeys.length > 0 && (
-                      <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] font-semibold text-amber-800">
-                        {featAllKeys.length} feature(s) will be applied to ALL clients on save:{' '}
-                        {featAllKeys
-                          .map((k) => `${modules.find((m) => m.module_key === k)?.label || k} (${featDraft.includes(k) ? 'on' : 'off'})`)
-                          .join(', ')}
-                      </div>
-                    )}
-                    <div className="rounded-lg border border-orange-100 bg-[#FFFDF9] px-3 py-2">
-                      <label className="flex items-start gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={applyAllClients}
-                          onChange={(e) => setApplyAllClients(e.target.checked)}
-                          className="mt-0.5 h-3.5 w-3.5 rounded border-gray-300 text-[#EE6330] focus:ring-[#F59E0B]"
-                        />
-                        <span className="min-w-0">
-                          <span className="block text-[11px] font-semibold text-[#1D2B4F]">
-                            Apply this feature set to ALL clients
-                          </span>
-                          <span className="block text-[9px] text-gray-500">
-                            {applyAllClients
-                              ? `These ${featDraft.length} modules will be enabled/disabled for every client school.`
-                              : `Off = only ${selected?.school_name || 'this client'} is changed.`}
-                          </span>
-                        </span>
-                      </label>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div className="flex gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setFeatDraft(modules.map((m) => m.module_key))}
-                          className="px-2.5 py-1.5 rounded-lg border border-orange-200 text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED]"
-                        >
-                          Enable all
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setFeatDraft(modules.filter((m) => m.default_enabled).map((m) => m.module_key))}
-                          className="px-2.5 py-1.5 rounded-lg border border-orange-200 text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED]"
-                        >
-                          Recommended
-                        </button>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={saveFeatures}
-                        disabled={busy === 'features'}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1D2B4F] hover:bg-[#2a3d6e] text-white text-[11px] font-semibold disabled:opacity-50"
-                      >
-                        {busy === 'features' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                        {applyAllClients
-                          ? 'Apply to All Clients'
-                          : featAllKeys.length
-                          ? `Save (${featAllKeys.length} for all clients)`
-                          : `Save Features (${featDraft.length})`}
-                      </button>
-                    </div>
-                  </div>
-                )}
 
                 {pane === 'users' && (
                   <div className="space-y-2.5">
@@ -2157,6 +2855,8 @@ export default function AdminClientsPage() {
                 )}
               </div>
             </div>
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -2170,12 +2870,39 @@ export default function AdminClientsPage() {
           >
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm font-bold text-[#1D2B4F]">New Client School</div>
-                <div className="text-[10px] text-gray-500">School, owner login and live website — one step.</div>
+                <div className="text-sm font-bold text-[#1D2B4F]">{catMeta.title}</div>
+                <div className="text-[10px] text-gray-500">{catMeta.subtitle}</div>
               </div>
               <button type="button" onClick={() => setNewOpen(false)} className="text-gray-400 hover:text-gray-700">
                 <X className="w-4 h-4" />
               </button>
+            </div>
+
+            {/* Business category — decides starter content, leader block and review wording */}
+            <div className="rounded-xl border border-orange-200 bg-[#FFFDF9] p-2.5">
+              <div className="text-[10px] font-bold uppercase tracking-wide text-[#c2461c]">
+                Business Category · drives content, leader &amp; reviews
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {CATS().map((c) => {
+                  const active = newCategory === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => pickNewCategory(c.id)}
+                      title={c.hint}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition ${
+                        active
+                          ? 'border-[#EE6330] bg-[#FFF3EA] text-[#c2461c] ring-1 ring-[#EE6330]'
+                          : 'border-orange-200 bg-white text-gray-600 hover:border-[#F59E0B]'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -2183,9 +2910,9 @@ export default function AdminClientsPage() {
               <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {[
-                ['school_name', 'School Name *', 'Delhi Public School'],
-                ['owner_name', 'Owner / Principal *', 'Dr. Meera Sharma'],
-                ['email', 'Owner Login Email *', 'owner@school.edu.in'],
+                ['school_name', catMeta.name, catMeta.namePh],
+                ['owner_name', catMeta.owner, catMeta.ownerPh],
+                ['email', 'Owner Login Email *', catMeta.emailPh],
                 ['phone', 'Phone', '9811004401'],
                 ['city', 'City', 'New Delhi'],
                 ['password', 'Password (optional)', 'auto-generated'],
@@ -2200,20 +2927,22 @@ export default function AdminClientsPage() {
                   />
                 </label>
               ))}
-              <label className="block">
-                <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Board</span>
-                <select
-                  value={newForm.board}
-                  onChange={(e) => setNewForm((f) => ({ ...f, board: e.target.value }))}
-                  className="mt-1 w-full px-3 py-2 text-xs border border-orange-200/80 rounded-lg bg-white"
-                >
-                  {BOARDS.map((b) => (
-                    <option key={b} value={b}>
-                      {b}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              {catMeta.edu && (
+                <label className="block">
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Board</span>
+                  <select
+                    value={newForm.board}
+                    onChange={(e) => setNewForm((f) => ({ ...f, board: e.target.value }))}
+                    className="mt-1 w-full px-3 py-2 text-xs border border-orange-200/80 rounded-lg bg-white"
+                  >
+                    {BOARDS.map((b) => (
+                      <option key={b} value={b}>
+                        {b}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
 
             {/* Website & hosting */}
@@ -2249,7 +2978,7 @@ export default function AdminClientsPage() {
                   <input
                     value={newForm.brand_name}
                     onChange={(e) => setNewForm((f) => ({ ...f, brand_name: e.target.value }))}
-                    placeholder={newForm.school_name || 'Same as school name'}
+                    placeholder={newForm.school_name || 'Same as business name'}
                     className="mt-1 w-full px-3 py-2 text-xs border border-orange-200 rounded-lg"
                   />
                 </label>
@@ -2263,7 +2992,7 @@ export default function AdminClientsPage() {
                   />
                 </label>
                 <label className="block sm:col-span-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Campus Address</span>
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">{catMeta.address}</span>
                   <input
                     value={newForm.address}
                     onChange={(e) => setNewForm((f) => ({ ...f, address: e.target.value }))}
@@ -2272,32 +3001,103 @@ export default function AdminClientsPage() {
                   />
                 </label>
                 <label className="block">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Classes Offered</span>
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">{catMeta.classes}</span>
                   <input
                     value={newForm.classes_offered}
                     onChange={(e) => setNewForm((f) => ({ ...f, classes_offered: e.target.value }))}
-                    placeholder="Playway to Class 8"
+                    placeholder={catMeta.classesPh}
                     className="mt-1 w-full px-3 py-2 text-xs border border-orange-200 rounded-lg"
                   />
                 </label>
                 <label className="block">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">School Hours</span>
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">{catMeta.hours}</span>
                   <input
                     value={newForm.school_hours}
                     onChange={(e) => setNewForm((f) => ({ ...f, school_hours: e.target.value }))}
-                    placeholder="Monday–Saturday, 9:00 AM – 4:00 PM"
+                    placeholder={catMeta.hoursPh}
                     className="mt-1 w-full px-3 py-2 text-xs border border-orange-200 rounded-lg"
                   />
                 </label>
-                <label className="block sm:col-span-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Facebook Page / Group URL</span>
-                  <input
-                    value={newForm.facebook_url}
-                    onChange={(e) => setNewForm((f) => ({ ...f, facebook_url: e.target.value }))}
-                    placeholder="https://www.facebook.com/groups/..."
-                    className="mt-1 w-full px-3 py-2 text-xs border border-orange-200 rounded-lg"
-                  />
-                </label>
+                <div className="block sm:col-span-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">
+                      Social media links
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setNewForm((f) => {
+                          const links = f.social_links || [];
+                          const used = new Set(links.map((l) => l.network));
+                          const next = SOCIAL_NETWORKS.find((n) => !used.has(n.id)) || SOCIAL_NETWORKS[0];
+                          return { ...f, social_links: [...links, { network: next.id, url: '' }] };
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-orange-300 text-[10px] font-bold text-[#c2461c] hover:bg-[#FFF3EA]"
+                    >
+                      <Plus className="w-3 h-3" /> Add link
+                    </button>
+                  </div>
+                  {(newForm.social_links || []).length === 0 ? (
+                    <p className="mt-1 text-[10px] text-gray-400">
+                      No social links yet — use “Add link” for Facebook, Instagram, LinkedIn, Twitter/X, YouTube and more.
+                    </p>
+                  ) : (
+                    <div className="mt-1 space-y-1.5">
+                      {(newForm.social_links || []).map((link, idx) => {
+                        const meta = SOCIAL_NETWORKS.find((n) => n.id === link.network) || SOCIAL_NETWORKS[0];
+                        return (
+                          <div key={idx} className="flex items-center gap-1.5">
+                            <select
+                              value={link.network}
+                              onChange={(e) =>
+                                setNewForm((f) => ({
+                                  ...f,
+                                  social_links: f.social_links.map((l, i) =>
+                                    i === idx ? { ...l, network: e.target.value } : l
+                                  ),
+                                }))
+                              }
+                              className="w-28 shrink-0 px-2 py-2 text-[11px] border border-orange-200 rounded-lg bg-white"
+                            >
+                              {SOCIAL_NETWORKS.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.label}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              value={link.url || ''}
+                              onChange={(e) =>
+                                setNewForm((f) => ({
+                                  ...f,
+                                  social_links: f.social_links.map((l, i) =>
+                                    i === idx ? { ...l, url: e.target.value } : l
+                                  ),
+                                }))
+                              }
+                              placeholder={meta.ph}
+                              className="flex-1 min-w-0 px-2 py-2 text-xs border border-orange-200 rounded-lg"
+                            />
+                            <button
+                              type="button"
+                              title="Remove link"
+                              onClick={() =>
+                                setNewForm((f) => ({
+                                  ...f,
+                                  social_links: f.social_links.filter((_, i) => i !== idx),
+                                }))
+                              }
+                              className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 shrink-0"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="text-[10px] font-mono text-gray-500 break-all">
@@ -2305,7 +3105,7 @@ export default function AdminClientsPage() {
                 <span className="text-[#c2461c]">
                   {newForm.slug || slugify(newForm.school_name) || 'gd-school'}.{hosting.root_domain}
                 </span>
-                {' · /school/'}{(newForm.slug || slugify(newForm.school_name) || 'gd-school')}
+                {' · /'}{sitePrefix(newCategory)}/{newForm.slug || slugify(newForm.school_name) || 'gd-school'}
               </div>
             </div>
               </div>
@@ -2313,42 +3113,61 @@ export default function AdminClientsPage() {
               {/* RIGHT: theme picker + live preview of the real theme */}
               <div className="space-y-2">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wide text-[#c2461c]">
-                    Choose Theme · one theme can serve many schools
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-[#c2461c]">
+                      {CATS().find((c) => c.id === newCategory)?.label || 'Category'} themes
+                    </div>
+                    <label className="inline-flex items-center gap-1 text-[10px] font-bold text-gray-600">
+                      <input
+                        type="checkbox"
+                        checked={newAllThemes}
+                        onChange={(e) => setNewAllThemes(e.target.checked)}
+                        className="accent-[#EE6330]"
+                      />
+                      All themes
+                    </label>
                   </div>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {(themes.length
-                      ? themes
-                      : [
-                          { key: 'emerald', label: 'Emerald' },
-                          { key: 'crimson', label: 'Crimson' },
-                          { key: 'royal', label: 'Royal' },
-                          { key: 'indigo', label: 'Indigo' },
-                        ]
-                    ).map((t) => {
-                      const active = (newForm.theme_key || 'emerald') === t.key;
-                      return (
-                        <button
-                          key={t.key}
-                          type="button"
-                          onClick={() => setNewForm((f) => ({ ...f, theme_key: t.key }))}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition ${
-                            active
-                              ? 'border-[#EE6330] bg-[#FFF3EA] text-[#c2461c] ring-1 ring-[#EE6330]'
-                              : 'border-orange-200 bg-white text-gray-600 hover:border-[#F59E0B]'
-                          }`}
-                          title={t.label}
-                        >
-                          <span
-                            className="w-3 h-3 rounded-full border border-black/10"
-                            style={{ backgroundColor: t.swatch || '#888' }}
-                          />
-                          {t.label}
-                          {t.source === 'ai' ? <span className="text-[9px] opacity-70">AI</span> : null}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {newThemeOptions.length === 0 ? (
+                    <p className="mt-1.5 text-[10px] text-gray-400">Loading portfolio designs…</p>
+                  ) : (
+                    <div className="mt-1.5 grid grid-cols-2 gap-2 max-h-[300px] overflow-y-auto pr-1">
+                      {newThemeOptions.map((t) => {
+                        const active = (newForm.theme_key || '') === t.key;
+                        return (
+                          <button
+                            key={t.key}
+                            type="button"
+                            onClick={() => setNewForm((f) => ({ ...f, theme_key: t.key }))}
+                            title={`${t.label} · ${CATS().find((c) => c.id === (t.category || 'school'))?.label || t.category}`}
+                            className={`text-left rounded-lg border overflow-hidden transition ${
+                              active
+                                ? 'border-[#EE6330] ring-1 ring-[#EE6330] bg-[#FFF3EA]'
+                                : 'border-orange-200 bg-white hover:border-[#F59E0B]'
+                            }`}
+                          >
+                            <div className="relative bg-gray-100">
+                              <ThemeLivePreview src={buildNewPreviewUrl(t.key)} title={t.label} height={620} />
+                              <span
+                                className="absolute top-1.5 left-1.5 w-2.5 h-2.5 rounded-full border border-white shadow"
+                                style={{ backgroundColor: t.swatch || '#888' }}
+                              />
+                              {active && (
+                                <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-[#EE6330] text-white text-[8px] font-bold">
+                                  SELECTED
+                                </span>
+                              )}
+                            </div>
+                            <div className="px-2 py-1.5">
+                              <div className="text-[10px] font-bold text-[#1D2B4F] truncate">{t.label}</div>
+                              <div className="text-[8px] text-gray-400 uppercase">
+                                {t.source === 'ai' ? 'AI design' : 'Portfolio design'}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
 
                 <div className="rounded-xl border border-orange-200 overflow-hidden bg-white">

@@ -9,8 +9,12 @@ import {
   Menu,
   Monitor,
   Palette,
+  ReceiptIndianRupee,
   Settings,
+  ShieldCheck,
   Sparkles,
+  UserCog,
+  Workflow,
   X,
 } from 'lucide-react';
 import { fetchMyFeatures, readCachedFeatures } from '../lib/featureAccess';
@@ -23,6 +27,7 @@ import {
   syncPlatformTheme,
 } from '../lib/brandTheme';
 import { resolveFeatureIcon } from '../lib/featureIcons';
+import { siteHref } from '../lib/siteRoutes';
 import { useBrandName } from '../lib/brandName';
 import OnboardingTour from './OnboardingTour';
 import { BrandMark } from './BrandLogo';
@@ -78,6 +83,14 @@ export default function Layout({ children }) {
   const [platformTheme, setPlatformTheme] = useState(() => getCachedPlatformTheme());
   const [navOpen, setNavOpen] = useState(false);
 
+  // Freeze the page behind the mobile drawer so the backdrop cannot scroll.
+  useEffect(() => {
+    document.body.style.overflow = navOpen ? 'hidden' : '';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, [navOpen]);
+
   // Apply the platform theme instantly (no flash), then verify against the CMS setting.
   useEffect(() => {
     if (!school?.id) {
@@ -112,12 +125,15 @@ export default function Layout({ children }) {
       return undefined;
     }
     let alive = true;
-    const sync = () => {
+    const sync = (attempt = 0) => {
       apiFetch('/features/admin/pending-schools')
         .then((res) => {
           if (alive) setPendingCount(Number(res?.count) || 0);
         })
-        .catch(() => {});
+        .catch(() => {
+          // A silent miss left the badge stale; retry twice before giving up.
+          if (alive && attempt < 2) setTimeout(() => sync(attempt + 1), 1500 * (attempt + 1));
+        });
     };
     sync();
     window.addEventListener('focus', sync);
@@ -135,7 +151,7 @@ export default function Layout({ children }) {
     }
     let alive = true;
     const load = () => {
-      apiFetch('/website/inquiries?page_size=1')
+      apiFetch('/website/inquiries?page_size=5')
         .then((res) => {
           if (alive) setNewInquiries(Number(res?.summary?.new) || 0);
         })
@@ -160,7 +176,7 @@ export default function Layout({ children }) {
     apiFetch('/website/me')
       .then((w) => {
         if (!alive || !w?.exists || !w?.slug) return;
-        setSiteUrl(`/school/${w.slug}`);
+        setSiteUrl(w?.public_path || siteHref(w?.category, w?.slug));
       })
       .catch(() => {});
     return () => {
@@ -210,18 +226,32 @@ export default function Layout({ children }) {
   const schoolNav = (
     !isAdmin && !navReady
       ? []
-      : featureModules
-        ? featureModules.map((m) => ({
-            key: m.module_key,
-            sortOrder: m.sort_order,
-            to: m.path || `/module/${m.module_key}`,
-            label: CLIENT_NAV_LABELS[m.module_key] || m.label,
-            icon: resolveFeatureIcon(m.icon),
-            perm: m.permission || null,
-            tour: `nav-${m.module_key}`,
-            group: CLIENT_NAV_GROUPS[m.module_key] || m.group_label,
-          }))
-        : fallbackSchoolNav
+      : [
+          ...(featureModules
+            ? featureModules.map((m) => ({
+                key: m.module_key,
+                sortOrder: m.sort_order,
+                to: m.path || `/module/${m.module_key}`,
+                label: CLIENT_NAV_LABELS[m.module_key] || m.label,
+                icon: resolveFeatureIcon(m.icon),
+                perm: m.permission || null,
+                tour: `nav-${m.module_key}`,
+                group: CLIENT_NAV_GROUPS[m.module_key] || m.group_label,
+              }))
+            : fallbackSchoolNav),
+          // Staff is not a feature module: it is an Administration surface gated
+          // by the `manage_staff` permission, so the sidebar follows the codes.
+          {
+            key: 'staff',
+            sortOrder: 95,
+            to: '/staff',
+            label: 'Staff & Roles',
+            icon: UserCog,
+            perm: 'manage_staff',
+            tour: 'nav-staff',
+            group: 'Administration',
+          },
+        ]
   ).filter((item) => isOwner || !item.perm || canSee(item.perm));
 
   // Website module is both a Campus sidebar item and the 1-click top action pill.
@@ -232,14 +262,66 @@ export default function Layout({ children }) {
     .map((item) => (item.key === 'inquiries' ? { ...item, badge: newInquiries } : item))
     .sort((a, b) => navRank(a) - navRank(b));
 
+  // Super Admin sidebar is a DB registry (`admin_panels`): a new panel is a row,
+  // and the server only returns panels this account may see.
+  const [adminPanels, setAdminPanels] = useState(null);
+  useEffect(() => {
+    if (!isAdmin) {
+      setAdminPanels(null);
+      return undefined;
+    }
+    let alive = true;
+    const sync = () => {
+      apiFetch('/admin/panels')
+        .then((res) => {
+          if (alive && Array.isArray(res?.items)) setAdminPanels(res.items);
+        })
+        .catch(() => {});
+    };
+    sync();
+    window.addEventListener('focus', sync);
+    return () => {
+      alive = false;
+      window.removeEventListener('focus', sync);
+    };
+  }, [isAdmin]);
+
+  const ADMIN_ICONS = {
+    Monitor,
+    Building2,
+    ReceiptIndianRupee,
+    Sparkles,
+    Palette,
+    Workflow,
+    ShieldCheck,
+    Settings,
+    ExternalLink,
+  };
+
+  const adminNavFromRegistry = (adminPanels || []).map((p) => ({
+    to: p.path,
+    label: p.label,
+    icon: ADMIN_ICONS[p.icon] || LayoutDashboard,
+    key: p.key,
+    external: Boolean(p.external),
+    badge: p.key === 'clients' ? pendingCount : undefined,
+    tour: p.key === 'clients' ? 'nav-clients' : undefined,
+  }));
+
   const navItems = isAdmin
-    ? [
-        ...(canSee('manage_saas_website') ? [{ to: '/admin/saas-website', label: 'My Website', icon: Monitor }] : []),
-        ...(canSee('manage_schools') ? [{ to: '/admin/clients', label: 'Clients', icon: Building2, tour: 'nav-clients', badge: pendingCount }] : []),
-        ...(canSee('manage_schools') ? [{ to: '/admin/ai-studio', label: 'AI Studio', icon: Sparkles }] : []),
-        ...(canSee('manage_schools') ? [{ to: '/admin/themes', label: 'Website Themes', icon: Palette }] : []),
-        { to: '/admin/settings', label: 'Team & Settings', icon: Settings },
-      ]
+    ? adminNavFromRegistry.length
+      ? adminNavFromRegistry
+      : [
+          { to: '/admin/clients', label: 'Clients & Schools', icon: Building2, tour: 'nav-clients', badge: pendingCount },
+          { to: '/admin/saas-website', label: 'Platform Website', icon: Monitor },
+          { to: '/admin/billing', label: 'Billing & Subscriptions', icon: ReceiptIndianRupee },
+          { to: '/admin/themes', label: 'Themes & Templates', icon: Palette },
+          { to: '/admin/ai-studio', label: 'AI Studio', icon: Sparkles },
+          { to: '/admin/automation', label: 'Automation & Emails', icon: Workflow },
+          { to: '/admin/security', label: 'Security & Audit', icon: ShieldCheck },
+          { to: '/admin/settings', label: 'Team & Settings', icon: Settings },
+          { to: '/site', label: 'Live Site', icon: ExternalLink, external: true },
+        ]
     : clientNav;
 
   const showAiPill = isAdmin || Boolean(websiteItem) || !featureModules;
@@ -322,9 +404,28 @@ export default function Layout({ children }) {
               ))}
             </div>
           )}
-          {navItems.map(({ to, label, icon: Icon, tour, badge }, idx) => {
+          {navItems.map(({ to, label, icon: Icon, tour, badge, external }, idx) => {
             const prevGroup = idx > 0 ? navItems[idx - 1].group : null;
             const showGroup = !isAdmin && navItems[idx].group && navItems[idx].group !== prevGroup;
+            const itemClass = (isActive) =>
+              `flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+                isActive
+                  ? 'bg-brand-600 text-white shadow-sm'
+                  : isAdmin
+                    ? 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    : 'text-slate-300 hover:bg-slate-800/90 hover:text-white'
+              }`;
+            const inner = (
+              <>
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{label}</span>
+                {badge > 0 && (
+                  <span className="ml-auto rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#1D2B4F]">
+                    {badge}
+                  </span>
+                )}
+              </>
+            );
             return (
               <React.Fragment key={`${to}-${idx}`}>
                 {showGroup && (
@@ -332,43 +433,18 @@ export default function Layout({ children }) {
                     {navItems[idx].group}
                   </div>
                 )}
-                <NavLink
-                  to={to}
-                  data-tour={tour || undefined}
-                  onClick={() => setNavOpen(false)}
-                  className={({ isActive }) =>
-                    `flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${
-                      isActive
-                        ? 'bg-brand-600 text-white shadow-sm'
-                        : isAdmin
-                          ? 'text-slate-300 hover:bg-white/10 hover:text-white'
-                          : 'text-slate-300 hover:bg-slate-800/90 hover:text-white'
-                    }`
-                  }
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{label}</span>
-                  {badge > 0 && (
-                    <span className="ml-auto rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#1D2B4F]">
-                      {badge}
-                    </span>
-                  )}
-                </NavLink>
+                {external ? (
+                  <a href={to} target="_blank" rel="noreferrer" data-tour={tour || undefined} className={itemClass(false)}>
+                    {inner}
+                  </a>
+                ) : (
+                  <NavLink to={to} data-tour={tour || undefined} onClick={() => setNavOpen(false)} className={({ isActive }) => itemClass(isActive)}>
+                    {inner}
+                  </NavLink>
+                )}
               </React.Fragment>
             );
           })}
-
-          {isAdmin && (
-            <a
-              href="/"
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold text-slate-300 hover:bg-white/10 hover:text-[#FBBF24] transition-all"
-            >
-              <ExternalLink className="w-4 h-4 shrink-0" />
-              <span>Live Site</span>
-            </a>
-          )}
         </nav>
 
         <div className={`p-3 border-t ${isAdmin ? 'border-white/10' : 'border-slate-800'} space-y-1.5`}>
