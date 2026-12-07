@@ -166,3 +166,29 @@ the BuildKit cache mounts help repeated and local builds.
 Critical path is now: `checkout → buildx (cached) → push → migrate → canary /ready → traffic shift`
 with the CI gate racing the build in parallel.
 
+
+## 11. Custom client domains (automatic)
+
+Saving a client domain in **Super Admin ? Clients ? Domain** now registers the hostname with
+Cloud Run's `domainmappings` API: Google maps it to this service and issues a managed SSL cert.
+No `gcloud` step per client.
+
+One-time IAM + DNS prerequisites:
+
+1. Runtime service account needs `run.domainmappings.get|create|delete`
+   (or `roles/run.admin`):
+   ```bash
+   gcloud projects add-iam-policy-binding eduvault-school-erp \
+     --member="serviceAccount:<RUNTIME_SA>" --role="roles/run.admin"
+   ```
+2. Cloud Run env (already set by `deploy.yml`):
+   `GCP_PROJECT_ID`, `GCP_RUN_SERVICE`, `GCP_RUN_REGION`, `DOMAIN_MAPPING_ENABLED=true`.
+3. Clients point at Google's records, which the panel generates automatically:
+   `A @` ? `216.239.32.21`, `216.239.36.21`, `216.239.38.21`;
+   `CNAME www` ? `ghs.googlehosted.com`; plus the `_smartweb.<domain>` TXT ownership record.
+
+`Sync hosting` in the Domain tab (POST `/website/admin/domain-mappings/reconcile`) re-registers
+every client domain in one pass; `Re-check DNS` self-heals the current client.
+
+Without the env vars the panel stays on DNS-only verification and reports `Mapping manual`
+with the exact missing setting instead of failing.

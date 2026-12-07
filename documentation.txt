@@ -39,6 +39,7 @@ CLIENT SCHOOLS (tenant accounts)
 SECURITY: production me ye demo passwords turant badalne hain.
   Change: dashboard → Team & Settings → Change Password
   Super admin: /admin/settings
+  Sab kuch ek jagah check/rotate karne ke liye: /admin/security (section 11)
 
 ------------------------------------------------------------------------------
 3. SUPER ADMIN — LOGIN STEPS
@@ -146,6 +147,7 @@ PUBLIC SCHOOL WEBSITE (koi login nahi)
   /admin/clients                        Super admin — client control
   /admin/ai-studio                      Super admin — AI keys
   /admin/settings                       Super admin — team & settings
+  /admin/security                       Super admin — Security & Keys (section 11)
   /school/<slug>[/<section>]            Public school website (no auth)
 
 ------------------------------------------------------------------------------
@@ -168,4 +170,52 @@ Backup chahiye                    -> gs://eduvault-uploads/backups/ (roz 2 AM IS
   Secrets         Secret Manager: DATABASE_URL, SECRET_KEY
   Cron            eduvault-keepalive (6h) · eduvault-nightly-backup (20:30 UTC)
   Deploy          .\deploy-cloudrun.ps1  (build frontend + deploy Cloud Run)
+===============================================================================
+
+------------------------------------------------------------------------------
+11. SECURITY & KEYS  (Super Admin → /admin/security)  — NO CODING NEEDED
+------------------------------------------------------------------------------
+Is page ka maqsad: launch se pehle aur launch ke baad platform ko safe rakhna,
+bina developer, bina .env edit, bina code change.
+
+A. SAFETY CHECKLIST (green / amber / red)
+   Har line batati hai: kya hai, kyun zaroori hai, aur kya karna hai.
+   Red item = real client ke login se pehle theek karen.
+
+B. WEBSITE SIGNING KEY (login passes isi se sign hote hain)
+   Rotate kaise karen:
+     1. Grace window choose karen (24 hours recommended)
+     2. Apna login password daalen (confirm)
+     3. "Rotate key now" dabayen
+   Kya hota hai: nayi key live, purani key "grace" me — purane login passes
+   24 ghante tak chalte rehte hain, phir khud retire ho jate hain.
+   Isliye rotation se koi user logout nahi hota.
+   "Retire now" = purane passes turant band.
+
+C. DATABASE PASSWORD (Supabase)
+   Har 90 din me rotate karen:
+     1. Supabase → Project Settings → Database → Reset database password
+     2. Naya Connection string copy karen (pooler, SSL on)
+     3. /admin/security me paste karen → "Test connection"
+     4. Test pass hone par "Switch password" → backend restart karen
+   Test fail hone par kuch save nahi hota — site down hone ka risk nahi.
+   Purana password restart tak chalta rehta hai (safe rollback).
+   .env ka backup khud ban jata hai: backend/.env.bak-<date>
+
+D. SIGNED-IN DEVICES
+   "Sign out everyone" = sabhi refresh passes clear (password chahiye).
+   Current 15-min passes khud expire ho jate hain.
+
+E. KEYS KAISE STORE HOTI HAIN (technical, but short)
+   - Signing keys database me ENCRYPTED (Fernet/AES) padhi hoti hain.
+   - Unhe kholne wali "master key" database ke bahar rehti hai:
+       MASTER_KEY (Secret Manager)  >  SECRET_KEY  >  backend/.secrets/master.key
+   - Matlab: database leak hone par bhi koi login forge nahi kar sakta.
+   - deploy-cloudrun.ps1 MASTER_KEY secret khud bana kar mount kar deta hai.
+   - Local dev me file banti hai; us file ka backup rakhen.
+   - Kabhi bhi .secrets/master.key git me commit na karen (already ignored).
+
+F. AUDIT
+   Har rotation / retire / sign-out audit_logs me record hota hai aur page ke
+   "Security activity" list me dikhta hai (kisne, kab, kya).
 ===============================================================================

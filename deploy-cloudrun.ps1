@@ -97,6 +97,16 @@ if ($LASTEXITCODE -eq 0) { $secrets = "$secrets,FIREBASE_CREDENTIALS=FIREBASE_CR
 cmd /c "gcloud secrets describe FIREBASE_API_KEY --project=$Project >nul 2>&1"
 if ($LASTEXITCODE -eq 0) { $secrets = "$secrets,FIREBASE_API_KEY=FIREBASE_API_KEY:latest" }
 
+# Key-encryption key for the rotatable signing keys (Super Admin -> Security & Keys).
+# Created once with a random value, then mounted on every revision so keys stored
+# in the database survive redeploys and cold starts.
+cmd /c "gcloud secrets describe MASTER_KEY --project=$Project >nul 2>&1"
+if ($LASTEXITCODE -ne 0) {
+    $mk = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 56 | ForEach-Object { [char]$_ })
+    $mk | gcloud secrets create MASTER_KEY --project=$Project --replication-policy=automatic --data-file=- --quiet
+} 
+$secrets = "$secrets,MASTER_KEY=MASTER_KEY:latest"
+
 gcloud run deploy $Service `
     --project=$Project --region=$Region `
     --image="${image}:$short" `
