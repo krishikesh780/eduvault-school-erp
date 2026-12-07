@@ -427,6 +427,140 @@ for _key, _copy in CATEGORY_COPY.items():
     _copy["sections_titles"].setdefault("contact", "Get in touch")
     _copy["sections_titles"].setdefault("admissions", ADMISSION_CTA[_key])
 
+# ---------------------------------------------------------------------------
+# About → Leader / leadership message + team, and customer review copy.
+# Every category ships a leader profile and a review section so no theme is
+# ever missing them; clients can override every field from their dashboard.
+# ---------------------------------------------------------------------------
+LEADER_COPY: Dict[str, Dict[str, str]] = {
+    "school": {
+        "name": "Dr. Ananya Rao",
+        "designation": "Principal",
+        "experience": "22 years in K-12 education",
+        "message": "Every child who walks through our gate deserves to be seen, challenged and believed in. We build strong results without sacrificing curiosity or kindness.",
+    },
+    "coaching": {
+        "name": "Prof. Rajeev Menon",
+        "designation": "Founder & Academic Director",
+        "experience": "18 years coaching JEE & NEET",
+        "message": "Ranks are built in the quiet hours of daily practice. Our job is to make every one of those hours count with mentors who stay answerable for outcomes.",
+    },
+    "university": {
+        "name": "Prof. Meera Krishnan",
+        "designation": "Vice-Chancellor",
+        "experience": "25 years in higher education & research",
+        "message": "A degree should outlast the syllabus. We teach students to ask better questions, work across disciplines and graduate ready for an industry that is still being built.",
+    },
+    "digital_marketing": {
+        "name": "Ishaan Kapoor",
+        "designation": "Founder & Growth Lead",
+        "experience": "11 years in performance marketing",
+        "message": "We don't sell impressions. We take responsibility for the pipeline — every campaign is judged on qualified leads and revenue, not vanity dashboards.",
+    },
+    "real_estate": {
+        "name": "Vikram Sethi",
+        "designation": "Managing Partner",
+        "experience": "16 years in property advisory",
+        "message": "A home is the largest decision most families make. We start with title checks and honest price comparisons before we ever talk about booking.",
+    },
+    "pharmacy": {
+        "name": "Dr. Nisha Verma",
+        "designation": "Chief Pharmacist",
+        "experience": "14 years in retail pharmacy",
+        "message": "Genuine medicine and clear dosage advice are not premium services — they are the minimum standard we hold every single order to.",
+    },
+    "pathology": {
+        "name": "Dr. Arjun Nair",
+        "designation": "Lab Director",
+        "experience": "17 years in diagnostic pathology",
+        "message": "Behind every report is a person waiting for an answer. That is why every sample runs through automated analysers and a second pathologist review.",
+    },
+    "tax": {
+        "name": "Sarah Whitfield, CPA",
+        "designation": "Managing Partner",
+        "experience": "15 years in tax & accounting",
+        "message": "Tax filing is a relationship, not a transaction. We answer the phone in July, not just in April, and every return is reviewed by a credentialed CPA.",
+    },
+    "gym": {
+        "name": "Karan Malhotra",
+        "designation": "Head Coach",
+        "experience": "12 years in strength & conditioning",
+        "message": "No crash programmes, no guesswork. Every member starts with a movement screen and a plan we adjust as they get stronger — technique always comes before load.",
+    },
+    "hospital": {
+        "name": "Dr. Ritu Sharma",
+        "designation": "Medical Director",
+        "experience": "20 years in clinical practice",
+        "message": "Emergency care should never wait for paperwork. Our consultants, diagnostics and ICU sit on one campus so patients get clarity and a treatment plan the same day.",
+    },
+}
+
+REVIEW_COPY: Dict[str, List[Dict[str, Any]]] = {
+    "school": [
+        {"name": "Priya Sharma", "role": "Parent · Class VII", "rating": 5, "quote": "Teachers actually know my daughter's strengths and share them with us every term, not just her marks."},
+        {"name": "Amit Deshpande", "role": "Parent · Class III", "rating": 5, "quote": "The admission process was transparent from the first enquiry to the campus tour. Fee receipts land instantly."},
+        {"name": "Neha Gupta", "role": "Alumna · Batch 2019", "rating": 5, "quote": "The labs and debate club gave me confidence I still use in college. It never felt like a factory of grades."},
+    ],
+    "coaching": [
+        {"name": "Rohit Agarwal", "role": "JEE 2025 · AIR 412", "rating": 5, "quote": "The daily doubt desk is the reason I cracked it. Faculty stayed after 9 PM for weeks before mains."},
+        {"name": "Sneha Patil", "role": "NEET 2025 · 689/720", "rating": 5, "quote": "Small batches meant my mentor noticed when I slipped. Ranked mocks made the real exam feel routine."},
+        {"name": "Manish Verma", "role": "Parent · Class XII", "rating": 4, "quote": "Weekly parent reports told us exactly where our son was, without us having to chase anyone."},
+    ],
+    "university": [
+        {"name": "Aditya Menon", "role": "B.Tech CSE · 2025", "rating": 5, "quote": "The capstone project with a live company became my first job offer. All the theory finally had a place to land."},
+        {"name": "Fatima Khan", "role": "MBA · Alumna", "rating": 5, "quote": "Consulting projects and the placement cell were genuinely well run, not just names on a brochure."},
+        {"name": "Joseph Thomas", "role": "B.Sc Nursing · 2024", "rating": 4, "quote": "Hospital rotations started early, which meant I graduated already comfortable with patients."},
+    ],
+    "digital_marketing": [
+        {"name": "Ananya Iyer", "role": "Founder · D2C Skincare", "rating": 5, "quote": "Our CAC dropped 41% in one quarter. They report on pipeline, not impressions, and it shows."},
+        {"name": "Rahul Bansal", "role": "Growth Head · SaaS", "rating": 5, "quote": "Senior-only pods are real here. Every strategist in the room had shipped campaigns themselves."},
+        {"name": "Meenal Shah", "role": "CMO · Education Brand", "rating": 4, "quote": "They handed back every ad account and asset at the end. Being accountable for deliverables is rare."},
+    ],
+    "real_estate": [
+        {"name": "Arvind & Sonakshi Rao", "role": "Bought a 3BHK", "rating": 5, "quote": "They flagged two properties with title problems before we could get attached. That honesty earned our purchase."},
+        {"name": "Harpreet Singh", "role": "Investor", "rating": 5, "quote": "Rental-yield and exit analysis for each shortlisted project made the decision feel mathematical, not emotional."},
+        {"name": "Latha Menon", "role": "First-time Buyer", "rating": 4, "quote": "Site visits were arranged in 24 hours with documents ready. No pressure, no chasing brokers."},
+    ],
+    "pharmacy": [
+        {"name": "Suman Joshi", "role": "Monthly refill customer", "rating": 5, "quote": "Refill reminders arrive before my medicines run out, and the delivery is temperature-controlled. Reliable."},
+        {"name": "Dr. Ravi Kulkarni", "role": "Prescriber", "rating": 5, "quote": "I trust them to flag dosage questions instead of just dispensing. Pharmacist verification is not a formality here."},
+        {"name": "Anjali Bose", "role": "Family customer", "rating": 4, "quote": "Genuine stock and clean GST invoices. I never have to wonder whether a substitute is legitimate."},
+    ],
+    "pathology": [
+        {"name": "Kavita Reddy", "role": "Home collection patient", "rating": 5, "quote": "The phlebotomist arrived on time, and the report reached WhatsApp in under six hours with ranges explained."},
+        {"name": "Dr. Suresh Pillai", "role": "Referring physician", "rating": 5, "quote": "Reports are consistent and turnaround is dependable. I don't have to second-guess the numbers before acting."},
+        {"name": "Mohan Das", "role": "Full body checkup", "rating": 4, "quote": "Everything was explained before the test, and the digital report was easy to share with my doctor."},
+    ],
+    "tax": [
+        {"name": "Rebecca Allen", "role": "Individual filer · Delaware", "rating": 5, "quote": "The CPA caught a prior-year carryover I had missed, and my refund came weeks earlier than usual."},
+        {"name": "Daniel Osei", "role": "Founder · LLC", "rating": 5, "quote": "Quarterly estimates and bookkeeping are handled together, so year-end stopped being a scramble."},
+        {"name": "Priya Nambiar", "role": "NRI client", "rating": 4, "quote": "They managed DTAA relief on my NRI capital gains without me having to explain it twice."},
+    ],
+    "gym": [
+        {"name": "Yash Khanna", "role": "Member · 9 months", "rating": 5, "quote": "My coach adjusted my programme every three weeks and my deadlift went from 60 to 120 kg safely."},
+        {"name": "Divya Menon", "role": "Member · Fat-loss programme", "rating": 5, "quote": "InBody scans and honest nutrition guidance — no crash diets, and the results have stuck."},
+        {"name": "Rakesh Sharma", "role": "Personal training client", "rating": 4, "quote": "Equipment is genuinely good and the floor is never so crowded that my session gets cut short."},
+    ],
+    "hospital": [
+        {"name": "Meenakshi Tata", "role": "Cardiology patient", "rating": 5, "quote": "Diagnostics, the cardiologist and the ICU were all under one roof, so my mother's plan was decided the same day."},
+        {"name": "Imran Shaikh", "role": "Emergency patient", "rating": 5, "quote": "We reached at 2 AM and were triaged immediately. The ambulance team was calm and quick."},
+        {"name": "Sunita Rao", "role": "Cashless insurance patient", "rating": 4, "quote": "Insurance paperwork was handled by their desk without us running between departments."},
+    ],
+}
+
+REVIEW_LABELS: Dict[str, str] = {
+    "school": "Parents & Students",
+    "coaching": "Students & Parents",
+    "university": "Alumni & Students",
+    "digital_marketing": "Clients",
+    "real_estate": "Home Buyers",
+    "pharmacy": "Customers",
+    "pathology": "Patients",
+    "tax": "Clients",
+    "gym": "Members",
+    "hospital": "Patients",
+}
+
 
 VARIANTS: Dict[str, List[Dict[str, Any]]] = {
     "school": [
@@ -476,6 +610,128 @@ VARIANTS: Dict[str, List[Dict[str, Any]]] = {
         {"key": "tax-federal", "name": "Federal Blue", "layout": "royal", "primary": "#0b3a6b", "accent": "#f97316", "font": "modern", "density": "balanced", "card": "soft", "hero": "split", "sections": ["hero", "programmes", "trust-stats", "about", "faq", "contact"], "tagline": "Filed early, filed right"},
         {"key": "tax-shield", "name": "Audit Shield", "layout": "crimson", "primary": "#7a1225", "accent": "#f2b544", "font": "classic", "density": "balanced", "card": "sharp", "hero": "gradient", "sections": ["hero", "trust-stats", "about", "programmes", "faq", "contact"], "tagline": "Protected at every filing"},
         {"key": "tax-practitioner", "name": "Practitioner Teal", "layout": "emerald", "primary": "#0f3f3a", "accent": "#22d3ee", "font": "geometric", "density": "compact", "card": "glass", "hero": "minimal", "sections": ["hero", "programmes", "trust-stats", "faq", "contact"], "tagline": "Clean books, quiet confidence"},
+        {
+            "key": "tax-usa",
+            "name": "US Tax & CPA",
+            "layout": "royal",
+            "primary": "#0b2f5e",
+            "accent": "#c9a227",
+            "font": "classic",
+            "density": "balanced",
+            "card": "sharp",
+            "hero": "split",
+            "sections": ["hero", "trust-stats", "programmes", "about", "testimonials", "faq", "contact"],
+            "tagline": "US federal & state returns, prepared by a CPA",
+            "content": {
+                "brand_name": "Whitfield CPA & Tax Advisors",
+                "tagline": "US federal & state returns, prepared by a CPA",
+                "hero_title": "File your US return with a licensed CPA, not a seasonal preparer",
+                "hero_subtitle": "Form 1040, 1120-S, 1065 and 1099 filings for US individuals, freelancers and small businesses — every return reviewed by a CPA before e-file, with year-round IRS support in USD pricing.",
+                "primary_cta": "Book a Free 15-Min Tax Review",
+                "secondary_cta": "Upload Last Year's Return",
+                "nav": ["Home", "Services", "Individuals", "Business", "Pricing", "Contact"],
+                "about_title": "A US practice that answers the phone in July",
+                "about": "We prepare federal and state returns for clients in all 50 states, entirely online. Each return is prepared by an EA or accountant and reviewed by a CPA before e-file. From W-2 employees to multi-member LLCs, we handle IRS notices, amended returns and back-tax resolution — with flat USD fees quoted up front.",
+                "leader": {
+                    "name": "Sarah Whitfield, CPA",
+                    "designation": "Managing Partner",
+                    "experience": "15 years in US tax & accounting",
+                    "message": "A US return is only finished when someone who signs it understands it. We quote a flat fee in dollars, review every line with you, and stay reachable long after April 15.",
+                },
+                "section_titles": {"programmes": "US Tax & Accounting Services", "gallery": "Our Practice", "faq": "US Tax Questions", "contact": "Talk to a CPA"},
+                "stats": [
+                    {"value": "2,400+", "label": "US returns filed"},
+                    {"value": "50", "label": "States covered"},
+                    {"value": "IRS", "label": "e-file provider"},
+                ],
+                "programmes": [
+                    {"title": "Individual Tax Return (Form 1040)", "description": "Federal + state filing with schedules, credits, dependents and e-file. W-2, 1099-NEC, gig income and stock sales handled.", "meta": "From $199 · Federal + one state", "category": "Individuals"},
+                    {"title": "Self-Employed & 1099 Filers", "description": "Schedule C, home-office deductions, quarterly estimated payments and mileage records.", "meta": "From $349", "category": "Individuals"},
+                    {"title": "NRI & Dual-Status Returns", "description": "Treaty positions, foreign income reporting (FBAR / Form 8938) and ITIN applications.", "meta": "From $449", "category": "Individuals"},
+                    {"title": "Corporation Returns (1120 / 1120-S)", "description": "C-Corp and S-Corp filings with reasonable-compensation review, K-1s and state franchise reports.", "meta": "From $899", "category": "Business"},
+                    {"title": "Partnership & LLC (Form 1065)", "description": "Multi-member LLC and partnership returns, K-1s, basis tracking and multi-state apportionment.", "meta": "From $799", "category": "Business"},
+                    {"title": "Bookkeeping & Payroll", "description": "Monthly reconciliation in QuickBooks or Xero, W-2 and 1099 filings, sales-tax returns.", "meta": "Monthly retainer · USD", "category": "Business"},
+                    {"title": "IRS Notice & Audit Representation", "description": "CPAs respond to IRS letters, represent you in audits and file amended returns.", "meta": "Per notice / engagement", "category": "IRS Resolution"},
+                    {"title": "Offer in Compromise & Back Taxes", "description": "Settle tax debt, set up installment agreements and release liens or levies.", "meta": "Case-based quote", "category": "IRS Resolution"},
+                ],
+                "highlights": ["CPA-reviewed returns", "IRS e-file provider", "Flat USD pricing", "All 50 states"],
+                "faqs": [
+                    {"question": "Which documents do I need for my US return?", "answer": "Photo ID, Social Security numbers for dependents, last year's return, W-2s and 1099s, mortgage interest (1098), tuition (1098-T) and records of deductible expenses. We send a secure checklist once your slot is booked."},
+                    {"question": "Can you file for a state I don't live in?", "answer": "Yes. We prepare federal returns plus non-resident and part-year state returns where you worked or earned rental income."},
+                    {"question": "How much does filing cost?", "answer": "Individual 1040 returns start at $199 for federal plus one state; business returns start at $799. You get a written flat quote before we start."},
+                    {"question": "Can you fix an IRS notice or prior-year return?", "answer": "Yes — we handle IRS notices, amended returns (1040-X), late-filing penalty relief and unfiled prior years."},
+                ],
+                "reviews": [
+                    {"name": "Rebecca Allen", "role": "Individual filer · Delaware", "rating": 5, "quote": "The CPA caught a prior-year carryover I had missed, and my refund came weeks earlier than usual."},
+                    {"name": "Daniel Osei", "role": "Founder · LLC", "rating": 5, "quote": "Quarterly estimates and bookkeeping are handled together, so year-end stopped being a scramble."},
+                    {"name": "Priya Nambiar", "role": "NRI client", "rating": 4, "quote": "They managed DTAA relief on my NRI capital gains without me having to explain it twice."},
+                ],
+                "review_label": "US Clients",
+                "contact": {"phone": "+1 (302) 555-0142", "email": "hello@whitfieldcpa.com", "address": "Wilmington, Delaware, United States · Remote across all 50 states"},
+                "footer_note": "IRS e-file provider · CPA-reviewed returns · USD flat pricing.",
+            },
+        },
+        {
+            "key": "tax-india",
+            "name": "Bharat Tax & GST",
+            "layout": "emerald",
+            "primary": "#0e4a3a",
+            "accent": "#f59e0b",
+            "font": "modern",
+            "density": "balanced",
+            "card": "soft",
+            "hero": "split",
+            "sections": ["hero", "trust-stats", "programmes", "about", "testimonials", "faq", "contact"],
+            "tagline": "ITR, GST aur audit — ek hi firm par bharosa",
+            "content": {
+                "brand_name": "Shreeji Tax & GST Associates",
+                "tagline": "ITR, GST aur audit — ek hi firm par bharosa",
+                "hero_title": "ITR, GST aur audit — CA-led filing, deadline se pehle",
+                "hero_subtitle": "Income Tax Return (ITR-1 to ITR-7), GST returns, TDS and statutory audit for salaried employees, traders, professionals and MSMEs — transparent rupee fees and a CA who answers on WhatsApp.",
+                "primary_cta": "Free ITR Document Check",
+                "secondary_cta": "WhatsApp par baat karein",
+                "nav": ["Home", "Services", "Individuals", "Business", "Pricing", "Contact"],
+                "about_title": "Bharat ke traders aur professionals ka tax desk",
+                "about": "Hum salaried employees, freelancers, traders aur MSMEs ke liye ITR, GST, TDS aur audit ka poora kaam sambhalte hain. Har return CA/CA-final ke review ke baad file hota hai, fees pehle se tay hoti hai, aur GST notice ya refund ka follow-up hum khud karte hain — PAN India clients, poora process online.",
+                "leader": {
+                    "name": "CA Rohan Mehta",
+                    "designation": "Founding Partner",
+                    "experience": "14 years in Indian tax & GST",
+                    "message": "Tax filing ek relationship hai, sirf ek receipt nahi. Hum fees pehle likh kar dete hain, har entry client ke saath verify karte hain, aur notice aane par bhi wahi CA phone uthata hai.",
+                },
+                "section_titles": {"programmes": "Tax, GST & Audit Services", "gallery": "Our Practice", "faq": "Tax Sawaal", "contact": "Humse baat karein"},
+                "stats": [
+                    {"value": "3,800+", "label": "ITR filed"},
+                    {"value": "250+", "label": "GST clients"},
+                    {"value": "CA", "label": "Reviewed filings"},
+                ],
+                "programmes": [
+                    {"title": "Salary ITR (ITR-1 / ITR-2)", "description": "Form 16, HRA, 80C deductions aur capital gains ke saath ITR filing. Refund tracking included.", "meta": "₹799 se · E-filing", "category": "Individuals"},
+                    {"title": "Freelancer & Professional ITR (ITR-3 / 4)", "description": "Presumptive taxation (44ADA/44AD), expenses, advance tax aur GST turnover matching.", "meta": "₹1,499 se", "category": "Individuals"},
+                    {"title": "NRI & Foreign Income ITR", "description": "DTAA relief, NRE/NRO interest, capital gains aur Form 15CA/CB support.", "meta": "₹2,499 se", "category": "Individuals"},
+                    {"title": "GST Registration & Monthly Returns", "description": "GSTIN registration, GSTR-1 & 3B filing, reconciliation aur input credit claims.", "meta": "₹999/mahina", "category": "GST"},
+                    {"title": "TDS / TCS Returns", "description": "Quarterly 24Q, 26Q, 27Q filings, challans aur correction statements.", "meta": "₹1,200/quarter", "category": "GST"},
+                    {"title": "Company & LLP ITR (ITR-6 / 5)", "description": "Private limited aur LLP ke returns, ROC annual filings aur balance sheet finalisation.", "meta": "₹4,999 se", "category": "Business"},
+                    {"title": "Statutory & Tax Audit", "description": "CA-signed audit report, Form 3CD, GST audit aur internal review.", "meta": "Turnover ke hisaab se", "category": "Audit"},
+                    {"title": "Income Tax & GST Notice Reply", "description": "Scrutiny, defective return, GST mismatch aur refund notices ka professional reply.", "meta": "Case-based quote", "category": "Audit"},
+                ],
+                "highlights": ["CA-reviewed ITR", "GST + TDS ek hi desk", "PAN India, online", "Notice support"],
+                "faqs": [
+                    {"question": "ITR ke liye kaunse documents chahiye?", "answer": "PAN, Aadhaar, Form 16 ya salary slips, bank statement, 80C/80D investment proofs, home-loan interest certificate aur capital-gain statements. Hum booking ke baad secure checklist bhejte hain."},
+                    {"question": "GST registration kitne din mein milta hai?", "answer": "Documents complete hone ke baad GSTIN usually 3–7 working days mein allot hota hai; hum Aadhaar authentication aur clarification ka poora follow-up karte hain."},
+                    {"question": "Fees kitni hoti hai?", "answer": "Salary ITR ₹799 se shuru, freelancer ITR ₹1,499 se, GST return filing ₹999/mahina aur audit turnover ke hisaab se. Kaam shuru hone se pehle likhit quote milta hai."},
+                    {"question": "Notice aane par madad milti hai?", "answer": "Haan — income tax scrutiny, defective return, GST mismatch aur refund notices ka reply wahi CA team handle karti hai jo aapka return file karti hai."},
+                ],
+                "reviews": [
+                    {"name": "Ankit Sharma", "role": "Salaried · Pune", "rating": 5, "quote": "ITR 4 din mein file ho gaya aur refund 10 din mein aa gaya. Fees pehle hi bata di thi, koi hidden charge nahi."},
+                    {"name": "Meena Traders", "role": "GST client · Indore", "rating": 5, "quote": "GSTR-1 aur 3B har mahine time par file hote hain, mismatch ka notice bhi unhone hi solve kiya."},
+                    {"name": "Dr. S. Kulkarni", "role": "Professional · Nagpur", "rating": 4, "quote": "44ADA ke under filing aur advance tax planning dono samjha diye — CA seedha phone par available tha."},
+                ],
+                "review_label": "Clients",
+                "contact": {"phone": "+91 90000 11011", "email": "hello@shreejitax.in", "address": "C.G. Road, Ahmedabad, Gujarat · PAN India (online)"},
+                "footer_note": "ITR · GST · TDS · Audit · PAN India online filing.",
+            },
+        },
     ],
     "gym": [
         {"key": "gym-iron", "name": "Iron Black", "layout": "royal", "primary": "#111827", "accent": "#f59e0b", "font": "geometric", "density": "compact", "card": "sharp", "hero": "full-image", "sections": ["hero", "trust-stats", "programmes", "gallery", "testimonials", "faq", "contact"], "tagline": "Lift heavy, live strong"},
@@ -492,6 +748,18 @@ VARIANTS: Dict[str, List[Dict[str, Any]]] = {
 }
 
 
+def _ordered_sections(sections: List[str]) -> List[str]:
+    """Every theme MUST ship an About (leader message) and a Reviews section."""
+    out = list(sections or [])
+    if "about" not in out:
+        anchor = out.index("programmes") if "programmes" in out else 1
+        out.insert(anchor, "about")
+    if "testimonials" not in out:
+        anchor = out.index("faq") if "faq" in out else max(len(out) - 1, 1)
+        out.insert(anchor, "testimonials")
+    return out
+
+
 def _design(variant: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "layout": variant["layout"],
@@ -502,7 +770,7 @@ def _design(variant: Dict[str, Any]) -> Dict[str, Any]:
         "font_pair": variant["font"],
         "radius": 8 if variant["card"] == "sharp" else 18 if variant["card"] == "soft" else 24,
         "image_variant": 0,
-        "sections": variant["sections"],
+        "sections": _ordered_sections(variant["sections"]),
         "colors": {
             "primary": variant["primary"],
             "accent": variant["accent"],
@@ -514,6 +782,7 @@ def _design(variant: Dict[str, Any]) -> Dict[str, Any]:
 
 def _content(category: str, variant: Dict[str, Any]) -> Dict[str, Any]:
     copy = CATEGORY_COPY[category]
+    leader = LEADER_COPY.get(category, LEADER_COPY["school"])
     content = {
         "brand_name": copy["brand"],
         "tagline": variant.get("tagline") or copy["tagline"],
@@ -524,14 +793,28 @@ def _content(category: str, variant: Dict[str, Any]) -> Dict[str, Any]:
         "nav": copy["nav"],
         "about_title": copy["about_title"],
         "about": copy["about"],
+        "leader": dict(leader),
         "section_titles": copy.get("sections_titles", {}),
         "stats": copy["stats"],
         "programmes": copy["programmes"],
         "highlights": copy["highlights"],
+        "reviews": list(REVIEW_COPY.get(category, REVIEW_COPY["school"])),
+        "review_label": REVIEW_LABELS.get(category, "Customers"),
         "faqs": copy["faqs"],
         "contact": copy["contact"],
         "footer_note": copy["footer_note"],
     }
+    # Country-specific variants (e.g. US vs India tax practice) ship their own
+    # full copy; the base category copy is only a fallback.
+    override = variant.get("content")
+    if isinstance(override, dict):
+        for key, val in override.items():
+            if key == "leader" and isinstance(val, dict):
+                content["leader"] = {**content["leader"], **val}
+            elif key == "section_titles" and isinstance(val, dict):
+                content["section_titles"] = {**content["section_titles"], **val}
+            else:
+                content[key] = val
     return content
 
 

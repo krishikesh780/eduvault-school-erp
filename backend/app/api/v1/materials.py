@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import json
-import smtplib
 import uuid
 from datetime import date, datetime, timezone
-from email.mime.text import MIMEText
 from typing import List, Optional
 from urllib.parse import quote
 
 from app.core.auth import get_school_actor, require_school_perm
-from app.core.config import get_settings, uploads_root
+from app.core.config import uploads_root
+from app.core.mailer import current_settings, is_configured
+from app.core.mailer import send_email as send_mail
 from app.db.database import get_db
 from app.models.models import DailyDiaryEntry, School, SchoolStaffMember, SchoolWebsite, Student, StudyMaterial
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -49,20 +49,8 @@ def _recipients(db: Session, school_id: int, class_name: str, section: str = "AL
 
 
 def _send_email(cfg, to_email: str, subject: str, body: str) -> bool:
-    if not (cfg.SMTP_HOST and cfg.SMTP_USER and cfg.SMTP_PASS):
-        return False
-    try:
-        msg = MIMEText(body, "plain", "utf-8")
-        msg["Subject"] = subject
-        msg["From"] = cfg.SMTP_FROM or cfg.SMTP_USER
-        msg["To"] = to_email
-        with smtplib.SMTP(cfg.SMTP_HOST, cfg.SMTP_PORT, timeout=15) as server:
-            server.starttls()
-            server.login(cfg.SMTP_USER, cfg.SMTP_PASS)
-            server.sendmail(msg["From"], [to_email], msg.as_string())
-        return True
-    except Exception:
-        return False
+    ok, _ = send_mail(to_email, subject, body, cfg=cfg)
+    return ok
 
 
 def _notify(
@@ -73,8 +61,9 @@ def _notify(
     body: str,
     channels: List[str],
 ) -> dict:
-    cfg = get_settings()
-    live_email = bool(cfg.SMTP_HOST and cfg.SMTP_USER and cfg.SMTP_PASS)
+    # Dashboard SMTP (Super Admin → Automation) wins over `.env`.
+    cfg = current_settings()
+    live_email = is_configured(cfg)
     counts = {"sent": 0, "queued": 0, "skipped": 0}
     mailto = []
     for st in students:

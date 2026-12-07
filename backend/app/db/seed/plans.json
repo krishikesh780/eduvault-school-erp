@@ -1,0 +1,95 @@
+{
+  "plans": [
+    {
+      "code": "starter",
+      "name": "Starter",
+      "description": "Website, admissions pipeline and core ERP for one campus.",
+      "price": 999,
+      "billing_cycle": "monthly",
+      "is_featured": false,
+      "features": [
+        "Managed website (5 themes)",
+        "5 theme edits per month",
+        "Admissions & enquiry dashboard",
+        "Student directory + fee register",
+        "Email support"
+      ],
+      "limits": {
+        "theme_edits_per_month": 5,
+        "themes_available": 5,
+        "ai_generations_per_month": 3,
+        "staff_seats": 3,
+        "custom_domains": 0,
+        "email_automation": false,
+        "appointment_booking": false,
+        "inquiry_dashboard": true,
+        "plugins": false,
+        "ai_studio": false,
+        "api_access": false,
+        "priority_support": false,
+        "white_label": false
+      }
+    },
+    {
+      "code": "growth",
+      "name": "Growth",
+      "description": "Everything in Starter plus 10 themes, email automation and booking.",
+      "price": 1999,
+      "billing_cycle": "monthly",
+      "is_featured": true,
+      "features": [
+        "Everything in Starter",
+        "10 themes · 10 theme edits per month",
+        "Email automation (drips & reminders)",
+        "Appointment booking + inquiry dashboard",
+        "AI studio & priority support"
+      ],
+      "limits": {
+        "theme_edits_per_month": 10,
+        "themes_available": 10,
+        "ai_generations_per_month": 25,
+        "staff_seats": 10,
+        "custom_domains": 2,
+        "email_automation": true,
+        "appointment_booking": true,
+        "inquiry_dashboard": true,
+        "plugins": false,
+        "ai_studio": true,
+        "api_access": false,
+        "priority_support": true,
+        "white_label": false
+      }
+    },
+    {
+      "code": "custom",
+      "name": "Custom",
+      "description": "Unlimited themes, every plugin and a dedicated onboarding team.",
+      "price": 0,
+      "billing_cycle": "monthly",
+      "custom_price": true,
+      "is_featured": false,
+      "features": [
+        "Everything in Growth",
+        "Unlimited themes & edits",
+        "All plugins + backend add-ons",
+        "API access & white label",
+        "Dedicated account manager"
+      ],
+      "limits": {
+        "theme_edits_per_month": 0,
+        "themes_available": 0,
+        "ai_generations_per_month": 0,
+        "staff_seats": 0,
+        "custom_domains": 99,
+        "email_automation": true,
+        "appointment_booking": true,
+        "inquiry_dashboard": true,
+        "plugins": true,
+        "ai_studio": true,
+        "api_access": true,
+        "priority_support": true,
+        "white_label": true
+      }
+    }
+  ]
+}

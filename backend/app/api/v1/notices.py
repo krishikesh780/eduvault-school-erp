@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Optional
 
 from app.api.v1.features import require_feature
-from app.core.auth import get_current_school
+from app.core.auth import get_current_school, require_school_perm_school
 from app.db.database import get_db
 from app.models.models import School, SchoolNotice, SchoolWebsite, current_session
 from fastapi import APIRouter, Depends, HTTPException
@@ -138,7 +138,7 @@ def list_notices(
 def create_notice(
     body: NoticeIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_website")),
 ):
     if not body.title.strip():
         raise HTTPException(status_code=400, detail="Notice title is required.")
@@ -155,7 +155,7 @@ def update_notice(
     notice_id: int,
     body: NoticeIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_website")),
 ):
     n = db.query(SchoolNotice).filter(SchoolNotice.id == notice_id, SchoolNotice.school_id == current.id).first()
     if not n:
@@ -172,7 +172,7 @@ def update_notice(
 def delete_notice(
     notice_id: int,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_website")),
 ):
     n = db.query(SchoolNotice).filter(SchoolNotice.id == notice_id, SchoolNotice.school_id == current.id).first()
     if not n:

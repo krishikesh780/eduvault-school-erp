@@ -7,8 +7,8 @@ import secrets
 from datetime import date, datetime, timezone
 from typing import List, Optional
 
-from app.api.v1.features import module_enabled_for_school, require_feature
-from app.core.auth import get_current_school, require_school_perm_school
+from app.api.v1.features import module_enabled_for_school, plan_module_keys, require_feature
+from app.core.auth import get_current_school, require_school_codes_school, require_school_perm_school
 from app.core.config import get_settings
 from app.db.database import get_db
 from app.models.models import (
@@ -182,8 +182,10 @@ def dashboard_summary(
     today_str = date.today().isoformat()
 
     # Overview is dynamic: only enabled modules contribute data or KPIs.
+    plan_keys = plan_module_keys(db, school)
+
     def on(key: str) -> bool:
-        return module_enabled_for_school(db, school, key)
+        return module_enabled_for_school(db, school, key, plan_keys)
 
     show_students = on("students")
     show_admissions = on("admissions")
@@ -250,7 +252,8 @@ def dashboard_summary(
     ) if show_notices else []
 
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first() if show_website else None
-    public_url = f"{cfg.PUBLIC_APP_URL.rstrip('/')}/school/{site.slug}" if site and site.slug else ""
+    _prefix = ((getattr(school, "business_category", "") or "school").strip().lower().replace("_", "-").replace(" ", "-") or "school")
+    public_url = f"{cfg.PUBLIC_APP_URL.rstrip('/')}/{_prefix}/{site.slug}" if site and site.slug else ""
 
     # Admission enquiries (Communication → Inquiries) — total + unread.
     total_inquiries = 0
@@ -706,7 +709,7 @@ def list_fees(
     class_name: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
-    school: School = Depends(require_school_perm_school("manage_fees")),
+    school: School = Depends(require_school_codes_school("fees.read")),
     db: Session = Depends(get_db),
 ):
     students = (
@@ -1030,7 +1033,7 @@ def delete_fee_invoice(
 def collect_fee_payment(
     fee_id: int,
     payload: FeeCollectIn,
-    school: School = Depends(require_school_perm_school("manage_fees")),
+    school: School = Depends(require_school_codes_school("fees.collect")),
     db: Session = Depends(get_db),
 ):
     fee = (

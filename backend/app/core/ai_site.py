@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import re
-from typing import Any, Dict, Optional, Tuple
+import time
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
 import httpx
 from app.core import site_categories
@@ -24,9 +27,12 @@ PROVIDER_LABELS = {
 }
 
 SYSTEM_PROMPT = (
-    "You are an expert school website copywriter. You write warm, professional, factually "
-    "plausible website content for K-12 schools in India. Never invent contact details that "
-    "were not provided. Reply with valid JSON only."
+    "You are an expert website copywriter for Indian and US businesses and institutions — "
+    "schools, coaching institutes, universities, digital agencies, real-estate firms, "
+    "pharmacies, pathology labs, tax & accounting firms, gyms and hospitals/clinics. "
+    "Write warm, professional, factually plausible website content for the business category "
+    "given in the brief. Never invent contact details that were not provided. "
+    "Reply with valid JSON only."
 )
 
 SCHEMA_HINT = """{
@@ -40,6 +46,10 @@ SCHEMA_HINT = """{
   "about_title": "About <school name>",
   "about_description": "2-3 sentence school introduction",
   "principal_message": "2 sentence message from the principal",
+  "leader_name": "principal / director full name",
+  "leader_designation": "Principal / Director / Founder",
+  "leader_experience": "e.g. 18 years in K-12 education",
+  "leader_quote": "1 short inspirational line from the leader",
   "years_excellence": "e.g. 18+ Years of Academic Excellence",
   "transport_note": "1 line about school transport",
   "school_hours": "e.g. Mon – Sat · 8:00 AM – 2:30 PM",
@@ -57,18 +67,34 @@ def default_endpoint(provider: str) -> Tuple[str, str]:
     return PROVIDER_DEFAULTS.get((provider or "openai").strip().lower(), PROVIDER_DEFAULTS["custom"])
 
 
+def _category_meta(brief: Dict[str, Any]) -> Tuple[str, str]:
+    """(category key, human label) from the brief — defaults to school."""
+    try:
+        from app.core import site_categories
+
+        key = str(brief.get("category") or "school").strip().lower()
+        if key not in site_categories.CATEGORY_KEYS:
+            key = "school"
+        row = site_categories.CATEGORY_BY_KEY.get(key) or {}
+        return key, str(row.get("label") or "Schools")
+    except Exception:
+        return "school", "Schools"
+
+
 def build_brief_text(brief: Dict[str, Any]) -> str:
     rows = []
+    _key, cat_label = _category_meta(brief)
     labels = {
-        "school_name": "School name",
-        "board": "Board",
+        "category": "Business category",
+        "school_name": "Business / institution name",
+        "board": "Board / accreditation (if any)",
         "city": "City",
         "address": "Address",
-        "principal_name": "Principal",
+        "principal_name": "Owner / leader name",
         "phone": "Phone",
         "email": "Email",
-        "classes": "Classes offered",
-        "subjects": "Subjects / streams",
+        "classes": "Programmes / services",
+        "subjects": "Specialities",
         "facilities": "Facilities",
         "tagline": "Existing tagline",
         "theme": "Preferred theme",
@@ -77,24 +103,76 @@ def build_brief_text(brief: Dict[str, Any]) -> str:
     }
     for key, label in labels.items():
         val = str(brief.get(key) or "").strip()
+        if key == "category":
+            val = cat_label
         if val:
             rows.append(f"- {label}: {val}")
-    return "\n".join(rows) or "- School name: Unnamed School"
+    return "\n".join(rows) or f"- Business category: {cat_label}\n- Name: Unnamed business"
+
+
+def _category_vocabulary(key: str) -> str:
+    """Reference vocabulary from the shipped category demo, used as a style seed."""
+    row = site_categories.CATEGORY_COPY.get(key) or {}
+    if not row:
+        return ""
+    programmes = [str(p.get("title") or "") for p in (row.get("programmes") or []) if isinstance(p, dict)]
+    highlights = [str(h) for h in (row.get("highlights") or [])][:5]
+    faqs = [str(f.get("question") or "") for f in (row.get("faqs") or []) if isinstance(f, dict)][:3]
+    parts = []
+    if programmes:
+        parts.append(f"typical offerings: {', '.join(programmes[:4])}")
+    if highlights:
+        parts.append(f"typical trust points: {', '.join(highlights)}")
+    if faqs:
+        parts.append(f"typical buyer questions: {' | '.join(faqs)}")
+    return "; ".join(parts)
 
 
 def build_prompt(brief: Dict[str, Any]) -> str:
+    key, cat_label = _category_meta(brief)
+    tone = str(brief.get("tone") or "warm, professional").strip()
+    language = str(brief.get("language") or "English").strip() or "English"
+    vocab = _category_vocabulary(key)
+    if key == "school":
+        rules = (
+            "Create complete website content for this school using ONLY the details below.\n\n"
+            "Rules:\n"
+            "- Write content for every page: Home, About Us, Academics, Admissions, Gallery, Contact Us.\n"
+            "- 4 to 6 programmes that map to the classes and subjects given.\n"
+            "- 3 gallery achiever cards with realistic Indian student names.\n"
+            "- 4 parent FAQs.\n"
+            "- The header brand and footer note must use the exact school name given.\n"
+        )
+    else:
+        rules = (
+            f"Create complete website content for this {cat_label} business using ONLY the details below.\n\n"
+            "Rules:\n"
+            "- Write content for every page: Home, About, Services/Programmes, Gallery, Appointments/Enquiry, Contact.\n"
+            "- Never use school-only words (classes, board results, admissions) unless the category is education.\n"
+            "- 4 to 6 programmes/services that match this business category and the services given.\n"
+            "- 3 gallery cards showcasing real work, team or facility.\n"
+            "- 4 customer FAQs for this category.\n"
+            "- Field names stay the same, but their meaning follows the category: "
+            "`classes_offered` = programmes/services, `school_hours` = opening/OPD hours, "
+            "`transport_note` = delivery / home-visit / visit note, `board` = certification or blank.\n"
+            "- The header brand and footer note must use the exact business name given.\n"
+        )
+    quality = (
+        f"- Tone: {tone}. Language: {language}.\n"
+        + (f"- Use this industry vocabulary for inspiration, never copy it verbatim: {vocab}.\n" if vocab else "")
+        + "- Every headline must be specific to this business; no generic filler like 'Welcome to our website'.\n"
+        "- Mention the city naturally in at least one section when it is known.\n"
+        "- Never invent a phone number, email or address that is not in the brief; leave them blank instead.\n"
+        "- No emojis. No markdown. Plain publish-ready text only.\n"
+        "- Completeness: tagline, hero_title, hero_subtitle, about_title, about_description, "
+        "principal_message, admission_notice, footer_note, seo, highlights, programs, gallery, faqs "
+        "must ALL be present and non-empty.\n"
+    )
     return (
-        "Create complete website content for this school using ONLY the details below.\n\n"
-        f"{build_brief_text(brief)}\n\n"
-        "Rules:\n"
-        "- Write content for every page: Home, About Us, Academics, Admissions, Gallery, Contact Us.\n"
-        "- 4 to 6 programmes that map to the classes and subjects given.\n"
-        "- 3 gallery achiever cards with realistic Indian student names.\n"
-        "- 4 parent FAQs.\n"
-        "- The header brand and footer note must use the exact school name given.\n"
+        f"{rules}{quality}\n{build_brief_text(brief)}\n\n"
         "- Keep every text field concise and ready to publish.\n"
-        "- If no 'Preferred theme' is given, pick the single best theme for this school's positioning "
-        "(royal = premium legacy, emerald = modern growth, crimson = traditional academic, indigo = STEM/tech) "
+        "- If no 'Preferred theme' is given, pick the single best theme for this positioning "
+        "(royal = premium legacy, emerald = modern growth, crimson = traditional, indigo = STEM/tech) "
         "and return it in `theme`.\n"
         f"- Return JSON exactly in this shape:\n{SCHEMA_HINT}"
     )
@@ -127,6 +205,7 @@ async def call_ai(
     prompt: str,
     timeout: float = 90.0,
     max_tokens: int = 2200,
+    system: Optional[str] = None,
 ) -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     headers = {
@@ -141,36 +220,55 @@ async def call_ai(
         "max_tokens": max_tokens,
         "response_format": {"type": "json_object"},
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system or SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
         ],
     }
+    # Industry-grade resilience: retry transient provider failures with backoff.
+    last_error = "AI provider error"
     async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.post(url, headers=headers, json=payload)
-        if resp.status_code >= 400:
-            # Retry once without response_format for providers that reject it
-            payload.pop("response_format", None)
-            resp = await client.post(url, headers=headers, json=payload)
-        if resp.status_code >= 400:
-            detail = resp.text[:300]
-            raise RuntimeError(f"AI provider error ({resp.status_code}): {detail}")
-        data = resp.json()
+        for attempt in range(3):
+            try:
+                resp = await client.post(url, headers=headers, json=payload)
+            except httpx.HTTPError as exc:
+                last_error = f"AI provider unreachable: {exc}"
+                await asyncio.sleep(0.8 * (2**attempt))
+                continue
+            if resp.status_code >= 400:
+                # Retry once without response_format for providers that reject it
+                if "response_format" in payload:
+                    payload.pop("response_format", None)
+                    try:
+                        resp = await client.post(url, headers=headers, json=payload)
+                    except httpx.HTTPError as exc:
+                        last_error = f"AI provider unreachable: {exc}"
+                        await asyncio.sleep(0.8 * (2**attempt))
+                        continue
+                if resp.status_code in (408, 409, 425, 429, 500, 502, 503, 504):
+                    last_error = f"AI provider error ({resp.status_code}): {resp.text[:300]}"
+                    await asyncio.sleep(0.9 * (2**attempt))
+                    continue
+                raise RuntimeError(f"AI provider error ({resp.status_code}): {resp.text[:300]}")
+            data = resp.json()
+            choices = data.get("choices") or []
+            if not choices:
+                last_error = "AI provider returned an empty response."
+                await asyncio.sleep(0.6)
+                continue
+            message = choices[0].get("message") or {}
+            content = message.get("content")
+            if isinstance(content, list):
+                content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+            if not str(content or "").strip():
+                # Reasoning models may return the answer in a side channel.
+                alt = message.get("reasoning_content") or message.get("reasoning")
+                if isinstance(alt, str) and alt.strip():
+                    content = alt
+            if str(content or "").strip():
+                return str(content)
+            last_error = "AI provider returned an empty response."
+    raise RuntimeError(last_error)
 
-    choices = data.get("choices") or []
-    if not choices:
-        raise RuntimeError("AI provider returned an empty response.")
-    message = choices[0].get("message") or {}
-    content = message.get("content")
-    if isinstance(content, list):
-        content = "".join(
-            part.get("text", "") for part in content if isinstance(part, dict)
-        )
-    if not str(content or "").strip():
-        # Reasoning models may return the answer in a side channel.
-        alt = message.get("reasoning_content") or message.get("reasoning")
-        if isinstance(alt, str) and alt.strip():
-            content = alt
-    return str(content or "")
 
 
 async def generate_site_content(
@@ -182,11 +280,15 @@ async def generate_site_content(
     if not api_key:
         raise RuntimeError("AI API key is not configured.")
     resolved_model = (model or "").strip() or "gpt-4o-mini"
+    prompt = build_prompt(brief)
+    cached = _cache_get(prompt)
+    if cached is not None:
+        return json.loads(json.dumps(cached))
     raw = await call_ai(
         api_key,
         base_url or "https://api.openai.com/v1",
         resolved_model,
-        build_prompt(brief),
+        prompt,
         timeout=150.0,
         max_tokens=8000,
     )
@@ -195,7 +297,236 @@ async def generate_site_content(
         raise RuntimeError(
             f"AI response could not be parsed as JSON. Try another model. (chars={len(raw)})"
         )
-    return data
+    data = normalize_site_content(data, brief)
+    _cache_put(prompt, data)
+    return json.loads(json.dumps(data))
+
+
+# ================= SCALE & STABILITY LAYER =================
+# Identical briefs inside a short window reuse the same generation, which keeps
+# repeat builds instant and protects the provider from burst traffic.
+_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_CACHE_TTL = 900.0
+_CACHE_MAX = 200
+
+
+def _cache_key(prompt: str) -> str:
+    return hashlib.sha1(prompt.encode("utf-8", "ignore")).hexdigest()
+
+
+def _cache_get(prompt: str) -> Optional[Dict[str, Any]]:
+    key = _cache_key(prompt)
+    hit = _CACHE.get(key)
+    if not hit:
+        return None
+    stamp, payload = hit
+    if time.time() - stamp > _CACHE_TTL:
+        _CACHE.pop(key, None)
+        return None
+    return payload
+
+
+def _cache_put(prompt: str, payload: Dict[str, Any]) -> None:
+    if len(_CACHE) >= _CACHE_MAX:
+        for k in sorted(_CACHE, key=lambda k: _CACHE[k][0])[: _CACHE_MAX // 4]:
+            _CACHE.pop(k, None)
+    _CACHE[_cache_key(prompt)] = (time.time(), payload)
+
+
+def _s(value: Any, limit: int = 400) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    return text[:limit]
+
+
+def _clean_rows(items: Any, keys: List[str], limit: int) -> List[Dict[str, str]]:
+    rows: List[Dict[str, str]] = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        row = {k: _s(item.get(k), 220) for k in keys}
+        if any(row.values()):
+            rows.append(row)
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def normalize_site_content(data: Dict[str, Any], brief: Dict[str, Any]) -> Dict[str, Any]:
+    """Make any provider's output publish-safe: fixed shape, sane lengths, no ghosts."""
+    out: Dict[str, Any] = dict(data or {})
+    brand = _s(brief.get("school_name") or brief.get("brand_name"), 120)
+
+    for key, limit in (
+        ("tagline", 120),
+        ("hero_title", 160),
+        ("hero_subtitle", 400),
+        ("board", 60),
+        ("admission_notice", 300),
+        ("classes_offered", 200),
+        ("admission_fee_note", 240),
+        ("about_title", 140),
+        ("about_description", 900),
+        ("principal_message", 700),
+        ("leader_name", 90),
+        ("leader_designation", 90),
+        ("leader_experience", 120),
+        ("leader_quote", 200),
+        ("years_excellence", 90),
+        ("transport_note", 200),
+        ("school_hours", 120),
+        ("footer_note", 200),
+    ):
+        out[key] = _s(out.get(key), limit)
+
+    if brand:
+        out.setdefault("about_title", f"About {brand}")
+        out["about_title"] = out["about_title"] or f"About {brand}"
+    # Never let the model invent contact details that were not supplied.
+    contact = out.get("contact") if isinstance(out.get("contact"), dict) else {}
+    for key in ("phone", "email", "address", "city"):
+        given = _s(brief.get(key), 200)
+        contact[key] = given or (_s(contact.get(key), 200) if given else "")
+    out["contact"] = contact
+
+    seo = out.get("seo") if isinstance(out.get("seo"), dict) else {}
+    out["seo"] = {
+        "title": _s(seo.get("title") or (f"{brand} — {out.get('tagline')}" if brand else out.get("tagline")), 60),
+        "description": _s(seo.get("description") or out.get("hero_subtitle"), 155),
+    }
+
+    highlights = out.get("highlights")
+    out["highlights"] = [_s(h, 80) for h in (highlights if isinstance(highlights, list) else []) if _s(h)][:6]
+    out["programs"] = _clean_rows(out.get("programs"), ["title", "description", "category", "meta"], 12)
+    if not out["programs"]:
+        out["programs"] = _clean_rows(out.get("programmes"), ["title", "description", "meta"], 8)
+    out.pop("programmes", None)
+    out["gallery"] = _clean_rows(
+        out.get("gallery"),
+        ["student_name", "class_or_batch", "achievement", "category", "quote"],
+        6,
+    )
+    out["faqs"] = _clean_rows(out.get("faqs"), ["question", "answer"], 8)
+
+    theme = _s(out.get("theme"), 20).lower()
+    out["theme"] = theme if theme in ("royal", "emerald", "crimson", "indigo") else ""
+    return out
+
+
+# ---- progressive generation (SSE) ----
+_STAGE_LABELS = [
+    ("brief", "Reading your brief and business profile"),
+    ("theme", "Choosing the theme and photos"),
+    ("copy", "Writing headlines, about and programmes"),
+    ("pages", "Filling FAQs, gallery and contact"),
+    ("polish", "Checking everything before review"),
+]
+
+_PARTIAL_KEYS = ("tagline", "hero_title", "hero_subtitle", "about_title", "admission_notice")
+
+
+def _partial_fields(buffer: str) -> Dict[str, str]:
+    """Pull finished string fields out of a half-written JSON object."""
+    found: Dict[str, str] = {}
+    for key in _PARTIAL_KEYS:
+        match = re.search(rf'"{key}"\s*:\s*"((?:[^"\\]|\\.)*)"', buffer)
+        if match:
+            try:
+                found[key] = json.loads(f'"{match.group(1)}"')[:400]
+            except Exception:
+                found[key] = match.group(1)[:400]
+    return found
+
+
+async def stream_site_content(
+    api_key: str,
+    base_url: Optional[str],
+    model: Optional[str],
+    brief: Dict[str, Any],
+    timeout: float = 180.0,
+) -> AsyncIterator[Dict[str, Any]]:
+    """Yield staged progress + finished fields while the model is still writing.
+
+    The caller persists the draft at the end (`done` event), so the browser shows
+    real content appearing instead of a spinner.
+    """
+    if not api_key:
+        raise RuntimeError("AI API key is not configured.")
+    prompt = build_prompt(brief)
+    cached = _cache_get(prompt)
+    if cached is not None:
+        yield {"event": "stage", "stage": "cache", "pct": 96}
+        yield {"event": "done", "data": json.loads(json.dumps(cached)), "cached": True}
+        return
+
+    for i, (stage, label) in enumerate(_STAGE_LABELS):
+        yield {"event": "stage", "stage": stage, "label": label, "pct": 8 + i * 16}
+
+    url = base_url.rstrip("/") + "/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://eduvault.in",
+        "X-Title": "EduVault AI Website Builder",
+    }
+    payload = {
+        "model": (model or "").strip() or "gpt-4o-mini",
+        "temperature": 0.7,
+        "max_tokens": 8000,
+        "stream": True,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+    }
+    buffer: List[str] = []
+    seen: Dict[str, str] = {}
+    streamed_any = False
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream("POST", url, headers=headers, json=payload) as resp:
+                if resp.status_code >= 400:
+                    await resp.aread()
+                    raise RuntimeError(f"AI provider error ({resp.status_code}): {resp.text[:300]}")
+                async for line in resp.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    chunk = line[5:].strip()
+                    if not chunk or chunk == "[DONE]":
+                        continue
+                    try:
+                        frame = json.loads(chunk)
+                    except Exception:
+                        continue
+                    choices = frame.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    piece = delta.get("content")
+                    if isinstance(piece, list):
+                        piece = "".join(p.get("text", "") for p in piece if isinstance(p, dict))
+                    if not piece:
+                        continue
+                    streamed_any = True
+                    buffer.append(str(piece))
+                    found = _partial_fields("".join(buffer))
+                    for key, value in found.items():
+                        if seen.get(key) != value and value.strip():
+                            seen[key] = value
+                            yield {"event": "field", "key": key, "value": value}
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"AI provider unreachable: {exc}") from exc
+
+    raw = "".join(buffer)
+    data = _extract_json(raw) if raw else {}
+    if not data:
+        if not streamed_any:
+            data = await generate_site_content(api_key, base_url, model, brief)
+        else:
+            raise RuntimeError("AI stream finished but the content was not valid JSON. Please retry.")
+    data = normalize_site_content(data, brief)
+    _cache_put(prompt, data)
+    yield {"event": "done", "data": json.loads(json.dumps(data))}
+
 
 
 # ================= 1-CLICK QUICK GENERATE · SECTION REWRITE =================
@@ -302,7 +633,280 @@ async def rewrite_section(
     return text.strip().strip('"').strip()[:900]
 
 
+# ================= AI FIELD COPY (Write with AI / Fill with AI inside the visual editor) =================
+
+FIELD_SYSTEM_PROMPT = (
+    "You are a senior conversion copywriter and brand strategist for Indian and US businesses: "
+    "schools, coaching institutes, universities, digital marketing agencies, real-estate brands, "
+    "pharmacies, pathology labs, tax & accounting firms, gyms and hospitals/clinics. "
+    "You write publish-ready website copy for ONE field at a time, tuned to the business category, "
+    "the page section and the exact purpose of that field. "
+    "Never invent phone numbers, emails, prices, addresses, staff names or awards. "
+    "Reply with valid JSON only."
+)
+
+# What each field is for — keeps the model on-purpose instead of generic filler.
+FIELD_PURPOSE: Dict[str, str] = {
+    "hero_kicker": "small eyebrow label above the main headline (2-5 words)",
+    "hero_title": "main hero headline: benefit-led, specific, max 12 words",
+    "hero_subtitle": "hero supporting sentence, 1-2 sentences, 15-30 words",
+    "hero_cta_primary": "primary call-to-action button label, 2-4 words",
+    "hero_cta_secondary": "secondary call-to-action label, 2-4 words",
+    "trusted_title": "trust banner heading, 2-5 words, all caps energy",
+    "trusted_body": "why families/clients trust this brand: 1-2 sentences, 20-40 words",
+    "intro_title": "introduction section heading, max 14 words",
+    "about_title": "about section heading, 2-6 words",
+    "about_description": "about paragraph: 2-3 sentences, 35-70 words, concrete and human",
+    "about_heading": "about section heading, 2-6 words",
+    "about_cta": "button label, 2-4 words",
+    "labs_title": "programmes / facilities section heading, max 12 words",
+    "labs_sub": "one supporting sentence under that heading, 15-30 words",
+    "campus_explore_title": "campus or location card heading, max 10 words",
+    "campus_branch_badge": "short badge text, e.g. curriculum or city, 1-4 words",
+    "faq_title": "FAQ section heading, 2-5 words",
+    "reviews_title": "reviews section heading, 3-8 words",
+    "reviews_sub": "one supporting line under the reviews heading, 10-20 words",
+    "reviews_empty": "polite empty-state line shown before any review exists, max 8 words",
+    "footer_note": "one short publish-ready footer line, max 16 words",
+    "footer_col1_title": "footer column heading, 1-3 words",
+    "footer_col2_title": "footer column heading, 1-3 words",
+    "footer_rights": "legal rights line, e.g. All rights reserved.",
+    "btn_admission": "admissions button label, 1-3 words",
+    "btn_apply_now": "apply button label, 1-3 words",
+    "btn_enquire": "enquiry button label, 1-3 words",
+    "btn_chat_us": "chat button label, 1-3 words",
+    "btn_need_help": "sticky side-tab label, max 3 words",
+    "btn_submit_inquiry": "form submit button label, 2-4 words",
+    "form_name": "form label for the visitor's name",
+    "form_phone": "form label for the phone number",
+    "form_inquiry": "form label for the enquiry textarea",
+    "form_inquiry_placeholder": "placeholder hint inside the enquiry textarea, max 18 words",
+    "contact_title": "contact page heading, 2-5 words",
+    "contact_subtitle": "one supporting line under the contact heading, 10-25 words",
+    "board_label": "field label for the board / accreditation",
+    "affiliation_label": "field label for the affiliation number",
+    "school_code_label": "field label for the institution code",
+    "grades_label": "field label for the classes / grades offered",
+    "timings_label": "field label for the working hours",
+    "principal_message_title": "heading above the leader's message",
+    "principal_label": "role label of the leader, e.g. Principal",
+    "vision_title": "vision section heading",
+    "mission_title": "mission section heading",
+    "classes_offered": "classes / programmes range, e.g. Nursery to Class XII",
+    "admission_session": "academic session year range, e.g. 2026-27",
+    "session_label": "short label above the session year",
+    "timings_value": "working hours value, e.g. 08:00 AM - 02:30 PM",
+    "grades_value": "grades value, e.g. Pre-Nursery - Grade XII",
+    "board_value": "board or accreditation value",
+}
+
+FIELD_KIND_RULES: Dict[str, str] = {
+    "longtext": "Write 2-4 sentences (35-80 words). No bullet points, no markdown.",
+    "text": "Write in 1 line only. Short and punchy: max 10 words unless the purpose says otherwise.",
+    "list": (
+        "Write 4-6 separate short lines, one point per line. "
+        "No numbering, no bullet characters, no markdown — plain text lines only."
+    ),
+    "icon": "Not applicable.",
+}
+
+AI_MODE_RULES: Dict[str, str] = {
+    "rewrite": (
+        "IMPROVE the existing text. Keep every real fact, name and number that appears in it. "
+        "Make it sharper, more specific and more persuasive. Never add invented facts."
+    ),
+    "generate": (
+        "Write the field from scratch. Use only the supplied business facts and the category "
+        "vocabulary. Keep it publish-ready for the current year."
+    ),
+    "fill": (
+        "Write fresh copy for each requested field. Keep every field consistent with the others "
+        "in the same section: same voice, same promise, no repeated wording."
+    ),
+}
+
+
+def _field_purpose(key: str, label: str = "") -> str:
+    base = str(key or "").split(".")[-1]
+    if base in ("items", "highlights", "points"):
+        return "one short highlight / bullet point, 6-14 words"
+    if base in ("cta_title", "cta_label"):
+        return "a short call-to-action button or heading, max 6 words"
+    if base == "cta_body":
+        return "one warm closing line inviting the visitor to get in touch, 12-25 words"
+    if base in FIELD_PURPOSE:
+        return FIELD_PURPOSE[base]
+    if base.startswith("faq_q_"):
+        return "a single realistic question a prospective customer/parent would ask"
+    if base.startswith("faq_a_"):
+        return "a direct answer to that question, 1-2 sentences, 15-40 words"
+    if base.startswith("faq_"):
+        return "a realistic FAQ question or its short answer"
+    if base.startswith("program") or base.startswith("programme"):
+        return "a programme / service name or its one-line description"
+    if base.startswith("review"):
+        return "a genuine-sounding review line, 12-30 words, no superlative stuffing"
+    if base.startswith("achiever"):
+        return "an achiever card label, name, achievement or batch, max 8 words"
+    if base.startswith("footer_"):
+        return "a short footer line, max 10 words"
+    if base.startswith("nav_"):
+        return "a menu label, 1-2 words"
+    if base.startswith("mission"):
+        return "mission copy, 1-2 sentences, 20-40 words"
+    if base.startswith("vision"):
+        return "vision copy, 1-2 sentences, 20-40 words"
+    if base.startswith("why_"):
+        return "a reason-to-choose point, 8-20 words"
+    return f'a website {label or "text"} for this section, short and publish-ready'
+
+
+def field_copy_prompt(payload: Dict[str, Any]) -> str:
+    """Build ONE prompt that returns JSON {key: copy} for every requested field."""
+    brief = dict(payload or {})
+    category = str(brief.get("category") or "school").strip().lower()
+    preset = CATEGORY_PRESETS.get(category) or CATEGORY_PRESETS["school"]
+    vocab = _category_vocabulary(category)
+    brand = str(brief.get("brand") or preset.get("sample_brand") or "the business").strip()
+    section = str(brief.get("section") or "General").strip()
+    tone = str(brief.get("tone") or preset.get("tone") or "warm, professional").strip()
+    mode = str(brief.get("mode") or "rewrite").strip().lower()
+    if mode not in AI_MODE_RULES:
+        mode = "rewrite"
+    instruction = str(brief.get("instruction") or "").strip()[:400]
+    language = str(brief.get("language") or "English").strip() or "English"
+    context = str(brief.get("context") or "").strip()[:700]
+    fields = [f for f in (brief.get("fields") or []) if isinstance(f, dict)][:12]
+    if not fields:
+        fields = [{"key": "value", "label": "Website text", "kind": "text", "current": ""}]
+
+    lines: List[str] = []
+    lines.append(f"Business: {brand}")
+    lines.append(f"Business category: {preset.get('label')} ({category})")
+    lines.append(f"Primary audience: {preset.get('audience')}")
+    if vocab:
+        lines.append(f"Category reference vocabulary: {vocab}")
+    lines.append(f"Website section: {section}")
+    lines.append(f"Brand tone: {tone}")
+    lines.append(f"Language: {language}")
+    lines.append(f"Task: {AI_MODE_RULES[mode]}")
+    if context:
+        lines.append(f"Known facts (use only these, do not contradict or extend): {context}")
+    if instruction:
+        lines.append(f"Extra instruction from the editor: {instruction}")
+
+    lines.append("")
+    lines.append("Fields to write:")
+    for idx, f in enumerate(fields, start=1):
+        key = str(f.get("key") or f"field_{idx}")
+        kind = str(f.get("kind") or "text").lower()
+        current = str(f.get("current") or "").strip()[:600]
+        lines.append(
+            f'{idx}. key="{key}" | field: {f.get("label") or key} | purpose: {_field_purpose(key, str(f.get("label") or ""))}'
+        )
+        lines.append(f"   length/style: {FIELD_KIND_RULES.get(kind, FIELD_KIND_RULES['text'])}")
+        if current:
+            lines.append(f"   current text: {current}")
+
+    lines.append("")
+    lines.append(
+        "Return ONLY a JSON object where every key is exactly the field key above and every value is "
+        'the finished copy. Example: {"hero_title": "...", "hero_subtitle": "..."}'
+    )
+    lines.append("No markdown, no commentary, no extra keys.")
+    return "\n".join(lines)
+
+
+def _coerce_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, list):
+        return "\n".join(_coerce_text(v) for v in value if _coerce_text(v))
+    if isinstance(value, dict):
+        for k in ("text", "value", "copy", "answer", "value_text"):
+            if k in value:
+                return _coerce_text(value[k])
+    return ""
+
+
+def normalize_field_values(raw: str, requested: List[str]) -> Dict[str, str]:
+    """Map the model reply onto the requested keys, tolerant of near-miss keys."""
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
+        text = re.sub(r"```$", "", text).strip()
+    data: Any = {}
+    try:
+        data = json.loads(text)
+    except Exception:
+        data = _extract_json(text) or {}
+    # A single field + a plain-prose reply (model ignored the JSON rule) still works.
+    if not isinstance(data, dict):
+        plain = _coerce_text(data)
+        if plain and len(requested) == 1:
+            return {requested[0]: plain[:1500]}
+        data = {}
+    # Some models wrap the payload: {"fields": {...}} / {"result": {...}}
+    for wrapper in ("fields", "result", "content", "data"):
+        inner = data.get(wrapper)
+        if isinstance(inner, dict) and inner:
+            data = inner
+            break
+
+    out: Dict[str, str] = {}
+    lower_map = {str(k).lower(): v for k, v in data.items()}
+    for key in requested:
+        val = data.get(key)
+        if val is None:
+            val = lower_map.get(str(key).lower())
+        if val is None:
+            # faq_q_1 ↔ faq_0_q_1 style near matches
+            base = str(key).split(".")[-1]
+            for k, v in data.items():
+                if str(k).lower().endswith(base.lower()):
+                    val = v
+                    break
+        value = _coerce_text(val)
+        if value:
+            out[key] = value[:1500]
+    # Single field with a single stray string value: accept it.
+    if not out and len(requested) == 1:
+        for v in data.values():
+            value = _coerce_text(v)
+            if value:
+                out[requested[0]] = value[:1500]
+                break
+    return out
+
+
+async def compose_field_copy(
+    api_key: str,
+    base_url: Optional[str],
+    model: Optional[str],
+    payload: Dict[str, Any],
+) -> Dict[str, str]:
+    """Write / rewrite / fill website fields for one section, tuned to the category."""
+    if not api_key:
+        raise RuntimeError("AI API key is not configured.")
+    resolved_model = (model or "").strip() or "gpt-4o-mini"
+    prompt = field_copy_prompt(payload)
+    fields = [str((f or {}).get("key")) for f in (payload.get("fields") or []) if isinstance(f, dict)]
+    raw = await call_ai(
+        api_key,
+        base_url or "https://api.openai.com/v1",
+        resolved_model,
+        prompt,
+        timeout=90.0,
+        max_tokens=1800,
+        system=FIELD_SYSTEM_PROMPT,
+    )
+    return normalize_field_values(raw, fields)
+
+
 # ================= AI THEME DESIGNER (category → layout + colours + copy) =================
+
 
 THEME_SYSTEM_PROMPT = (
     "You are a senior product designer and brand strategist for Indian and US businesses: schools, "
@@ -424,6 +1028,14 @@ THEME_SCHEMA_HINT = """{
     "nav": ["<5-6 nav labels matching the sections>"],
     "about_title": "<heading>",
     "about": "<2-3 sentences>",
+    "leader": {
+      "name": "<leader / founder / principal / director name>",
+      "designation": "<Principal / Director / Founder / Head Doctor / Head Coach / Managing Partner>",
+      "experience": "<e.g. 18 years in education>",
+      "message": "<2-3 sentence inspirational leadership message / speech>"
+    },
+    "review_label": "<who reviews this business — Parents / Students / Clients / Patients / Members / Home Buyers>",
+    "reviews": [{"name": "<reviewer name>", "role": "<parent of class V / patient / client>", "rating": "<1-5>", "quote": "<1-2 sentence genuine review>"}],
     "section_titles": {"programmes": "<heading>", "gallery": "<heading>", "faq": "<heading>"},
     "stats": [{"value": "<e.g. 98%>", "label": "<metric name>"}],
     "programmes": [{"title": "<offering>", "description": "<1 sentence>", "meta": "<eligibility / duration / batch>"}],
@@ -466,7 +1078,8 @@ def theme_prompt(
         "- radius between 6 and 28.\n"
         "- sections: ordered array using these allowed ids only: hero, trust-stats, about, programmes, "
         "gallery, testimonials, faq, contact, admissions, results.\n"
-        "- 3 to 4 programmes/courses, 3 to 4 stats, 4 to 6 highlights, 3 faqs.\n"
+        "- Always include 'about' (with a leader message) and 'testimonials' (customer reviews) in sections.\n"
+        "- 3 to 4 programmes/courses, 3 to 4 stats, 4 to 6 highlights, 3 faqs, 3 reviews.\n"
         "- Never invent real phone numbers of existing institutions; use placeholder demo values.\n\n"
         f"Return JSON exactly in this shape:\n{THEME_SCHEMA_HINT}"
     )

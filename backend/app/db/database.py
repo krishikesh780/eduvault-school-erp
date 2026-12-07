@@ -36,9 +36,13 @@ else:
     # Supabase/Postgres: sslmode URL me hota hai, pool small rakhein (pooler limits)
     engine_kwargs = {
         "pool_pre_ping": True,
-        "pool_size": 5,
-        "max_overflow": 5,
-        "pool_recycle": 1800,
+        # Supabase session pooler caps this project at 15 clients total, so a
+        # single app instance must stay well below that (5 + pooler headroom).
+        "pool_size": 2,
+        "max_overflow": 3,
+        "pool_timeout": 15,
+        "pool_recycle": 300,
+        "pool_use_lifo": True,
     }
 engine = create_engine(cfg.DATABASE_URL, future=True, **engine_kwargs)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -335,6 +339,14 @@ def _sqlite_ai_builder_columns() -> None:
                 conn.exec_driver_sql("ALTER TABLE school_websites ADD COLUMN photos_json TEXT DEFAULT '[]'")
             if "theme_controls_json" not in existing:
                 conn.exec_driver_sql("ALTER TABLE school_websites ADD COLUMN theme_controls_json TEXT DEFAULT '{}'")
+            if "domain_mapping_status" not in existing:
+                conn.exec_driver_sql(
+                    "ALTER TABLE school_websites ADD COLUMN domain_mapping_status VARCHAR(24) DEFAULT 'none'"
+                )
+            if "domain_mapping_json" not in existing:
+                conn.exec_driver_sql(
+                    "ALTER TABLE school_websites ADD COLUMN domain_mapping_json TEXT DEFAULT '{}'"
+                )
 
     # Per-module settings (AI quota lock/limit, lock-after-publish, enabled themes).
     _ensure_column("feature_modules", "config_json", "TEXT DEFAULT '{}'")
@@ -373,6 +385,7 @@ def init_db():
     # Additive columns (all dialects) for social profiles & video gallery.
     _ensure_column("school_websites", "social_json", "TEXT DEFAULT '{}'")
     _ensure_column("school_websites", "videos_json", "TEXT DEFAULT '[]'")
+    _ensure_column("school_websites", "dns_token", "VARCHAR(64) DEFAULT ''")
     # Demo leads are captured nation-wise: store the business category + country.
     _ensure_column("saas_demo_enquiries", "category", "VARCHAR(40) DEFAULT ''")
     _ensure_column("saas_demo_enquiries", "country", "VARCHAR(60) DEFAULT ''")
@@ -384,9 +397,112 @@ def init_db():
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure website_inquiries table: %s", exc)
     _ensure_column("school_websites", "theme_controls_json", "TEXT DEFAULT '{}'")
-    _ensure_column("school_websites", "portfolio_visible", "BOOLEAN DEFAULT TRUE")
+    _ensure_column("school_websites", "portfolio_visible", "BOOLEAN DEFAULT FALSE")
     _ensure_column("school_websites", "portfolio_theme", "VARCHAR(80) DEFAULT ''")
+    # Home trust strip: 0 = not featured, 1..N = hand-picked order.
+    _ensure_column("school_websites", "featured_rank", "INTEGER DEFAULT 0")
+    # About → leader / leadership message + team, and review section terminology.
+    _ensure_column("school_websites", "leader_name", "VARCHAR(120) DEFAULT ''")
+    _ensure_column("school_websites", "leader_designation", "VARCHAR(120) DEFAULT ''")
+    _ensure_column("school_websites", "leader_photo_url", "VARCHAR(400) DEFAULT ''")
+    _ensure_column("school_websites", "leader_experience", "VARCHAR(160) DEFAULT ''")
+    _ensure_column("school_websites", "leader_quote", "VARCHAR(300) DEFAULT ''")
+    _ensure_column("school_websites", "team_json", "TEXT DEFAULT '[]'")
+    _ensure_column("school_websites", "review_label", "VARCHAR(60) DEFAULT ''")
+    # Customer reviews submitted from the public website / added by the client.
+    try:
+        from app.models.models import WebsiteReview
+
+        WebsiteReview.__table__.create(bind=engine, checkfirst=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not ensure website_reviews table: %s", exc)
     _ensure_column("schools", "business_category", "VARCHAR(40) DEFAULT 'school'")
+    # Theme visual-schema checker: 100% editable coverage before a theme can go Live.
+    _ensure_column("website_themes", "schema_score", "INTEGER DEFAULT 0")
+    _ensure_column("website_themes", "schema_status", "VARCHAR(20) DEFAULT 'draft'")
+    _ensure_column("website_themes", "schema_checked_at", "TIMESTAMP")
+    # Plan entitlements: quotas/features per plan + per-client overrides + usage.
+    _ensure_column("billing_plans", "limits_json", "TEXT DEFAULT '{}'")
+    # Plan → module entitlement per business category.
+    _ensure_column("billing_plans", "modules_json", "TEXT DEFAULT '{}'")
+    _ensure_column("billing_plans", "custom_price", "BOOLEAN DEFAULT FALSE")
+    _ensure_column("billing_plans", "is_featured", "BOOLEAN DEFAULT FALSE")
+    _ensure_column("client_subscriptions", "limits_json", "TEXT DEFAULT '{}'")
+    try:
+        from app.models.models import PlanUsage
+
+        PlanUsage.__table__.create(bind=engine, checkfirst=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not ensure plan_usage table: %s", exc)
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "UPDATE website_themes SET schema_status = 'draft' WHERE schema_status IS NULL"
+            )
+            # Shipped system (school) themes ship 100%-editable and pre-verified;
+            # every other theme starts as Draft and must pass the checker to go Live.
+            conn.exec_driver_sql(
+                "UPDATE website_themes SET schema_score = 100, schema_status = 'verified' "
+                "WHERE is_system IS TRUE AND COALESCE(schema_score, 0) = 0"
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not normalize website_themes.schema_status: %s", exc)
+    # Platform secret management: rotatable signing keys + durable platform state.
+    try:
+        from app.models.models import PlatformSetting, PlatformSigningKey
+
+        PlatformSigningKey.__table__.create(bind=engine, checkfirst=True)
+        PlatformSetting.__table__.create(bind=engine, checkfirst=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not ensure platform security tables: %s", exc)
+
+    # Session hygiene: expired refresh sessions can never be used again.
+    try:
+        from datetime import datetime, timezone
+
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "DELETE FROM refresh_sessions WHERE expires_at < :now",
+                {"now": datetime.now(timezone.utc)},
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.info("Refresh-session cleanup skipped: %s", exc)
+    # Lead automation (email-first lead engine) tables.
+    try:
+        from app.models.models import (
+            AutomationProviderConfig,
+            BillingDocument,
+            BillingPayment,
+            BillingPlan,
+            ClientService,
+            ClientSubscription,
+            LeadAutomationSetting,
+            LeadContact,
+            LeadEmailLog,
+            LeadEnrollment,
+            LeadSequence,
+            LeadSequenceStep,
+            LeadSuppression,
+        )
+
+        for _model in (
+            LeadContact,
+            LeadSequence,
+            LeadSequenceStep,
+            LeadEnrollment,
+            LeadEmailLog,
+            LeadSuppression,
+            LeadAutomationSetting,
+            BillingPlan,
+            ClientSubscription,
+            ClientService,
+            BillingDocument,
+            BillingPayment,
+            AutomationProviderConfig,
+        ):
+            _model.__table__.create(bind=engine, checkfirst=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not ensure lead automation tables: %s", exc)
     # Public notice board: exam/result/activity details with image + file attachment.
     _ensure_column("school_notices", "event_date", "VARCHAR(20) DEFAULT ''")
     _ensure_column("school_notices", "image_url", "VARCHAR(500) DEFAULT ''")
@@ -398,9 +514,53 @@ def init_db():
 
     db = SessionLocal()
     try:
-        if not seed_enabled:
-            logger.info("DB seeding disabled (RUN_DB_SEED != 1); schema is managed by Alembic.")
-            return
+        try:
+            from app.db.auth_seed import ensure_permission_catalog
+
+            ensure_permission_catalog(db)
+        except Exception:
+            pass
+        # System lead sequences are product templates, not demo data: keep them
+        # present even when RUN_DB_SEED=0 (production), one cheap count guard.
+        try:
+            from app.core.lead_templates import seed_lead_sequences
+            from app.models.models import LeadSequence
+
+            if db.query(LeadSequence).count() == 0:
+                seed_lead_sequences(db)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not seed lead sequences: %s", exc)
+            db.rollback()
+        # Default plan catalogue — only fills an empty table, never overwrites.
+        try:
+            from app.core.billing import backfill_plan_flags, seed_billing_plans
+
+            seed_billing_plans(db)
+            backfill_plan_flags(db)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not seed billing plans: %s", exc)
+            db.rollback()
+        # Business-vertical catalog is product config, not demo data: a new
+        # industry must exist in production even with RUN_DB_SEED=0.
+        try:
+            from app.core.catalog import seed_categories
+
+            seed_categories(db)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not seed website categories: %s", exc)
+            db.rollback()
+        # Super Admin sidebar registry (one row = one panel).
+        try:
+            from app.api.v1.panels import seed_admin_panels
+
+            seed_admin_panels(db)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not seed admin panels: %s", exc)
+            db.rollback()
+        # Shipped client modules and website themes are product config, not demo
+        # rows: both seeders are additive, so they must also run in production
+        # (RUN_DB_SEED=0) or a release that ships a new module/theme never shows
+        # up there. They never overwrite Super Admin edits.
         try:
             from app.api.v1.features import seed_feature_modules
 
@@ -414,6 +574,10 @@ def init_db():
             seed_website_themes(db)
         except Exception:
             pass
+
+        if not seed_enabled:
+            logger.info("DB seeding disabled (RUN_DB_SEED != 1); schema is managed by Alembic.")
+            return
 
         # Ensure existing school websites have default student gallery cards if empty
         for site in db.query(SchoolWebsite).all():

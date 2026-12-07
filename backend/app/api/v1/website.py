@@ -5,27 +5,33 @@ import copy
 import hashlib
 import hmac
 import json
+import logging
 import os
+import random
 import re
-import smtplib
 import time
 import uuid
 from datetime import datetime, timezone
-from email.mime.text import MIMEText
-from typing import Any, Dict, List, Optional
+from html import escape as html_escape
+from html.parser import HTMLParser
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
 from app.api.v1.features import require_feature
-from app.core import site_categories
+from app.core import plans as _P
+from app.core import platform_theme, site_categories
 from app.core.ai_site import (
     PRESETS,
     PROVIDER_DEFAULTS,
     PROVIDER_LABELS,
     build_quick_prompt,
+    compose_field_copy,
     default_endpoint,
     generate_site_content,
     generate_theme_design,
+    normalize_site_content,
     rewrite_section,
+    stream_site_content,
 )
 from app.core.auth import (
     ALL_ADMIN_PERMS,
@@ -33,15 +39,19 @@ from app.core.auth import (
     get_current_school,
     hash_password,
     parse_permissions,
+    require_admin_any,
     require_admin_perm,
-    require_super_admin,
+    require_school_perm_school,
+    require_website_reviews,
     tenant_status,
 )
 from app.core.brand_color import brand_from_image
 from app.core.config import get_settings
+from app.core.mailer import current_settings, is_configured
+from app.core.mailer import send_email as send_mail
 from app.core.storage import read_bytes, repair_media_list, repair_media_url
 from app.db.database import DEFAULT_GALLERY, DEFAULT_PROGRAMS, engine, get_db
-from app.models.auth_models import AuthUser
+from app.models.auth_models import AuthUser, Role, RolePermission
 from app.models.models import (
     AdminTeamMember,
     AdmissionApplication,
@@ -59,15 +69,19 @@ from app.models.models import (
     SchoolWebsite,
     Student,
     WebsiteInquiry,
+    WebsiteReview,
     WebsiteTheme,
     current_session,
 )
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["School Website Builder"])
+
+logger = logging.getLogger("eduvault.website")
 
 ALLOWED_THEMES = {"royal", "emerald", "crimson", "indigo"}
 AI_THEME_ORDER = ["royal", "emerald", "crimson", "indigo"]
@@ -82,6 +96,19 @@ THEME_IMAGE_KEYS = (
     "enquiry_banner",
 )
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+# Client-uploaded logos / icons / extra photos on top of the stock slots.
+THEME_IMAGE_EXTRA_RE = re.compile(r"^(icon|logo|photo|image|banner)_[a-z0-9_]{1,32}$")
+# Theme-specific slots (leader_photo, footer_card, gallery_3, sip_1, AI-theme
+# slots…). Without this every click-to-replace upload outside the six school
+# slots was dropped on save and the page never changed.
+THEME_IMAGE_SLOT_RE = re.compile(r"^[a-z0-9_]{1,40}$")
+
+
+def _is_theme_image_key(raw: Any) -> bool:
+    key = str(raw or "").strip().lower()
+    if not key:
+        return False
+    return key in THEME_IMAGE_KEYS or bool(THEME_IMAGE_EXTRA_RE.match(key)) or bool(THEME_IMAGE_SLOT_RE.match(key))
 THEME_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}$")
 _THEMES_SEEDED = False
 
@@ -110,6 +137,227 @@ def _pick(value: Any, allowed: List[str], fallback: str) -> str:
 # Layout families shipped in the public site bundle. A theme (system or custom)
 # maps to exactly one of these; only colours / labels change.
 THEME_LAYOUTS = ("emerald", "crimson", "royal", "indigo")
+
+# ---------------------------------------------------------------------------
+# Custom-theme starter kit
+# ---------------------------------------------------------------------------
+# Every theme renders through `GenericThemeView`, driven purely by a `design`
+# spec. These templates are the "pre-built layouts" a designer picks when adding
+# a theme: each one is already 100% schema-compliant (all copy goes through
+# `ed` / `et`, every image through `edImg`), so a brand-new theme is editable in
+# the visual editor from the first save — no React changes required.
+#
+# Keep DESIGN_SECTIONS in sync with SECTION_SCHEMA (frontend themeSchema.js).
+DESIGN_SECTIONS: List[Dict[str, str]] = [
+    {"id": "hero", "label": "Hero", "kind": "text", "note": "Headline, subtitle + 2 CTAs, hero image"},
+    {"id": "trust-stats", "label": "Stats", "kind": "text", "note": "3–4 proof numbers"},
+    {"id": "about", "label": "About & Leadership", "kind": "text", "note": "About copy + leader name/message/photo"},
+    {"id": "programmes", "label": "Programmes / Services", "kind": "list", "note": "Repeatable cards (title, description, meta)"},
+    {"id": "gallery", "label": "Gallery", "kind": "image", "note": "Photo grid — every tile uploadable"},
+    {"id": "testimonials", "label": "Reviews", "kind": "list", "note": "Customer quotes with name + rating"},
+    {"id": "faq", "label": "FAQs", "kind": "list", "note": "Question / answer rows"},
+    {"id": "admissions", "label": "Admissions / Enquiry", "kind": "form", "note": "Lead form + intro copy"},
+    {"id": "contact", "label": "Contact", "kind": "form", "note": "Address, phone, email, map"},
+]
+DESIGN_SECTION_IDS = [s["id"] for s in DESIGN_SECTIONS]
+
+DESIGN_TOKENS = {
+    "hero_style": ["split", "full-image", "gradient", "minimal"],
+    "font_pair": ["modern", "classic", "editorial", "geometric"],
+    "density": ["airy", "balanced", "compact"],
+    "card_style": ["soft", "sharp", "glass"],
+    "nav_style": ["topbar", "centered", "minimal"],
+}
+
+THEME_LAYOUT_TEMPLATES: List[Dict[str, Any]] = [
+    {
+        "id": "classic-split",
+        "label": "Classic Split",
+        "hint": "Photo beside the headline. The safest all-round layout.",
+        "design": {
+            "hero_style": "split",
+            "font_pair": "modern",
+            "density": "balanced",
+            "card_style": "soft",
+            "nav_style": "topbar",
+            "sections": ["hero", "trust-stats", "about", "programmes", "gallery", "testimonials", "faq", "contact"],
+        },
+    },
+    {
+        "id": "hero-led",
+        "label": "Hero Led",
+        "hint": "Full-bleed image hero, then proof, then programmes.",
+        "design": {
+            "hero_style": "full-image",
+            "font_pair": "editorial",
+            "density": "airy",
+            "card_style": "soft",
+            "nav_style": "centered",
+            "sections": ["hero", "about", "programmes", "trust-stats", "gallery", "testimonials", "faq", "contact"],
+        },
+    },
+    {
+        "id": "conversion",
+        "label": "Conversion First",
+        "hint": "Enquiry form high on the page — best for lead-gen sites.",
+        "design": {
+            "hero_style": "gradient",
+            "font_pair": "geometric",
+            "density": "compact",
+            "card_style": "sharp",
+            "nav_style": "topbar",
+            "sections": ["hero", "admissions", "trust-stats", "programmes", "about", "testimonials", "faq", "contact"],
+        },
+    },
+    {
+        "id": "catalogue",
+        "label": "Catalogue / Portfolio",
+        "hint": "Services and photos lead; copy follows.",
+        "design": {
+            "hero_style": "minimal",
+            "font_pair": "modern",
+            "density": "balanced",
+            "card_style": "glass",
+            "nav_style": "minimal",
+            "sections": ["hero", "programmes", "gallery", "about", "trust-stats", "testimonials", "faq", "contact"],
+        },
+    },
+    {
+        "id": "trust-first",
+        "label": "Trust First",
+        "hint": "Reviews and FAQs right after the hero — services and clinics.",
+        "design": {
+            "hero_style": "split",
+            "font_pair": "classic",
+            "density": "balanced",
+            "card_style": "soft",
+            "nav_style": "topbar",
+            "sections": ["hero", "testimonials", "trust-stats", "about", "programmes", "faq", "gallery", "contact"],
+        },
+    },
+    {
+        "id": "long-story",
+        "label": "Long Story",
+        "hint": "Full narrative page — every schema section, in order.",
+        "design": {
+            "hero_style": "full-image",
+            "font_pair": "editorial",
+            "density": "airy",
+            "card_style": "soft",
+            "nav_style": "centered",
+            "sections": ["hero", "trust-stats", "about", "programmes", "gallery", "testimonials", "admissions", "faq", "contact"],
+        },
+    },
+]
+
+
+# Why each vertical starts from a given blueprint. Kept server-side so the
+# console, the AI studio and any future client share one recommendation source.
+THEME_BLUEPRINT_RECOMMENDATIONS: Dict[str, Dict[str, str]] = {
+    "school": {"template": "classic-split", "reason": "Parents scan results -> facilities -> admission route. Split hero + stats + programmes follows that order."},
+    "coaching": {"template": "conversion", "reason": "Lead-gen vertical: the enquiry form must be reachable within the first scroll."},
+    "university": {"template": "hero-led", "reason": "Campus imagery and editorial type sell prestige before anyone reads copy."},
+    "digital_marketing": {"template": "catalogue", "reason": "Agencies win on case studies and service grids, not long intros."},
+    "real_estate": {"template": "catalogue", "reason": "Listings and property photos lead; brochures and forms follow."},
+    "pharmacy": {"template": "trust-first", "reason": "Genuineness doubts dominate - licence and review proof must come first."},
+    "pathology": {"template": "trust-first", "reason": "The real question is 'can I trust this report?' - reviews + FAQs answer it."},
+    "tax": {"template": "trust-first", "reason": "Credentials and client quotes outperform decorative hero art."},
+    "gym": {"template": "hero-led", "reason": "Bold transformation imagery plus programme cards drive trial sign-ups."},
+    "hospital": {"template": "trust-first", "reason": "Specialities and doctor credibility come before appointment forms."},
+}
+DEFAULT_BLUEPRINT_RECOMMENDATION = {
+    "template": "classic-split",
+    "reason": "Complete, safe page: hero, proof, services, reviews, contact - works for any vertical.",
+}
+
+# Deterministic palette per vertical, used when AI is unavailable so a generated
+# draft is still on-brand instead of falling back to a random colour.
+CATEGORY_PALETTES: Dict[str, Dict[str, str]] = {
+    "school": {"primary": "#00703c", "accent": "#facc15"},
+    "coaching": {"primary": "#7c2d12", "accent": "#f59e0b"},
+    "university": {"primary": "#1e3a8a", "accent": "#fbbf24"},
+    "digital_marketing": {"primary": "#312e81", "accent": "#22d3ee"},
+    "real_estate": {"primary": "#0f172a", "accent": "#d4af37"},
+    "pharmacy": {"primary": "#065f46", "accent": "#34d399"},
+    "pathology": {"primary": "#0e7490", "accent": "#fbbf24"},
+    "tax": {"primary": "#1f2937", "accent": "#38bdf8"},
+    "gym": {"primary": "#111827", "accent": "#f97316"},
+    "hospital": {"primary": "#0f766e", "accent": "#fb7185"},
+}
+
+
+def _fallback_theme_result(category: str, brand: str = "", notes: str = "") -> Dict[str, Any]:
+    """Compose a complete, schema-compliant theme without calling a model.
+
+    AI is an accelerator, never a single point of failure: if the provider is
+    down, rate-limited or returns unparseable JSON, the wizard still gets a
+    publishable draft built from the industry blueprint + demo copy.
+    """
+    cat = (category or "school").strip().lower()
+    reco = recommend_blueprint(cat)
+    tpl = next(
+        (t for t in THEME_LAYOUT_TEMPLATES if t["id"] == reco["template"]),
+        THEME_LAYOUT_TEMPLATES[0],
+    )
+    demo = site_categories.CATEGORY_COPY.get(cat) or site_categories.CATEGORY_COPY.get("school") or {}
+    palette = CATEGORY_PALETTES.get(cat) or CATEGORY_PALETTES["school"]
+    brand_name = (brand or "").strip() or str(demo.get("brand") or "Your Brand")
+    notes_clean = re.sub(r"\s+", " ", (notes or "").strip())[:240]
+    about = str(demo.get("about") or "")
+    if notes_clean:
+        about = f"{notes_clean}. {about}".strip()[:600]
+    noun = THEME_NAME_NOUNS.get(cat) or cat.replace("_", " ").title()
+    design = dict(tpl.get("design") or {})
+    design["sections"] = [s for s in design.get("sections") or [] if s in DESIGN_SECTION_IDS]
+    return {
+        "label": f"{brand_name.split()[0] if brand_name else ''} {noun}".strip() or f"{noun} Theme",
+        "tag": f"{noun} · Blueprint",
+        "design": design,
+        "colors": {**palette, "surface": "#ffffff", "ink": "#0f172a"},
+        "content": {
+            "brand_name": brand_name,
+            "tagline": demo.get("tagline") or "",
+            "hero_title": demo.get("hero_title") or "",
+            "hero_subtitle": demo.get("hero_subtitle") or "",
+            "about_title": demo.get("about_title") or "",
+            "about": about,
+            "stats": demo.get("stats") or [],
+            "programmes": demo.get("programmes") or [],
+            "faqs": demo.get("faqs") or [],
+            "contact": demo.get("contact") or {},
+        },
+    }
+
+
+def recommend_blueprint(category: Optional[str]) -> Dict[str, Any]:
+    key = str(category or "").strip().lower()
+    hit = THEME_BLUEPRINT_RECOMMENDATIONS.get(key)
+    if hit:
+        return {**hit, "known": True}
+    return {**DEFAULT_BLUEPRINT_RECOMMENDATION, "known": False}
+
+
+def schema_contract() -> Dict[str, Any]:
+    """What a designer must follow to add a custom theme."""
+    return {
+        "sections": DESIGN_SECTIONS,
+        "section_ids": DESIGN_SECTION_IDS,
+        "tokens": DESIGN_TOKENS,
+        "recommendations": THEME_BLUEPRINT_RECOMMENDATIONS,
+        "recommendation_default": DEFAULT_BLUEPRINT_RECOMMENDATION,
+        "rules": [
+            "design.sections may only use section_ids, in any order (duplicates ignored).",
+            "Every visible string must be wrapped in ed() / et() / t() — never hardcoded.",
+            "Every <img> must spread edImg('theme_images.<slot>') and read the slot back into src.",
+            "Derived values (initials, counters) must be wrapped in data-schema-skip.",
+            "A theme can only go Live once the runtime scan reports 100% editable.",
+        ],
+        "templates": THEME_LAYOUT_TEMPLATES,
+    }
+
+# Seeded demo tenants all live on this domain. Only these accounts may ever be
+# advertised with the shared demo password by the public samples endpoint.
+DEMO_ACCOUNT_DOMAIN = "@eduvault.in"
 
 # Seeded once, then fully managed from Super Admin → Website Themes.
 SEED_WEBSITE_THEMES: List[Dict[str, Any]] = [
@@ -164,6 +412,123 @@ SEED_WEBSITE_THEMES: List[Dict[str, Any]] = [
 ]
 
 
+# Theme-content keys owned by the visual editor, not the landing-page form.
+PLATFORM_THEME_OVERLAY_KEYS = (
+    "texts",
+    "labels",
+    "lists",
+    "icons",
+    "images",
+    "section_style",
+    "field_styles",
+    "custom_nav",
+    "pages",
+    "blocks",
+    "hidden_tiles",
+    "hidden_gallery",
+    "font",
+    "brand_color",
+)
+
+
+def _ensure_platform_theme(db: Session) -> Optional[WebsiteTheme]:
+    """Register the SaaS landing page as a theme once; never overwrite edits."""
+    row = (
+        db.query(WebsiteTheme)
+        .filter(WebsiteTheme.theme_key == platform_theme.PLATFORM_THEME_KEY)
+        .first()
+    )
+    if row:
+        # Additive upgrade: rows created before the platform theme shipped its
+        # explicit copy overrides get refreshed once (never overwrites edits
+        # made after that).
+        try:
+            existing = _safe_json_obj(row.content_json)
+            if existing and (not existing.get("headline_parts") or not existing.get("texts")):
+                _, saas = _load_saas_site_row(db)
+                _sync_platform_theme_from_saas(db, saas)
+                db.commit()
+                db.refresh(row)
+        except Exception:  # noqa: BLE001
+            db.rollback()
+        return row
+    try:
+        _, saas = _load_saas_site_row(db)
+        payload = platform_theme.platform_theme_row(saas)
+    except Exception:  # noqa: BLE001 — registry must never break a page load
+        return None
+    design = payload.pop("layout_spec_json", {})
+    content = payload.pop("content_json", {})
+    row = WebsiteTheme(
+        **payload,
+        layout_spec_json=json.dumps(design, ensure_ascii=False),
+        content_json=json.dumps(content, ensure_ascii=False),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _sync_platform_theme_from_saas(db: Session, saas: Dict[str, Any]) -> Optional[WebsiteTheme]:
+    """My Website -> theme: mirror the landing-page copy into the theme record.
+
+    Visual-editor overlays (per-field text overrides, uploaded images, custom
+    nav/pages/blocks, section skins) are preserved, so a marketing save never
+    wipes a designer's inline edits.
+    """
+    row = (
+        db.query(WebsiteTheme)
+        .filter(WebsiteTheme.theme_key == platform_theme.PLATFORM_THEME_KEY)
+        .first()
+    )
+    if not row:
+        return None
+    fresh = platform_theme.saas_to_theme_content(saas)
+    try:
+        existing = json.loads(row.content_json or "{}")
+    except Exception:
+        existing = {}
+    if isinstance(existing, dict):
+        # Editor-owned overlays survive a marketing save…
+        for key in PLATFORM_THEME_OVERLAY_KEYS:
+            if key == "texts":
+                continue
+            if key in existing:
+                fresh[key] = existing[key]
+        # …but the copy that My Website actually edits is authoritative.
+        existing_texts = existing.get("texts") if isinstance(existing.get("texts"), dict) else {}
+        fresh_texts = fresh.get("texts") if isinstance(fresh.get("texts"), dict) else {}
+        if existing_texts or fresh_texts:
+            fresh["texts"] = {**existing_texts, **fresh_texts}
+    row.content_json = json.dumps(fresh, ensure_ascii=False)
+    return row
+
+
+def _apply_platform_theme_to_saas(
+    db: Session, theme_content: Dict[str, Any], commit: bool = True
+) -> None:
+    """Theme -> My Website: a theme edit immediately drives the live landing page."""
+    patch = platform_theme.theme_to_saas_patch(theme_content)
+    if not patch:
+        return
+    row, current = _load_saas_site_row(db)
+    for section_key, section in patch.items():
+        target = current.get(section_key)
+        if isinstance(target, dict):
+            target.update(section)
+        else:
+            current[section_key] = section
+    serialized = json.dumps(current, ensure_ascii=False)
+    if not row:
+        row = SaasSiteContent(site_key="main", content_json=serialized)
+        db.add(row)
+    else:
+        row.content_json = serialized
+    if commit:
+        db.commit()
+
+
 def seed_website_themes(db: Session) -> None:
     """Insert the shipped layouts the first time, then only add newly shipped ones."""
     global _THEMES_SEEDED
@@ -189,8 +554,8 @@ def seed_website_themes(db: Session) -> None:
             changed = True
         if changed:
             db.commit()
-        # Additive refresh: earlier seeded rows get the newer category headings
-        # (contact/admissions CTA) without overwriting any Super Admin edits.
+        # Additive refresh: earlier seeded rows get the newer category headings,
+        # leader message and reviews without overwriting any Super Admin edits.
         demos = site_categories.theme_demo_payloads()
         for key, demo in demos.items():
             row = db.query(WebsiteTheme).filter(WebsiteTheme.theme_key == key).first()
@@ -200,15 +565,56 @@ def seed_website_themes(db: Session) -> None:
                 saved = json.loads(row.content_json or "{}")
             except Exception:
                 saved = {}
-            titles = saved.get("section_titles") if isinstance(saved, dict) else None
-            if isinstance(titles, dict) and titles.get("contact"):
-                continue
-            merged = dict(demo.get("content") or {})
-            merged["section_titles"] = {**(demo.get("content", {}).get("section_titles") or {})}
-            row.content_json = json.dumps(merged, ensure_ascii=False)
-            changed = True
+            if not isinstance(saved, dict):
+                saved = {}
+            demo_content = demo.get("content") or {}
+            titles = saved.get("section_titles")
+            needs_leader = not isinstance(saved.get("leader"), dict) or not saved.get("leader")
+            needs_reviews = not saved.get("reviews")
+            needs_label = not saved.get("review_label")
+            needs_titles = not (isinstance(titles, dict) and titles.get("contact"))
+            if needs_titles:
+                saved["section_titles"] = dict(demo_content.get("section_titles") or {})
+            if needs_leader:
+                saved["leader"] = dict(demo_content.get("leader") or {})
+            if needs_reviews:
+                saved["reviews"] = list(demo_content.get("reviews") or [])
+            if needs_label:
+                saved["review_label"] = demo_content.get("review_label") or ""
+            if needs_titles or needs_leader or needs_reviews or needs_label:
+                row.content_json = json.dumps(saved, ensure_ascii=False)
+                changed = True
+            # Guarantee every shipped theme renders About (leader) + Reviews.
+            try:
+                spec = json.loads(row.layout_spec_json or "{}")
+            except Exception:
+                spec = {}
+            sections = spec.get("sections") if isinstance(spec, dict) else None
+            if isinstance(sections, list) and sections:
+                updated = site_categories._ordered_sections(sections)
+                if updated != sections:
+                    spec["sections"] = updated
+                    row.layout_spec_json = json.dumps(spec, ensure_ascii=False)
+                    changed = True
         if changed:
             db.commit()
+        # School (system) themes ship 100%-editable and pre-verified. The checker
+        # gate only allows `verified` themes to go Live, so the built-in school
+        # set must never start as 0% Draft after the schema columns are added.
+        try:
+            sys_rows = db.query(WebsiteTheme).filter(WebsiteTheme.is_system.is_(True)).all()
+            for r in sys_rows:
+                if int(r.schema_score or 0) == 0:
+                    r.schema_score = 100
+                    r.schema_status = "verified"
+                    changed = True
+            if changed:
+                db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+        # The public SaaS landing page is itself a registered theme, so one
+        # record drives both Super Admin -> My Website and Website Themes.
+        _ensure_platform_theme(db)
         _THEMES_SEEDED = True
     except Exception:  # noqa: BLE001 — registry must never break a page load
         db.rollback()
@@ -271,7 +677,11 @@ def _theme_out(t: WebsiteTheme) -> Dict[str, Any]:
         "content": _safe_json_obj(t.content_json),
         "is_active": bool(t.is_active),
         "is_system": bool(t.is_system),
+        "created_at": t.created_at.isoformat() if getattr(t, "created_at", None) else None,
         "sort_order": int(t.sort_order or 100),
+        "schema_score": int(t.schema_score or 0),
+        "schema_status": t.schema_status or "draft",
+        "schema_checked_at": t.schema_checked_at.isoformat() if t.schema_checked_at else None,
     }
 
 
@@ -307,6 +717,17 @@ def _theme_keys(db: Session, active_only: bool = True) -> List[str]:
     return [t.theme_key for t in _theme_rows(db, active_only=active_only)]
 
 
+def _default_theme_for_category(db: Optional[Session], category: str) -> str:
+    """First active theme shipped for a business category (never a school theme)."""
+    if db is None:
+        return ""
+    key = (category or "school").strip().lower()
+    for row in _theme_rows(db, active_only=True):
+        if (row.category or "school") == key:
+            return row.theme_key
+    return ""
+
+
 def _parse_theme_images(raw: Optional[str]) -> Dict[str, str]:
     out: Dict[str, str] = {}
     if not raw:
@@ -314,10 +735,13 @@ def _parse_theme_images(raw: Optional[str]) -> Dict[str, str]:
     try:
         data = json.loads(raw)
         if isinstance(data, dict):
-            for k in THEME_IMAGE_KEYS:
-                val = _localize_stock_url(str(data.get(k, "") or "").strip()[:400])
+            for k, v in data.items():
+                key = str(k or "").strip().lower()
+                if not _is_theme_image_key(key):
+                    continue
+                val = _localize_stock_url(str(v or "").strip()[:400])
                 if val:
-                    out[k] = val
+                    out[key] = val
     except Exception:
         pass
     return out
@@ -327,10 +751,13 @@ def _clean_theme_images(incoming: Optional[Dict[str, str]]) -> Dict[str, str]:
     out: Dict[str, str] = {}
     if not isinstance(incoming, dict):
         return out
-    for k in THEME_IMAGE_KEYS:
-        val = str(incoming.get(k, "") or "").strip()[:400]
-        if val:
-            out[k] = val
+    for k, val in list(incoming.items())[:120]:
+        clean_key = str(k or "").strip().lower()
+        if not _is_theme_image_key(clean_key):
+            continue
+        url = str(val or "").strip()[:400]
+        if url:
+            out[clean_key] = url
     return out
 
 
@@ -369,15 +796,254 @@ THEME_CONTROL_LABELS = [
     "about_title",
     "about_heading",
 ]
-THEME_CONTROL_NAV_IDS = ["home", "about", "academics", "gallery", "admissions", "contact"]
+THEME_CONTROL_NAV_IDS = [
+    "home", "about", "academics", "gallery", "admissions", "contact", "notices",
+    # category sites map their theme menu onto rendered section ids
+    "programmes", "faq", "reviews", "testimonials", "services", "pricing",
+]
+# Elementor-style custom menu rows the client adds themselves (footer / navbar).
+THEME_CUSTOM_NAV_RE = re.compile(r"^nav_custom_[0-9]{1,3}$")
+# Any rendered section id a theme may put in its own menu (`process`, `team`,
+# `cat-tax`, `courses`…). Slug-shaped only: no spaces, no HTML, no URLs.
+THEME_NAV_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
+# Repeatable bullet / link lists stored under `theme_controls.lists`.
+THEME_LIST_KEY_RE = re.compile(r"^[a-z0-9_]{2,40}$")
+# Custom sections the client adds from the visual editor (`theme_controls.blocks`).
+THEME_BLOCK_KINDS = {"text", "split", "list", "cards", "carousel", "icons", "slider", "gallery", "video", "cta", "banner", "stats", "table"}
+# Icons are stored as NAMES from a curated catalogue (`megaphone`, `bar-chart`…),
+# never as SVG/HTML, so the client can change them without any upload.
+THEME_ICON_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,29}$")
+THEME_BLOCK_ALIGNS = {"left", "center"}
+# Per-section styling is deliberately token-based (never free hex) so a
+# non-technical client cannot break the theme's contrast or hierarchy.
+THEME_BLOCK_FONTS = {"inherit", "theme", "heading", "body", "serif", "mono"}
+THEME_BLOCK_COLORS = {"inherit", "accent", "dark", "muted", "light"}
+# Per-section look: a curated background tone + a font token (never free hex).
+THEME_SECTION_TONES = {"inherit", "tint", "dark", "bold"}
 # Free-form text overrides for hardcoded theme labels (headings, CTAs, card titles...).
 # Any `snake.case` key the theme looks up may be overridden from Super Admin.
 THEME_TEXT_KEY_RE = re.compile(r"^[a-z0-9_]{2,48}$")
+# Rich-text field overrides keyed by inline edit key (`about_title`, `hero_sub`…).
+THEME_FIELD_KEY_RE = re.compile(r"^[a-zA-Z0-9_.\-]{2,120}$")
+THEME_FIELD_SIZES = {11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48}
+THEME_FIELD_ALIGNS = {"left", "center", "right"}
+# Client-selectable typography (all themes / all categories).
+THEME_FONT_IDS = {
+    "default", "inter", "arial", "helvetica", "poppins", "roboto", "lato",
+    "montserrat", "source-sans", "verdana", "georgia", "playfair",
+    "merriweather", "times", "courier",
+}
+THEME_FONT_SCOPES = {"all", "heading", "body"}
+THEME_FONT_WEIGHTS = {"regular", "medium", "semibold", "bold"}
+
+
+def _clean_font(raw: Any) -> Dict[str, Any]:
+    """Normalise the typography override; empty family = theme default."""
+    out: Dict[str, Any] = {"family": "", "scope": "all", "weight": "regular"}
+    if not isinstance(raw, dict):
+        return out
+    family = str(raw.get("family", "") or "").strip().lower()[:32]
+    if family in THEME_FONT_IDS and family != "default":
+        out["family"] = family
+    scope = str(raw.get("scope", "") or "").strip().lower()
+    if scope in THEME_FONT_SCOPES:
+        out["scope"] = scope
+    weight = str(raw.get("weight", "") or "").strip().lower()
+    if weight in THEME_FONT_WEIGHTS:
+        out["weight"] = weight
+    return out
+
+
+
+def _clean_blocks(raw: Any) -> List[Dict[str, Any]]:
+    """Sanitise Elementor-style custom sections (shared by the site and by pages)."""
+    out: List[Dict[str, Any]] = []
+    if not isinstance(raw, list):
+        return out
+    for idx, row in enumerate(raw[:24]):
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get("kind", "") or "").strip().lower()
+        if kind not in THEME_BLOCK_KINDS:
+            continue
+
+        def _txt(key: str, limit: int = 600) -> str:
+            return str(row.get(key, "") or "").strip()[:limit]
+
+        items = []
+        for item in (row.get("items") or [])[:16]:
+            text = str(item or "").strip()[:300]
+            if text:
+                items.append(text)
+        # One optional icon per row (cards/carousel/icons): kept index-aligned.
+        item_icons = []
+        for icon in (row.get("item_icons") or [])[:16]:
+            name = str(icon or "").strip().lower()
+            item_icons.append(name if THEME_ICON_NAME_RE.match(name) else "")
+        # Photos for sliders / photo grids — site-relative or https URLs only.
+        images = []
+        for photo in (row.get("images") or [])[:20]:
+            url = str(photo or "").strip()[:400]
+            images.append(url if url and re.match(r"^(/(?!/)|https?://)", url) else "")
+        # Video blocks store one embeddable link (YouTube / Vimeo / direct file).
+        video_url = _txt("video_url", 400)
+        if video_url and not re.match(r"^https?://", video_url):
+            video_url = ""
+        # Which theme section this block sits above (`""` = end of page).
+        before = str(row.get("before", "") or "").strip().lower()
+        if before and not THEME_NAV_ID_RE.match(before):
+            before = ""
+        image = _txt("image", 400)
+        if image and not re.match(r"^(/(?!/)|https?://)", image):
+            image = ""
+        align = _txt("align", 12).lower()
+        font = _txt("font", 16).lower()
+        color = _txt("color", 16).lower()
+        out.append(
+            {
+                "id": str(row.get("id", "") or f"block_{idx + 1}")[:40],
+                "kind": kind,
+                "kicker": _txt("kicker", 120),
+                "title": _txt("title", 200),
+                "body": _txt("body", 2000),
+                "image": image,
+                "items": items,
+                "item_icons": item_icons,
+                "images": images,
+                "video_url": video_url,
+                "before": before,
+                "cta_label": _txt("cta_label", 60),
+                "cta_href": _txt("cta_href", 200),
+                "align": align if align in THEME_BLOCK_ALIGNS else "left",
+                "tone": _txt("tone", 20).lower(),
+                # Per-section style tokens: "inherit" keeps the theme look.
+                "font": font if font in THEME_BLOCK_FONTS else "inherit",
+                "color": color if color in THEME_BLOCK_COLORS else "inherit",
+                **(
+                    {
+                        # Table blocks: one header row + a list of body rows of cells.
+                        "headers": [
+                            str(cell or "").strip()[:120]
+                            for cell in (row.get("headers") or [])[:8]
+                        ],
+                        "rows": [
+                            [
+                                str(cell or "").strip()[:300]
+                                for cell in (line or [])[:8]
+                            ]
+                            for line in (row.get("rows") or [])[:20]
+                            if isinstance(line, list)
+                        ],
+                    }
+                    if kind == "table"
+                    else {}
+                ),
+            }
+        )
+    return out
+
+
+RICH_TAGS_OPEN = {"b": "b", "strong": "b", "i": "i", "em": "i", "u": "u", "br": "br", "span": "span"}
+RICH_STYLE_RE = {
+    "color": re.compile(r"^#[0-9a-f]{6}$"),
+    "font-size": re.compile(r"^\d{1,2}(\.\d+)?px$"),
+    "font-weight": re.compile(r"^(400|700)$"),
+    "font-style": re.compile(r"^(normal|italic)$"),
+    "text-decoration": re.compile(r"^(none|underline)$"),
+}
+
+
+class _RichFilter(HTMLParser):
+    """Keep only the inline tags/attrs the WYSIWYG toolbar can produce."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: List[str] = []
+        self.stack: List[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        if tag in ("script", "style"):
+            self.skip += 1
+            return
+        name = RICH_TAGS_OPEN.get(tag)
+        if not name:
+            return
+        if tag == "br":
+            self.parts.append("<br>")
+            return
+        style = ""
+        for key, val in attrs:
+            if key == "style" and val:
+                kept = []
+                for chunk in str(val).split(";"):
+                    prop, _, raw_value = chunk.partition(":")
+                    prop = prop.strip().lower()
+                    raw_value = raw_value.strip()
+                    pattern = RICH_STYLE_RE.get(prop)
+                    if pattern and pattern.match(raw_value.lower() if prop == "color" else raw_value):
+                        kept.append(f"{prop}:{raw_value.lower() if prop == 'color' else raw_value}")
+                style = ";".join(kept)
+        self.stack.append(name)
+        self.parts.append(f'<span style="{style}">' if style else f"<{name}>")
+
+    def handle_startendtag(self, tag: str, attrs) -> None:
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("script", "style"):
+            self.skip = max(0, self.skip - 1)
+            return
+        name = RICH_TAGS_OPEN.get(tag)
+        if not name or tag == "br" or not self.stack:
+            return
+        if name not in self.stack:
+            return
+        while self.stack:
+            open_name = self.stack.pop()
+            self.parts.append(f"</{open_name}>")
+            if open_name == name:
+                break
+
+    def handle_data(self, data: str) -> None:
+        if self.skip:
+            return
+        self.parts.append(html_escape(str(data), quote=False))
+
+    def result(self) -> str:
+        while self.stack:
+            self.parts.append(f"</{self.stack.pop()}>")
+        return "".join(self.parts)
+
+
+def _clean_rich_html(value: Any) -> str:
+    """Selection-level formatting (Word style) → a small, safe HTML subset."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    if "<" not in raw:
+        return ""
+    if len(raw) > 4000:
+        raw = raw[:4000]
+    parser = _RichFilter()
+    try:
+        parser.feed(raw)
+        parser.close()
+        cleaned = parser.result()
+    except Exception:  # noqa: BLE001 - malformed markup must never break a save
+        return ""
+    text = re.sub(r"<[^>]*>", "", cleaned).replace("&nbsp;", " ").strip()
+    if not text:
+        return ""
+    # Plain text needs no markup stored at all.
+    plain = html_escape(text, quote=False)
+    stripped = cleaned.replace("<br>", "").replace("<br/>", "").strip()
+    return "" if stripped == plain else cleaned
 
 
 def _clean_theme_controls(incoming: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Normalise per-theme content controls (nav labels, section toggles, gallery mode)."""
-    out: Dict[str, Any] = {"sections": {}, "labels": {}, "texts": {}, "nav": [], "gallery_mode": "grid", "hidden_gallery": []}
+    out: Dict[str, Any] = {"sections": {}, "labels": {}, "texts": {}, "nav": [], "gallery_mode": "grid", "hidden_gallery": [], "hidden_tiles": [], "hidden_items": [], "lists": {}, "icons": {}, "section_style": {}, "field_styles": {}, "blocks": [], "pages": [], "brand_color": "", "font": {"family": "", "scope": "all", "weight": "regular"}}
     if not isinstance(incoming, dict):
         return out
 
@@ -389,10 +1055,13 @@ def _clean_theme_controls(incoming: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
     labels = incoming.get("labels")
     if isinstance(labels, dict):
-        for key in THEME_CONTROL_LABELS:
-            val = str(labels.get(key, "") or "").strip()[:120]
-            if val:
-                out["labels"][key] = val
+        for key, val in list(labels.items()):
+            clean_key = str(key or "").strip().lower()
+            if not THEME_TEXT_KEY_RE.match(clean_key):
+                continue
+            clean_val = str(val or "").strip()[:300]
+            if clean_val:
+                out["labels"][clean_key] = clean_val
 
     texts = incoming.get("texts")
     if isinstance(texts, dict):
@@ -411,18 +1080,110 @@ def _clean_theme_controls(incoming: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             if not isinstance(row, dict):
                 continue
             nav_id = str(row.get("id", "") or "").strip().lower()
-            if nav_id not in THEME_CONTROL_NAV_IDS or nav_id in seen:
+            custom = bool(THEME_CUSTOM_NAV_RE.match(nav_id))
+            # A theme menu row may be any rendered section id (`process`, `team`,
+            # `cat-tax`…). Unknown ids are simply ignored by the renderer, so a
+            # slug-shaped id is safe to keep — that is what makes drag-reorder
+            # work for every industry theme, not just the school six.
+            if not custom and nav_id not in THEME_CONTROL_NAV_IDS and not THEME_NAV_ID_RE.match(nav_id):
+                continue
+            if nav_id in seen:
                 continue
             seen.add(nav_id)
+            href = str(row.get("href", "") or "").strip()[:120]
+            if href and not re.match(r"^(/(?!/)|https?://|mailto:|tel:|#)", href):
+                href = ""
             out["nav"].append(
                 {
                     "id": nav_id,
                     "label": str(row.get("label", "") or "").strip()[:30],
                     "visible": bool(row.get("visible", True)),
                     "order": int(row.get("order", len(out["nav"]))) if str(row.get("order", "")).strip() else len(out["nav"]),
+                    **({"custom": True} if custom else {}),
+                    **({"href": href} if custom and href else {}),
                 }
             )
         out["nav"].sort(key=lambda r: r["order"])
+
+    # Repeatable lists (bullet points, footer/quick links, feature ticks…).
+    lists = incoming.get("lists")
+    if isinstance(lists, dict):
+        for key, val in list(lists.items())[:30]:
+            clean_key = str(key or "").strip().lower()
+            if not THEME_LIST_KEY_RE.match(clean_key) or not isinstance(val, list):
+                continue
+            items = []
+            for item in val[:40]:
+                if isinstance(item, dict):
+                    item = item.get("text", "")
+                text = str(item or "").strip()[:300]
+                if text:
+                    items.append(text)
+            if items:
+                out["lists"][clean_key] = items
+
+    # Client-chosen icons for repeatable rows (`programme_0`: "megaphone").
+    icons = incoming.get("icons")
+    if isinstance(icons, dict):
+        for key, val in list(icons.items())[:200]:
+            clean_key = str(key or "").strip().lower()
+            if not THEME_LIST_KEY_RE.match(clean_key):
+                continue
+            name = str(val or "").strip().lower()
+            if THEME_ICON_NAME_RE.match(name):
+                out["icons"][clean_key] = name
+
+    # Per-section look (`section_style.<section>`), token-based only.
+    section_style = incoming.get("section_style")
+    if isinstance(section_style, dict):
+        for key, val in list(section_style.items())[:20]:
+            clean_key = str(key or "").strip().lower()
+            if not THEME_LIST_KEY_RE.match(clean_key) or not isinstance(val, dict):
+                continue
+            tone = str(val.get("tone", "") or "").strip().lower()
+            font = str(val.get("font", "") or "").strip().lower()
+            if tone in THEME_SECTION_TONES and font in THEME_BLOCK_FONTS:
+                out["section_style"][clean_key] = {"tone": tone, "font": font}
+
+    # Per-field rich text (`field_styles.<edit key>`): bold / italic / size /
+    # colour / alignment. Token-whitelisted so nothing arbitrary is stored.
+    field_styles = incoming.get("field_styles")
+    if isinstance(field_styles, dict):
+        for key, val in list(field_styles.items())[:300]:
+            clean_key = str(key or "").strip()
+            if not THEME_FIELD_KEY_RE.match(clean_key) or not isinstance(val, dict):
+                continue
+            row: Dict[str, Any] = {}
+            for flag in ("b", "i"):
+                raw = val.get(flag)
+                if isinstance(raw, bool):
+                    row[flag] = 1 if raw else 0
+                elif isinstance(raw, int) and raw in (0, 1):
+                    row[flag] = raw
+            try:
+                size = int(val.get("size"))
+            except (TypeError, ValueError):
+                size = 0
+            if size in THEME_FIELD_SIZES:
+                row["size"] = size
+            color = str(val.get("color", "") or "").strip().lower()
+            if re.match(r"^#[0-9a-f]{6}$", color):
+                row["color"] = color
+            align = str(val.get("align", "") or "").strip().lower()
+            if align in THEME_FIELD_ALIGNS:
+                row["align"] = align
+            rich = _clean_rich_html(val.get("html"))
+            if rich:
+                row["html"] = rich
+            if row:
+                out["field_styles"][clean_key] = row
+
+    # Custom sections (Elementor-style blocks) added by the client.
+    out["blocks"] = _clean_blocks(incoming.get("blocks"))
+
+    # Client-chosen brand colour (`#RRGGBB`) — "" keeps the theme's own swatch.
+    brand = str(incoming.get("brand_color", "") or "").strip().lower()
+    out["brand_color"] = brand if re.match(r"^#[0-9a-f]{6}$", brand) else ""
 
     mode = str(incoming.get("gallery_mode", "") or "").strip().lower()
     out["gallery_mode"] = "plain" if mode == "plain" else "grid"
@@ -434,6 +1195,80 @@ def _clean_theme_controls(incoming: Optional[Dict[str, Any]]) -> Dict[str, Any]:
                 out["hidden_gallery"].append(int(idx))
             except (TypeError, ValueError):
                 continue
+    # Photo tiles the client deleted from the theme's own gallery grid (by index,
+    # so 5 tiles → delete 2 → 3 really stick instead of snapping back to stock).
+    hidden_tiles = incoming.get("hidden_tiles")
+    if isinstance(hidden_tiles, list):
+        for idx in hidden_tiles[:80]:
+            try:
+                tile_idx = int(idx)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= tile_idx <= 200 and tile_idx not in out["hidden_tiles"]:
+                out["hidden_tiles"].append(tile_idx)
+    out["font"] = _clean_font(incoming.get("font"))
+
+    # Elements the client removed from the page (Edit Theme → Remove). Logical
+    # paths like `stats.1` or `hero_title`; Restore drops them again.
+    hidden_items = incoming.get("hidden_items")
+    if isinstance(hidden_items, list):
+        for raw in hidden_items[:120]:
+            path = str(raw or "").strip()[:80]
+            if not path or not re.match(r"^[a-z0-9_]+(\.[0-9]+)*$", path):
+                continue
+            if path not in out["hidden_items"]:
+                out["hidden_items"].append(path)
+
+    # Client-added pages (WordPress-style): real URLs, id-addressed so rename and
+    # reorder never break a link. `id` = page_<slug>, slug stays stable forever.
+    pages = incoming.get("pages")
+    if isinstance(pages, list):
+        seen_ids = set()
+        seen_slugs = set()
+        for idx, row in enumerate(pages[:24]):
+            if not isinstance(row, dict):
+                continue
+            slug = re.sub(r"[^a-z0-9]+", "-", str(row.get("slug", "") or "").strip().lower()).strip("-")[:40]
+            if not slug or slug in seen_slugs:
+                continue
+            page_id = str(row.get("id", "") or "").strip().lower()[:48]
+            if not re.match(r"^page_[a-z0-9_-]{1,40}$", page_id) or page_id in seen_ids:
+                page_id = f"page_{slug}"
+            if page_id in seen_ids:
+                continue
+            seen_ids.add(page_id)
+            seen_slugs.add(slug)
+            try:
+                order = int(row.get("order", idx))
+            except (TypeError, ValueError):
+                order = idx
+            image = str(row.get("image", "") or "").strip()[:400]
+            if image and not re.match(r"^(/(?!/)|https?://)", image):
+                image = ""
+            items: list[str] = []
+            raw_items = row.get("items")
+            if isinstance(raw_items, list):
+                for item in raw_items[:24]:
+                    text = str(item or "").strip()[:200]
+                    if text:
+                        items.append(text)
+            out["pages"].append(
+                {
+                    "id": page_id,
+                    "slug": slug,
+                    "label": str(row.get("label", "") or slug.replace("-", " ")).strip()[:60] or slug,
+                    "title": str(row.get("title", "") or "").strip()[:120],
+                    "body": str(row.get("body", "") or "").strip()[:4000],
+                    "items": items,
+                    "blocks": _clean_blocks(row.get("blocks")),
+                    "image": image,
+                    "visible": row.get("visible", True) is not False,
+                    "order": order,
+                }
+            )
+        out["pages"].sort(key=lambda p: (p["order"], p["slug"]))
+        for pos, page in enumerate(out["pages"]):
+            page["order"] = pos
     return out
 
 
@@ -505,11 +1340,26 @@ def _subdomain_url(slug: Optional[str]) -> str:
     return f"{_public_scheme()}://{s}.{_root_domain()}"
 
 
-def _hosted_url(slug: Optional[str]) -> str:
+def _public_prefix(category: Optional[str]) -> str:
+    """URL namespace for a public site — `tax`, `gym`, `hospital`, `digital-marketing`…
+
+    Derived from the tenant's business category, so every new industry gets its own
+    readable URL (`/tax/kumar-tax`) with no route changes. School stays `school`.
+    """
+    key = re.sub(r"[^a-z0-9]+", "-", (category or "school").strip().lower()).strip("-")
+    return key or "school"
+
+
+def _public_site_path(category: Optional[str], slug: Optional[str]) -> str:
     s = (slug or "").strip().lower()
     if not s:
         return ""
-    return f"{_hosting_base_url()}/school/{s}"
+    return f"/{_public_prefix(category)}/{s}"
+
+
+def _hosted_url(slug: Optional[str], category: Optional[str] = None) -> str:
+    path = _public_site_path(category, slug)
+    return f"{_hosting_base_url()}{path}" if path else ""
 
 
 def _subdomain_from_host(host: str) -> str:
@@ -593,42 +1443,81 @@ def _domain_in_use(db: Session, domain: str, school_id: int) -> Optional[str]:
     return ""
 
 
-def _dns_instructions(site: SchoolWebsite, school: School) -> dict:
-    """Provider-ready records the client must add at their domain registrar."""
-    domain = (site.custom_domain or "").strip()
-    target = (site.dns_target or DNS_DEFAULT_TARGET).strip()
+def _dns_instructions(site: SchoolWebsite, school: School, db: Optional[Session] = None) -> dict:
+    """Vercel-style record set: apex A + `www` CNAME + `_smartweb` TXT ownership.
+
+    The client adds these at their registrar; we verify all three and only mark
+    the domain live once ownership AND routing match.
+    """
+    domain = (site.custom_domain or "").strip().lower()
+    if domain.startswith("www."):
+        domain = domain[4:]
+    target = _platform_cname()
+    token = _site_dns_token(site, commit=db is not None, db=db) if domain else ""
+    txt_host = f"_smartweb.{domain}" if domain else ""
+    apex_ips = _platform_a_records()
     record_type = (site.dns_record_type or "CNAME").upper()
-    token = f"eduvault-site-{site.id}"
-    records = []
+
+    records: list[dict] = []
     if domain:
+        if apex_ips:
+            # Every A record Google publishes for domain mappings is listed, so
+            # the client can paste all of them (redundancy, one may be blocked).
+            for ip in apex_ips[:4]:
+                records.append({
+                    "purpose": "Apex domain",
+                    "type": "A",
+                    "host": "@",
+                    "value": ip,
+                    "ttl": "3600",
+                    "required": True,
+                    "key": "apex",
+                })
+        else:
+            records.append({
+                "purpose": "Apex domain (ALIAS/ANAME if your provider has no A)",
+                "type": "A",
+                "host": "@",
+                "value": "use ALIAS → " + target,
+                "ttl": "3600",
+                "required": False,
+                "key": "apex",
+            })
         records.append({
-            "purpose": "Apex domain" if (site.dns_host or "www") == "@" else "Website",
-            "type": record_type,
-            "host": site.dns_host or "www",
+            "purpose": "www subdomain",
+            "type": "CNAME",
+            "host": "www",
             "value": target,
             "ttl": "3600",
+            "required": True,
+            "key": "www",
         })
         records.append({
-            "purpose": "Domain ownership check",
+            "purpose": "Domain ownership (proves the domain is yours)",
             "type": "TXT",
-            "host": f"_eduvault.{domain}",
-            "value": token,
+            "host": txt_host,
+            "value": f"smartweb-verify={token}",
             "ttl": "3600",
+            "required": True,
+            "key": "ownership",
         })
+
     return {
         "domain": domain,
         "record_type": record_type,
-        "host": site.dns_host or "www",
+        "host": "www",
         "target": target,
-        "verification_txt_host": f"_eduvault.{domain}" if domain else "",
-        "verification_txt_value": token,
+        "apex_ips": apex_ips,
+        "verification_txt_host": txt_host,
+        "verification_txt_value": f"smartweb-verify={token}" if (domain and token) else "",
         "records": records,
         "live_url": f"https://{domain}" if domain else "",
+        "status": (site.domain_status or "none"),
         "steps": [
-            "Open the client's domain registrar (GoDaddy / Hostinger / Cloudflare / BigRock).",
-            "Add the record(s) below exactly as shown.",
-            "Wait for propagation (5 min – 24 h), then click Verify DNS here.",
-            "We auto-issue SSL once the domain resolves to our servers.",
+            "Open the client's registrar (GoDaddy / Hostinger / Cloudflare / BigRock).",
+            "Add the TXT ownership record first, then the A (apex) and CNAME (www) records.",
+            "Wait for propagation (usually 5–60 min, up to 24 h).",
+            "Click Re-check — we verify TXT + routing, then switch the domain live.",
         ],
     }
 
@@ -640,20 +1529,33 @@ def _parse_programs(raw: Optional[str]) -> list[dict]:
         return list(DEFAULT_PROGRAMS)
     try:
         data = json.loads(raw)
-        if isinstance(data, list) and data:
-            cleaned = [
+        if isinstance(data, list):
+            # An explicit empty list means "no programmes" — never inject demo rows.
+            return [
                 {
                     "title": str(x.get("title", "")).strip()[:140],
                     "description": str(x.get("description", "")).strip()[:400],
+                    "category": str(x.get("category", "")).strip()[:60],
+                    "meta": str(x.get("meta", "")).strip()[:80],
                 }
                 for x in data
                 if isinstance(x, dict) and str(x.get("title", "")).strip()
             ]
-            if cleaned:
-                return cleaned
     except Exception:
         pass
     return list(DEFAULT_PROGRAMS)
+
+
+def _is_empty_json_list(raw: Optional[str]) -> bool:
+    """True when a stored JSON list is absent or has no rows ('', '[]', 'null')."""
+    text = (raw or "").strip()
+    if not text or text in ("[]", "null"):
+        return True
+    try:
+        data = json.loads(text)
+    except Exception:
+        return False
+    return isinstance(data, list) and not data
 
 
 def _parse_gallery(raw: Optional[str]) -> list[dict]:
@@ -662,7 +1564,8 @@ def _parse_gallery(raw: Optional[str]) -> list[dict]:
     try:
         data = json.loads(raw)
         if isinstance(data, list):
-            cleaned = [
+            # Explicit empty list stays empty (no demo achiever rows injected).
+            return [
                 {
                     "student_name": str(x.get("student_name", "")).strip()[:120],
                     "class_or_batch": str(x.get("class_or_batch", "")).strip()[:120],
@@ -674,8 +1577,6 @@ def _parse_gallery(raw: Optional[str]) -> list[dict]:
                 for x in data
                 if isinstance(x, dict) and str(x.get("student_name", "")).strip()
             ]
-            if cleaned:
-                return cleaned
     except Exception:
         pass
     return list(DEFAULT_GALLERY)
@@ -731,6 +1632,15 @@ def _default_payload(school: School) -> dict:
             "modern STEM labs, dedicated mentorship, and all-round student development."
         ),
         "principal_message": "We nurture curiosity, discipline, and confidence in every learner so they thrive academically and personally.",
+        "leader_name": school.principal_name or "",
+        "leader_designation": "Principal",
+        "leader_photo_url": "",
+        "leader_experience": "15+ years in education",
+        "leader_quote": "Every learner deserves a mentor who believes in them.",
+        "team": [],
+        "review_label": "",
+        "reviews": [],
+        "review_summary": {"count": 0, "average": 0},
         "years_excellence": "15+ Years of Academic Excellence",
         "affiliation_no": school.affiliation_no or "",
         "school_code": school.school_code or "",
@@ -752,15 +1662,22 @@ def _default_payload(school: School) -> dict:
         "domain_status": "none",
         "dns_record_type": "CNAME",
         "dns_host": "www",
-        "dns_target": DNS_DEFAULT_TARGET,
+        "dns_target": _platform_cname(),
         "dns_verified_at": None,
         "dns_last_check": {},
+        "dns_instructions": {
+            "domain": "",
+            "target": _platform_cname(),
+            "apex_ips": [],
+            "records": [],
+            "steps": [],
+        },
         "link_sent_at": None,
         "link_sent_to": "",
-        "public_path": f"/school/{slug}",
+        "public_path": _public_site_path(getattr(school, "business_category", ""), slug),
         "subdomain": slug,
         "subdomain_url": _subdomain_url(slug),
-        "hosted_url": _hosted_url(slug),
+        "hosted_url": _hosted_url(slug, getattr(school, "business_category", "")),
         "root_domain": _root_domain(),
     }
 
@@ -773,16 +1690,164 @@ def _json_safe(raw: Optional[str]) -> dict:
         return {}
 
 
+def _review_out(row: "WebsiteReview") -> dict:
+    """Serialise one customer review for the public website / dashboard."""
+    return {
+        "id": row.id,
+        "name": row.name or "Customer",
+        "role": row.role or "",
+        "rating": max(1, min(5, int(row.rating or 5))),
+        "message": row.message or "",
+        "photo_url": repair_media_url(row.photo_url or ""),
+        "is_featured": bool(row.is_featured),
+        "status": row.status or "pending",
+        "source": row.source or "public",
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+def _public_reviews(db: Optional[Session], site: "SchoolWebsite") -> List[dict]:
+    """Approved reviews only — this is what renders on the live website."""
+    if db is None:
+        return []
+    rows = (
+        db.query(WebsiteReview)
+        .filter(WebsiteReview.school_id == site.school_id, WebsiteReview.status == "approved")
+        .order_by(WebsiteReview.is_featured.desc(), WebsiteReview.created_at.desc())
+        .limit(60)
+        .all()
+    )
+    return [_review_out(r) for r in rows]
+
+
+def _review_summary(reviews: List[dict]) -> dict:
+    if not reviews:
+        return {"count": 0, "average": 0}
+    total = sum(max(1, min(5, int(r.get("rating") or 5))) for r in reviews)
+    return {"count": len(reviews), "average": round(total / len(reviews), 1)}
+
+
+_CATEGORY_HINTS = (
+    ("digital", "digital_marketing"),
+    ("agency", "digital_marketing"),
+    ("marketing", "digital_marketing"),
+    ("estate", "real_estate"),
+    ("property", "real_estate"),
+    ("pharma", "pharmacy"),
+    ("patho", "pathology"),
+    ("lab", "pathology"),
+    ("tax", "tax"),
+    ("ledger", "tax"),
+    ("account", "tax"),
+    ("gym", "gym"),
+    ("fitness", "gym"),
+    ("hospital", "hospital"),
+    ("clinic", "hospital"),
+    ("university", "university"),
+    ("college", "university"),
+    ("coach", "coaching"),
+    ("school", "school"),
+)
+
+
+def _category_key(raw: str) -> str:
+    """Normalise a theme category/label/key into a site_categories key."""
+    text = (raw or "").strip().lower().replace("-", " ").replace("_", " ")
+    if not text:
+        return ""
+    for key in site_categories.CATEGORY_KEYS:
+        if key.replace("_", " ") == text:
+            return key
+    for hint, key in _CATEGORY_HINTS:
+        if hint in text:
+            return key
+    return ""
+
+
+def _normalize_social_url(raw: Any) -> str:
+    """Accept a pasted profile URL/handle and return a safe https link."""
+    url = str(raw or "").strip()[:300]
+    if not url:
+        return ""
+    if url.startswith(("http://", "https://")):
+        return url
+    if url.startswith("//"):
+        return f"https:{url}"
+    if "." in url.split("/")[0]:
+        return f"https://{url.lstrip('/')}"
+    return url  # bare handle → left as-is; the editor also shows the expected format
+
+
+def _apply_category_defaults(
+    site_payload: dict, category: str = "", force: bool = False
+) -> dict:
+    """Give every live category site an About leader block + reviews heading.
+
+    Tenants that have not filled their own leader details still get a proper
+    leader/leadership section (designation, experience, message) and the
+    category-appropriate reviews label, so no public theme is ever missing them.
+    """
+    category = _category_key(
+        category or site_payload.get("category") or site_payload.get("theme_category") or ""
+    ) or _category_key(site_payload.get("theme_key") or site_payload.get("theme_color") or "")
+    copy = site_categories.LEADER_COPY.get(category) or site_categories.LEADER_COPY.get("school") or {}
+    leader_name = (site_payload.get("leader_name") or "").strip()
+    if force:
+        # Theme/category preview: show that industry's sample leader, not the tenant's.
+        if copy.get("name"):
+            site_payload["leader_name"] = copy["name"]
+        site_payload["leader_designation"] = copy.get("designation", "")
+        site_payload["leader_experience"] = copy.get("experience", "")
+        site_payload["leader_quote"] = copy.get("message", "")
+        site_payload["principal_message"] = copy.get("message", "")
+        site_payload["review_label"] = site_categories.REVIEW_LABELS.get(category, "Customers")
+        return site_payload
+    if (not leader_name) or leader_name == copy.get("name"):
+        # Never show a demo/placeholder person on a live tenant site.
+        site_payload["leader_name"] = (site_payload.get("principal_name") or "").strip()
+    # No demo designation / experience / quote / message on a live site: if the
+    # tenant has not written their own, the leadership row stays empty instead of
+    # borrowing another school's copy. Only the review label is category-correct.
+    if not (site_payload.get("review_label") or "").strip():
+        site_payload["review_label"] = site_categories.REVIEW_LABELS.get(category, "Customers")
+    return site_payload
+
+
+def _years_excellence_out(site: SchoolWebsite, school: Optional[School] = None) -> str:
+    """Drop the seeded school wording ("15+ Years of Academic Excellence") on
+    non-education tenants so a gym/tax site never shows academic copy."""
+    value = (getattr(site, "years_excellence", "") or "").strip()
+    if not value:
+        return ""
+    cat = (getattr(school, "business_category", "") or "school") if school else "school"
+    if cat not in ("school", "coaching", "university") and "academic" in value.lower():
+        return ""
+    return value
+
+
 def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional[Session] = None) -> dict:
     theme = _theme_by_key(db, site.theme_color) if db is not None else None
     theme_key = theme.theme_key if theme else _normalize_theme(site.theme_color, db)
     layout = (theme.layout if theme else "") or (theme_key if theme_key in THEME_LAYOUTS else "emerald")
+    site_category = (getattr(school, "business_category", "") or "school") if school else "school"
+    is_edu_site = site_category in ("school", "coaching", "university")
+    # Empty gallery on a non-education site must stay empty — never inherit the
+    # school achiever demo cards (Class X topper, IIT alumni, parent quotes).
+    gallery_out = _parse_gallery(site.gallery_json)
+    if not is_edu_site and _is_empty_json_list(site.gallery_json):
+        gallery_out = []
+    programs_out = _parse_programs(site.programs_json)
+    if not is_edu_site and _is_empty_json_list(site.programs_json):
+        programs_out = []
+    # Board/affiliation is education-only metadata.
+    board_out = (site.board or "") if is_edu_site else ""
     data = {
         "exists": True,
         "id": site.id,
         "school_id": site.school_id,
         "slug": site.slug,
         "is_published": site.is_published,
+        "category": (school.business_category if school else "") or "",
         "theme_color": theme_key,
         "theme_layout": layout,
         "theme_swatch": (theme.swatch if theme else "") or "",
@@ -790,20 +1855,24 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
         "theme_label": (theme.label if theme else "") or "",
         "theme_category": (theme.category if theme else "") or "",
         "theme_design": _localize_stock_media(_safe_json_obj(theme.layout_spec_json)) if theme else {},
-        "theme_content": _safe_json_obj(theme.content_json) if theme else {},
+        "theme_content": (
+            {"nav": (_safe_json_obj(theme.content_json) or {}).get("nav") or []}
+            if theme
+            else {}
+        ),
         "brand_name": site.brand_name,
         "tagline": site.tagline or "",
         "logo_url": site.logo_url or "",
         "hero_title": site.hero_title or "",
         "hero_subtitle": site.hero_subtitle or "",
-        "board": site.board or "",
+        "board": board_out,
         "admissions_open": site.admissions_open,
         "admission_session": site.admission_session or current_session(),
         "admission_notice": site.admission_notice or "",
         "classes_offered": site.classes_offered or "",
         "admission_fee_note": site.admission_fee_note or "",
-        "programs": _parse_programs(site.programs_json),
-        "gallery": _parse_gallery(site.gallery_json),
+        "programs": programs_out,
+        "gallery": gallery_out,
         "photos": _list_from_json(getattr(site, "photos_json", "[]")),
         "videos": _videos_out(site),
         "gallery_photo_limit": _gallery_limits(site)[0],
@@ -814,7 +1883,8 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
         "about_title": site.about_title or "",
         "about_description": site.about_description or "",
         "principal_message": site.principal_message or "",
-        "years_excellence": site.years_excellence or "",
+        # Non-education tenants never inherit the school/board boilerplate.
+        "years_excellence": _years_excellence_out(site, school),
         "affiliation_no": site.affiliation_no or "",
         "school_code": site.school_code or "",
         "phone": site.phone or "",
@@ -829,6 +1899,17 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
         "social": _json_safe(getattr(site, "social_json", "{}")),
         "facebook_url": _json_safe(getattr(site, "social_json", "{}")).get("facebook", ""),
         "principal_name": school.principal_name if school else "",
+        # About → leader / leadership message + team (works for every category).
+        "leader_name": getattr(site, "leader_name", "") or "",
+        "leader_designation": getattr(site, "leader_designation", "") or "",
+        "leader_photo_url": repair_media_url(getattr(site, "leader_photo_url", "") or ""),
+        "leader_experience": getattr(site, "leader_experience", "") or "",
+        "leader_quote": getattr(site, "leader_quote", "") or "",
+        "team": _list_from_json(getattr(site, "team_json", "[]")),
+        # Customer reviews (approved) + the category term for the section heading.
+        "review_label": getattr(site, "review_label", "") or "",
+        "reviews": (reviews_out := _public_reviews(db, site)),
+        "review_summary": _review_summary(reviews_out),
         "request_status": site.request_status or ("published" if site.is_published else "not_requested"),
         "requested_theme": site.requested_theme or _normalize_theme(site.theme_color),
         "requested_domain": site.requested_domain or "",
@@ -837,17 +1918,18 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
         "domain_status": site.domain_status or "none",
         "dns_record_type": site.dns_record_type or "CNAME",
         "dns_host": site.dns_host or "www",
-        "dns_target": site.dns_target or DNS_DEFAULT_TARGET,
+        "dns_target": site.dns_target or _platform_cname(),
         "dns_verified_at": site.dns_verified_at.isoformat() if site.dns_verified_at else None,
         "dns_last_check": _json_safe(site.dns_last_check_json),
+        "dns_instructions": _dns_instructions(site, school, db) if school else {},
         "portfolio_visible": bool(getattr(site, "portfolio_visible", True)),
         "portfolio_theme": (getattr(site, "portfolio_theme", "") or ""),
         "link_sent_at": site.link_sent_at.isoformat() if site.link_sent_at else None,
         "link_sent_to": site.link_sent_to or "",
-        "public_path": f"/school/{site.slug}",
+        "public_path": _public_site_path(site_category, site.slug),
         "subdomain": site.slug,
         "subdomain_url": _subdomain_url(site.slug),
-        "hosted_url": _hosted_url(site.slug),
+        "hosted_url": _hosted_url(site.slug, site_category),
         "root_domain": _root_domain(),
         "updated_at": site.updated_at.isoformat() if site.updated_at else None,
     }
@@ -867,6 +1949,8 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
 class ProgramItemIn(BaseModel):
     title: str
     description: str = ""
+    category: str = ""
+    meta: str = ""
 
 
 class GalleryItemIn(BaseModel):
@@ -967,7 +2051,7 @@ def get_my_school_website(
 def submit_school_website_request(
     body: SchoolWebsiteRequestIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_website")),
 ):
     brand = (body.brand_name or current.school_name or "").strip()
     if not brand:
@@ -975,10 +2059,15 @@ def submit_school_website_request(
 
     req_theme = _normalize_theme(body.requested_theme)
     programs_clean = [
-        {"title": p.title.strip()[:140], "description": (p.description or "").strip()[:400]}
+        {
+            "title": p.title.strip()[:140],
+            "description": (p.description or "").strip()[:400],
+            "category": (p.category or "").strip()[:60],
+            "meta": (p.meta or "").strip()[:80],
+        }
         for p in body.programs
         if p.title and p.title.strip()
-    ] or list(DEFAULT_PROGRAMS)
+    ]  # explicit list wins, including an empty one (no demo rows)
     gallery_clean = [
         {
             "student_name": g.student_name.strip()[:120],
@@ -990,8 +2079,7 @@ def submit_school_website_request(
         }
         for g in body.gallery
         if g.student_name and g.student_name.strip()
-    ] or list(DEFAULT_GALLERY)
-
+    ]
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
     if not site:
         slug = _unique_slug(db, brand, current.id)
@@ -1081,7 +2169,7 @@ class MyWebsiteContentIn(BaseModel):
 def update_my_school_website_content(
     body: MyWebsiteContentIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_website")),
 ):
     """Manage tab: client edits their own website data (no AI, no quota)."""
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
@@ -1125,9 +2213,39 @@ def update_my_school_website_content(
     if (body.phone or "").strip():
         site.whatsapp = body.phone.strip()[:40]
     if (body.theme_color or "").strip().lower() in set(_theme_keys(db)):
-        site.theme_color = body.theme_color.strip().lower()
+        wanted = body.theme_color.strip().lower()
+        current_theme = (site.theme_color or "").strip().lower()
+        # Switching to a new theme must sit inside the tenant's plan allowance.
+        if wanted != current_theme:
+            if wanted not in _client_allowed_themes(db, current):
+                tier = _plan_theme_tier(db, current)
+                raise HTTPException(
+                    status_code=403,
+                    detail=(
+                        f"The theme '{wanted}' is not included in your plan "
+                        f"({tier.get('plan', {}).get('name', 'current plan')}). "
+                        "Upgrade to unlock more themes."
+                    ),
+                )
+            from app.core import plans as _P0
+
+            ok_switch, reason_switch, _u0 = _P0.theme_can_be_edited(db, current.id, wanted)
+            if not ok_switch:
+                raise HTTPException(status_code=402, detail=reason_switch)
+            _P0.record_theme_edit(db, current.id, wanted)
+        site.theme_color = wanted
     if body.theme_controls is not None:
-        site.theme_controls_json = json.dumps(_clean_theme_controls(body.theme_controls), ensure_ascii=False)
+        from app.core import plans as _P
+
+        next_controls = _clean_theme_controls(body.theme_controls)
+        stored_controls = _clean_theme_controls(_json_safe(getattr(site, "theme_controls_json", "{}")))
+        if next_controls != stored_controls:
+            target_theme = (body.theme_color or site.theme_color or "").strip().lower()
+            ok, reason, _usage = _P.theme_can_be_edited(db, current.id, target_theme)
+            if not ok:
+                raise HTTPException(status_code=402, detail=reason)
+            _P.record_theme_edit(db, current.id, target_theme)
+        site.theme_controls_json = json.dumps(next_controls, ensure_ascii=False)
     if not site.is_published:
         site.request_status = "requested"
 
@@ -1144,7 +2262,7 @@ class ThemeImagesUpdateIn(BaseModel):
 def update_my_school_theme_images(
     body: ThemeImagesUpdateIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_website")),
 ):
     cleaned = _clean_theme_images(body.theme_images)
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
@@ -1339,7 +2457,7 @@ class GalleryVideosIn(BaseModel):
 def update_my_school_gallery(
     body: GalleryPhotosIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_website")),
 ):
     """School photo gallery — capped by the client's limit (default 10 photos)."""
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
@@ -1380,7 +2498,7 @@ def update_my_school_gallery(
 def update_my_school_videos(
     body: GalleryVideosIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_website")),
 ):
     """Video gallery — embed public YouTube / Facebook / Instagram videos (per-client cap)."""
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
@@ -1411,7 +2529,7 @@ def update_my_school_videos(
 @router.post("/website/me/publish", dependencies=[Depends(require_feature("website"))])
 def publish_my_school_website(
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_website")),
 ):
     """Client publishes the website they built / edited."""
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
@@ -1500,6 +2618,7 @@ def _ai_settings_out(conf: Optional[AiProviderConfig]) -> dict:
 
 def _brief_from_school(school: School, site: Optional[SchoolWebsite]) -> Dict[str, Any]:
     return {
+        "category": (school.business_category or "school"),
         "school_name": (site.brand_name if site and site.brand_name else school.school_name) or "",
         "tagline": (site.tagline if site else "") or "",
         "logo_url": (site.logo_url if site else "") or "",
@@ -1521,12 +2640,13 @@ def _brief_from_school(school: School, site: Optional[SchoolWebsite]) -> Dict[st
 def _account_prefill(school: School, site: Optional[SchoolWebsite]) -> Dict[str, str]:
     """Registration data a client already entered — reused to prefill the AI builder."""
     return {
+        "category": (school.business_category or "school"),
         "school_name": ((site.brand_name if site and site.brand_name else school.school_name) or "").strip(),
         "principal_name": (school.principal_name or "").strip(),
         "email": ((site.email if site and site.email else school.email) or "").strip(),
         "phone": ((site.phone if site and site.phone else school.phone) or "").strip(),
         "city": ((site.city if site and site.city else school.city) or "").strip(),
-        "board": ((site.board if site and site.board else school.board) or "CBSE").strip(),
+        "board": ((site.board if site and site.board else school.board) or "").strip(),
         "logo_url": ((site.logo_url if site else "") or "").strip(),
         "tagline": ((site.tagline if site else "") or "").strip(),
         "address": ((site.address if site else "") or "").strip(),
@@ -1554,20 +2674,30 @@ def _apply_ai_content(site: SchoolWebsite, data: Dict[str, Any], brief: Dict[str
         return val[:600] if val else current
 
     school_name = str(brief.get("school_name") or site.brand_name or "").strip()
-    site.tagline = pick("tagline", site.tagline or "Inspiring Excellence in Education")
-    site.hero_title = pick("hero_title", site.hero_title or f"Shaping Bright Futures at {school_name}")
-    site.hero_subtitle = pick("hero_subtitle", site.hero_subtitle or "")
+    category = str(brief.get("category") or "school").strip().lower()
+    cat_copy = site_categories.CATEGORY_COPY.get(category) or site_categories.CATEGORY_COPY.get("school") or {}
+    leader = site_categories.LEADER_COPY.get(category) or site_categories.LEADER_COPY.get("school") or {}
+    site.tagline = pick("tagline", site.tagline or cat_copy.get("tagline") or "")
+    site.hero_title = pick("hero_title", site.hero_title or cat_copy.get("hero_title") or f"Welcome to {school_name}")
+    site.hero_subtitle = pick("hero_subtitle", site.hero_subtitle or cat_copy.get("hero_subtitle") or "")
     site.board = pick("board", site.board or "")
     site.admission_notice = pick("admission_notice", site.admission_notice or "")
     site.classes_offered = pick("classes_offered", site.classes_offered or "")
     site.admission_fee_note = pick("admission_fee_note", site.admission_fee_note or "")
-    site.about_title = pick("about_title", site.about_title or f"About {school_name}")
-    site.about_description = pick("about_description", site.about_description or "")
-    site.principal_message = pick("principal_message", site.principal_message or "")
+    site.about_title = pick("about_title", site.about_title or cat_copy.get("about_title") or f"About {school_name}")
+    site.about_description = pick("about_description", site.about_description or cat_copy.get("about") or "")
+    site.principal_message = pick("principal_message", site.principal_message or leader.get("message") or "")
+    site.leader_name = pick("leader_name", getattr(site, "leader_name", "") or brief.get("principal_name", "") or "")
+    site.leader_designation = pick(
+        "leader_designation",
+        getattr(site, "leader_designation", "") or leader.get("designation") or "",
+    )
+    site.leader_experience = pick("leader_experience", getattr(site, "leader_experience", "") or "")
+    site.leader_quote = pick("leader_quote", getattr(site, "leader_quote", "") or "")[:300]
     site.years_excellence = pick("years_excellence", site.years_excellence or "")
     site.transport_note = pick("transport_note", site.transport_note or "")
 
-    programs = _clean_ai_list(data.get("programs"), ["title", "description"], 8)
+    programs = _clean_ai_list(data.get("programs"), ["title", "description", "category", "meta"], 12)
     if programs:
         site.programs_json = json.dumps(programs, ensure_ascii=False)
 
@@ -1729,6 +2859,18 @@ def _website_module_cfg(db: Session) -> Dict[str, Any]:
         return {}
 
 
+def _set_website_module_flag(db: Session, key: str, value: Any) -> None:
+    """Merge one key into the Website module's config_json (keeps other flags)."""
+    from app.api.v1.features import _module_config
+
+    module = db.query(FeatureModule).filter(FeatureModule.module_key == "website").first()
+    if not module:
+        return
+    config = _module_config(module)
+    config[key] = value
+    module.config_json = json.dumps(config, ensure_ascii=False)
+
+
 def _allowed_themes(cfg: Optional[Dict[str, Any]], db: Optional[Session] = None) -> List[str]:
     """Active themes from the registry, narrowed by Super Admin module settings."""
     registry = _theme_keys(db) if db is not None else list(AI_THEME_ORDER)
@@ -1738,6 +2880,37 @@ def _allowed_themes(cfg: Optional[Dict[str, Any]], db: Optional[Session] = None)
     picked = {str(x).strip().lower() for x in raw}
     allowed = [t for t in registry if t in picked]
     return allowed or registry or list(AI_THEME_ORDER)
+
+
+def _plan_theme_tier(db: Session, school: School) -> Dict[str, Any]:
+    """The plan's theme allowance for one tenant (catalogue order, capped)."""
+    from app.core import plans as P
+
+    rows = (
+        db.query(WebsiteTheme)
+        .filter(WebsiteTheme.is_active.is_(True))
+        .order_by(WebsiteTheme.sort_order.asc(), WebsiteTheme.id.asc())
+        .all()
+    )
+    category = (getattr(school, "business_category", "") or "school").strip().lower()
+    keys = P.allowed_theme_keys(db, school.id, category, rows)
+    limits, plan_meta = P.resolve_limits(db, school.id)
+    return {
+        "keys": keys,
+        "limit": int(limits.get("themes_available") or 0),
+        "plan": plan_meta,
+        "category": category,
+    }
+
+
+def _client_allowed_themes(db: Session, school: School) -> List[str]:
+    """Intersection of Super Admin module allowlist and the tenant's plan."""
+    platform = _allowed_themes(_website_module_cfg(db), db)
+    tier = _plan_theme_tier(db, school).get("keys") or []
+    if not tier:
+        return platform
+    picked = [key for key in platform if key in set(tier)]
+    return picked or tier
 
 
 def _ai_locked_by_platform(cfg: Optional[Dict[str, Any]]) -> bool:
@@ -1785,8 +2958,79 @@ AI_REWRITE_DAILY_LIMIT = 20
 PREVIEW_TOKEN_TTL = 900
 
 
-def _guard_generation(db: Session, current: School, conf: Optional[AiProviderConfig]) -> AiWebsiteBuild:
-    """Shared lock + daily-quota guard for every AI generation route."""
+def _plan_ai_gate(db: Session, school: School) -> None:
+    """Plan-level AI quota (per month) — 402 before any provider call is made.
+
+    The daily provider limit above is a safety valve; this is the commercial
+    limit the client actually pays for, so it must block first and speak the
+    language of an upgrade, not a rate limit.
+    """
+    from app.core import plans as _P
+
+    snap = _P.quota_snapshot(db, school.id, "ai_build")
+    if not snap["assigned"]:
+        raise HTTPException(
+            status_code=402,
+            detail={"code": "entitlement", "message": "No plan is assigned to this account. Ask the platform team to assign a plan."},
+        )
+    if not snap["allowed"]:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "code": "entitlement",
+                "message": f"Monthly AI build limit reached ({snap['used']}/{snap['limit']}). Upgrade your plan for more builds.",
+                "limit": snap["limit"],
+                "used": snap["used"],
+            },
+        )
+
+
+def _spend_plan_ai_build(db: Session, school: School, *, block: bool = True) -> None:
+    """Record one consumed AI build against this month's plan quota.
+
+    `block=False` is used by operator (Super Admin) builds: usage is still metered
+    so the plan dashboard stays truthful, but a missing or spent plan never
+    rejects work the platform team itself initiated.
+    """
+    from app.core import plans as _P
+
+    try:
+        _P.consume(db, school.id, "ai_build", block=block)
+    except HTTPException:
+        raise
+    except Exception:  # metering must never lose a generated draft
+        db.rollback()
+
+
+def _refund_plan_ai_build(db: Session, school: School) -> None:
+    """Give the monthly AI build back when the provider call failed.
+
+    The quota was charged before the network call so the gate could speak first;
+    a 502 from the provider must not cost the client one of their paid builds.
+    """
+    from app.core import plans as _P
+
+    try:
+        _P.release_ai_build(db, school.id)
+        db.commit()
+    except Exception:  # noqa: BLE001 - a refund failure must not mask the 502
+        db.rollback()
+
+
+def _guard_generation(
+    db: Session,
+    current: School,
+    conf: Optional[AiProviderConfig],
+    *,
+    enforce_plan: bool = True,
+) -> AiWebsiteBuild:
+    """Shared lock + daily-quota guard for every AI generation route.
+
+    `enforce_plan=False` is used by the Super Admin console: the platform team
+    may build on behalf of a tenant that has no plan (or a spent one) — the
+    commercial quota is what the *client* pays for, not what the operator may do.
+    The monthly meter is still incremented so plan usage stays truthful.
+    """
     cfg = _website_module_cfg(db)
     if _ai_locked_by_platform(cfg):
         raise HTTPException(
@@ -1811,6 +3055,8 @@ def _guard_generation(db: Session, current: School, conf: Optional[AiProviderCon
             status_code=429,
             detail=f"Daily AI limit reached ({limit} generation(s) per day). Try again tomorrow or request a quota reset.",
         )
+    if enforce_plan:
+        _plan_ai_gate(db, current)
     return build
 
 
@@ -1875,7 +3121,9 @@ def _completeness(preview: Dict[str, Any], has_logo: bool = False) -> tuple[int,
 
 
 def _preview_secret() -> bytes:
-    return (get_settings().SECRET_KEY or "eduvault-dev-preview-secret").encode()
+    from app.core.secrets_store import active_secret
+
+    return active_secret("token_signing").encode()
 
 
 def _make_preview_token(school_id: int) -> str:
@@ -1893,8 +3141,15 @@ def _verify_preview_token(token: str) -> Optional[int]:
         raw = base64.urlsafe_b64decode(token + pad).decode()
         school_id_s, exp_s, sig = raw.split(".")
         body = f"{school_id_s}.{exp_s}"
-        expected = hmac.new(_preview_secret(), body.encode(), hashlib.sha256).hexdigest()[:32]
-        if not hmac.compare_digest(sig, expected):
+        from app.core.secrets_store import verification_secrets
+
+        valid = False
+        for secret in verification_secrets("token_signing"):
+            expected = hmac.new(secret.encode(), body.encode(), hashlib.sha256).hexdigest()[:32]
+            if hmac.compare_digest(sig, expected):
+                valid = True
+                break
+        if not valid:
             return None
         if int(exp_s) < int(time.time()):
             return None
@@ -1924,6 +3179,11 @@ def _overlay_preview(site_payload: Dict[str, Any], preview: Dict[str, Any]) -> D
     out["about_title"] = about.get("title") or out.get("about_title")
     out["about_description"] = about.get("description") or out.get("about_description")
     out["principal_message"] = about.get("principal_message") or out.get("principal_message")
+    out["leader_name"] = about.get("leader_name") or out.get("leader_name")
+    out["leader_designation"] = about.get("leader_designation") or out.get("leader_designation")
+    out["leader_photo_url"] = about.get("leader_photo_url") or out.get("leader_photo_url")
+    out["leader_experience"] = about.get("leader_experience") or out.get("leader_experience")
+    out["leader_quote"] = about.get("leader_quote") or out.get("leader_quote")
     out["years_excellence"] = about.get("years_excellence") or out.get("years_excellence")
     out["classes_offered"] = academics.get("classes_offered") or out.get("classes_offered")
     if academics.get("programs"):
@@ -1978,13 +3238,30 @@ def _builder_preview(
     if theme not in valid_themes:
         theme = _normalize_theme(site.theme_color if site else "royal", db)
     theme_row = _theme_by_key(db, theme) if db is not None else None
+    # Navbar/footer come from the client's category (or the theme it applied),
+    # never a hardcoded school menu.
+    category_key = ((getattr(school, "business_category", "") or "school") if school else "school").strip().lower()
+    cat_copy = site_categories.CATEGORY_COPY.get(category_key) or {}
+    nav = [str(x) for x in (cat_copy.get("nav") or ["Home", "About", "Programmes", "Gallery", "Contact"])][:8]
+    if theme_row is not None:
+        theme_nav = (_safe_json_obj(theme_row.content_json) or {}).get("nav")
+        if isinstance(theme_nav, list) and theme_nav:
+            nav = [str(x) for x in theme_nav][:8]
 
     return {
         "brand_name": brand,
         "tagline": pick("tagline", site.tagline if site else ""),
         "hero_title": pick("hero_title", site.hero_title if site else ""),
         "hero_subtitle": pick("hero_subtitle", site.hero_subtitle if site else ""),
-        "board": pick("board", (site.board if site else "") or name_board(school)),
+        "board": pick(
+            "board",
+            (site.board if site else "")
+            or (
+                name_board(school)
+                if (getattr(school, "business_category", "") or "school") in ("school", "coaching", "university")
+                else ""
+            ),
+        ),
         "theme": theme,
         "theme_layout": (theme_row.layout if theme_row else "") or (theme if theme in THEME_LAYOUTS else "emerald"),
         "theme_swatch": (theme_row.swatch if theme_row else "") or "",
@@ -1992,12 +3269,21 @@ def _builder_preview(
         "theme_label": (theme_row.label if theme_row else "") or "",
         "header": {
             "brand": brand,
-            "nav": ["Home", "About Us", "Academics", "Admissions", "Gallery", "Contact Us"],
+            "nav": nav,
         },
         "about": {
             "title": pick("about_title", site.about_title if site else ""),
             "description": pick("about_description", site.about_description if site else ""),
             "principal_message": pick("principal_message", site.principal_message if site else ""),
+            "leader_name": pick("leader_name", getattr(site, "leader_name", "") if site else ""),
+            "leader_designation": pick(
+                "leader_designation", getattr(site, "leader_designation", "") if site else ""
+            ),
+            "leader_photo_url": getattr(site, "leader_photo_url", "") if site else "",
+            "leader_experience": pick(
+                "leader_experience", getattr(site, "leader_experience", "") if site else ""
+            ),
+            "leader_quote": pick("leader_quote", getattr(site, "leader_quote", "") if site else ""),
             "years_excellence": pick("years_excellence", site.years_excellence if site else ""),
         },
         "academics": {
@@ -2018,14 +3304,16 @@ def _builder_preview(
             "address": brief.get("address") or (site.address if site else ""),
             "city": brief.get("city") or (site.city if site else "") or (school.city if school else ""),
             "school_hours": pick(
-                "school_hours", (site.school_hours if site else "") or "Mon – Sat · 8:00 AM – 2:30 PM"
+                "school_hours",
+                (site.school_hours if site else "")
+                or ("Mon – Sat · 8:00 AM – 2:30 PM" if category_key in ("school", "coaching", "university") else "Mon – Sat · 9:00 AM – 7:00 PM"),
             ),
             "transport_note": pick("transport_note", site.transport_note if site else ""),
         },
         "footer": {
             "brand": brand,
-            "note": pick("footer_note", f"{brand} · Admissions open for the new session."),
-            "links": ["Home", "Gallery", "Contact Us", "Admissions", "Academics", "About Us"],
+            "note": pick("footer_note", f"{brand} · {cat_copy.get('footer_note') or 'Get in touch with our team.'}"),
+            "links": nav[:6],
         },
     }
 
@@ -2087,7 +3375,7 @@ def _builder_state(
         "submitted_at": build.submitted_at.isoformat() if build and build.submitted_at else None,
         "brief": _dict_from_json(build.brief_json) if build else {},
         "preview": preview,
-        "site_path": f"/school/{site.slug}" if site and site.slug else "",
+        "site_path": _public_site_path(getattr(school, "business_category", ""), site.slug) if site and site.slug else "",
         "is_published": bool(site.is_published) if site else False,
         "request_status": (site.request_status if site else "not_requested") or "not_requested",
     }
@@ -2131,6 +3419,7 @@ async def client_ai_builder_generate(
 ):
     conf = _get_ai_config(db)
     build = _guard_generation(db, current, conf)
+    _spend_plan_ai_build(db, current)
     api_key, base_url, model = _resolve_ai_call(conf)
 
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
@@ -2275,6 +3564,234 @@ def client_logo_theme(
     return _apply_logo_theme(db, current, raw)
 
 
+def _quick_site(db: Session, current: School, body: "AiBuilderQuickIn") -> SchoolWebsite:
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
+    if site:
+        return site
+    brand = str(body.school_name or current.school_name or "").strip() or f"school-{current.id}"
+    site = SchoolWebsite(
+        school_id=current.id,
+        slug=_unique_slug(db, brand, current.id),
+        brand_name=brand,
+        theme_color=_normalize_theme(body.theme or "royal"),
+        request_status="in_progress",
+    )
+    db.add(site)
+    db.flush()
+    return site
+
+
+def _quick_brief(current: School, site: SchoolWebsite, body: "AiBuilderQuickIn") -> Dict[str, Any]:
+    brief = _brief_from_school(current, site)
+    incoming = body.model_dump()
+    for key in (
+        "school_name",
+        "brand_name",
+        "tagline",
+        "logo_url",
+        "theme",
+        "address",
+        "city",
+        "phone",
+        "email",
+        "board",
+        "classes",
+        "subjects",
+        "principal_name",
+    ):
+        val = incoming.get(key)
+        if isinstance(val, str) and val.strip():
+            brief[key] = val.strip()
+    brief = build_quick_prompt(body.one_liner or "", body.preset or "", brief)
+    brief["language"] = (body.language or "English").strip() or "English"
+    brief["tone"] = (body.tone or "warm").strip() or "warm"
+    if not (brief.get("school_name") or "").strip():
+        brief["school_name"] = current.school_name
+    return brief
+
+
+def _pre_quick_theme(
+    brief: Dict[str, Any], body: "AiBuilderQuickIn", site: Optional[SchoolWebsite], allowed: List[str]
+) -> None:
+    picked_theme = str(brief.get("theme") or "").strip().lower()
+    if bool(body.auto_theme):
+        brief["theme"] = ""
+    elif picked_theme not in allowed:
+        brief["theme"] = allowed[0]
+        if site:
+            site.theme_color = allowed[0]
+
+
+def _category_theme_pick(
+    db: Session, allowed: List[str], category: str, seed: str
+) -> str:
+    """Deterministic industry design for a client when the AI only suggested a base layout."""
+    cat = (category or "").strip().lower()
+    if not cat:
+        return ""
+    picks: List[str] = []
+    for key in allowed:
+        row = _theme_by_key(db, key)
+        if row is None:
+            continue
+        row_cat = str(getattr(row, "category", "") or "").strip().lower()
+        if row_cat == cat:
+            picks.append(key)
+    if not picks:
+        return ""
+    score = sum((i + 1) * ord(ch) for i, ch in enumerate(str(seed or "")))
+    return picks[score % len(picks)]
+
+
+def _resolve_quick_theme(
+    brief: Dict[str, Any],
+    site: Optional[SchoolWebsite],
+    data: Any,
+    db: Session,
+    allowed: List[str],
+    category: str = "",
+    auto: bool = False,
+) -> str:
+    resolved_theme = ""
+    if isinstance(data, dict):
+        resolved_theme = _normalize_theme(str(data.get("theme") or ""), db)
+    if resolved_theme not in allowed:
+        picked = str(brief.get("theme") or "").strip().lower()
+        resolved_theme = picked if picked in allowed else ""
+    if resolved_theme not in allowed:
+        current_theme = (site.theme_color or "").strip().lower() if site else ""
+        resolved_theme = current_theme if current_theme in allowed else allowed[0]
+    # Auto mode: swap a bare base layout for a design made for this industry.
+    if auto and resolved_theme in ("royal", "emerald", "crimson", "indigo"):
+        better = _category_theme_pick(
+            db, allowed, category, brief.get("school_name") or brief.get("brand_name") or ""
+        )
+        if better:
+            resolved_theme = better
+    brief["theme"] = resolved_theme
+    if site:
+        site.theme_color = resolved_theme
+    return resolved_theme
+
+
+def _store_quick_draft(
+    db: Session,
+    current: School,
+    site: Optional[SchoolWebsite],
+    build: "AiWebsiteBuild",
+    brief: Dict[str, Any],
+    data: Dict[str, Any],
+    body: "AiBuilderQuickIn",
+    resolved_theme: str,
+) -> None:
+    if isinstance(data, dict):
+        data["theme"] = resolved_theme
+        contact = data.get("contact")
+        if not isinstance(contact, dict):
+            contact = {}
+            data["contact"] = contact
+        for key in ("phone", "email", "address", "city"):
+            if not str(contact.get(key) or "").strip():
+                contact[key] = str(brief.get(key) or "").strip()
+        if not str(data.get("tagline") or "").strip() and str(brief.get("tagline") or "").strip():
+            data["tagline"] = str(brief["tagline"]).strip()
+        data = normalize_site_content(data, brief)
+        data["theme"] = resolved_theme
+
+    now = datetime.now(timezone.utc)
+    build.brief_json = json.dumps(brief, ensure_ascii=False)
+    build.generated_json = json.dumps(data, ensure_ascii=False)
+    build.generations_used = int(build.generations_used or 0) + 1
+    build.total_generations = int(build.total_generations or 0) + 1
+    build.usage_date = _utc_day()
+    build.status = "draft"
+    build.language = str(brief.get("language") or "English")[:20]
+    build.tone = (body.tone or "warm").strip()[:20] or "warm"
+    build.last_generated_at = now
+    build.submitted_at = None
+    preview = _builder_preview(build, site, current, db)
+    has_logo = bool(brief.get("logo_url") or (site.logo_url if site else ""))
+    build.completeness, _missing = _completeness(preview, has_logo=has_logo)
+
+
+@router.post("/website/ai/builder/stream-generate", dependencies=[Depends(require_feature("website"))])
+async def client_ai_builder_stream_generate(
+    body: AiBuilderQuickIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+):
+    """SSE build: staged progress + fields as they are written, then the saved draft."""
+    conf = _get_ai_config(db)
+    build = _guard_generation(db, current, conf)
+    _spend_plan_ai_build(db, current)
+    api_key, base_url, model = _resolve_ai_call(conf)
+
+    site = _quick_site(db, current, body)
+    brief = _quick_brief(current, site, body)
+    allowed_themes = _allowed_themes(_website_module_cfg(db), db)
+    _pre_quick_theme(brief, body, site, allowed_themes)
+    db.commit()
+    site_id = site.id
+
+    def _sse(payload: Dict[str, Any]) -> str:
+        return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    async def event_stream() -> AsyncIterator[str]:
+        yield _sse({"event": "stage", "stage": "brief", "pct": 6, "label": "Reading your brief and business profile"})
+        final: Optional[Dict[str, Any]] = None
+        try:
+            async for chunk in stream_site_content(api_key, base_url, model, brief):
+                if chunk.get("event") == "done":
+                    final = chunk.get("data") or {}
+                else:
+                    yield _sse(chunk)
+            if not final:
+                raise RuntimeError("The AI response was empty. Please retry.")
+        except Exception as exc:  # noqa: BLE001
+            # The monthly plan build was already charged (it had to be, to gate
+            # before the call); a failed provider round-trip must not burn it.
+            _refund_plan_ai_build(db, current)
+            yield _sse({"event": "error", "message": str(exc)[:300]})
+            return
+        if await request.is_disconnected():
+            _refund_plan_ai_build(db, current)
+            return
+
+        try:
+            db_site = db.query(SchoolWebsite).filter(SchoolWebsite.id == site_id).first()
+            resolved_theme = _resolve_quick_theme(
+                brief,
+                db_site,
+                final,
+                db,
+                allowed_themes,
+                category=getattr(current, "business_category", "") or "",
+                auto=bool(body.auto_theme),
+            )
+            _store_quick_draft(db, current, db_site, build, brief, final, body, resolved_theme)
+            db.commit()
+            db.refresh(build)
+            yield _sse(
+                {
+                    "event": "done",
+                    "data": final,
+                    "state": _builder_state(
+                        build, _get_ai_config(db), db_site, current, _website_module_cfg(db), db
+                    ),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            yield _sse({"event": "error", "message": f"Could not save the draft: {str(exc)[:240]}"})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
+
+
 @router.post("/website/ai/builder/quick-generate", dependencies=[Depends(require_feature("website"))])
 async def client_ai_builder_quick_generate(
     body: AiBuilderQuickIn,
@@ -2283,6 +3800,7 @@ async def client_ai_builder_quick_generate(
 ):
     conf = _get_ai_config(db)
     build = _guard_generation(db, current, conf)
+    _spend_plan_ai_build(db, current)
     api_key, base_url, model = _resolve_ai_call(conf)
 
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
@@ -2364,6 +3882,8 @@ async def client_ai_builder_quick_generate(
                 contact[key] = str(brief.get(key) or "").strip()
         if not str(data.get("tagline") or "").strip() and str(brief.get("tagline") or "").strip():
             data["tagline"] = str(brief["tagline"]).strip()
+        data = normalize_site_content(data, brief)
+        data["theme"] = resolved_theme
 
     now = datetime.now(timezone.utc)
     build.brief_json = json.dumps(brief, ensure_ascii=False)
@@ -2389,7 +3909,7 @@ async def client_ai_builder_quick_generate(
     }
 
 
-@router.post("/website/ai/builder/rewrite-section", dependencies=[Depends(require_feature("website"))])
+@router.post("/website/ai/builder/rewrite-section", dependencies=[Depends(require_feature("website")), Depends(_P.require_entitlement("ai_studio"))])
 async def client_ai_builder_rewrite_section(
     body: AiBuilderRewriteIn,
     db: Session = Depends(get_db),
@@ -2529,11 +4049,12 @@ def client_ai_builder_preview_token(
     if not site or not site.slug:
         raise HTTPException(status_code=400, detail="Generate a draft before opening the preview.")
     token = _make_preview_token(current.id)
+    path = _public_site_path(getattr(current, "business_category", ""), site.slug)
     return {
         "token": token,
         "expires_in": PREVIEW_TOKEN_TTL,
-        "preview_path": f"/school/{site.slug}",
-        "preview_url": f"/school/{site.slug}?preview_token={token}",
+        "preview_path": path,
+        "preview_url": f"{path}?preview_token={token}",
     }
 
 
@@ -2660,15 +4181,17 @@ def client_ai_builder_request_unlock(
 class AiBuilderSettingsIn(BaseModel):
     daily_limit: Optional[int] = None
     builder_enabled: Optional[bool] = None
+    platform_locked: Optional[bool] = None
 
 
 @router.get("/website/admin/ai-builder")
 def admin_ai_builder_overview(
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     conf = _get_ai_config(db)
-    limit = _builder_limit(conf)
+    cfg = _website_module_cfg(db)
+    limit = _builder_limit(conf, cfg)
     rows = []
     schools = (
         db.query(School)
@@ -2680,6 +4203,12 @@ def admin_ai_builder_overview(
         build = _get_build_row(db, school.id)
         _roll_quota(build)
         site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+        try:
+            from app.core import plans as _P
+
+            plan_snap = _P.quota_snapshot(db, school.id, "ai_build")
+        except Exception:  # noqa: BLE001 - billing state must not break the page
+            plan_snap = {"assigned": True, "plan": "", "limit": 0, "used": 0}
         rows.append(
             {
                 "school_id": school.id,
@@ -2703,6 +4232,10 @@ def admin_ai_builder_overview(
                 "submitted_at": build.submitted_at.isoformat() if build.submitted_at else None,
                 "site_published": bool(site.is_published) if site else False,
                 "request_status": (site.request_status if site else "not_requested") or "not_requested",
+                "plan_assigned": bool(plan_snap.get("assigned")),
+                "plan_name": plan_snap.get("plan") or "",
+                "plan_ai_limit": int(plan_snap.get("limit") or 0),
+                "plan_ai_used": int(plan_snap.get("used") or 0),
             }
         )
     db.commit()
@@ -2711,6 +4244,7 @@ def admin_ai_builder_overview(
         "provider_active": bool(conf.is_active) if conf else False,
         "enabled": _builder_enabled(conf),
         "builder_enabled": bool(getattr(conf, "builder_enabled", True)) if conf else True,
+        "platform_locked": _ai_locked_by_platform(cfg),
         "daily_limit": limit,
         "schools": rows,
         "stats": {
@@ -2719,6 +4253,7 @@ def admin_ai_builder_overview(
             "unlock_requests": sum(1 for r in rows if r.get("unlock_requested_at")),
             "submitted": sum(1 for r in rows if r["status"] == "submitted"),
             "used_today": sum(r["used_today"] for r in rows),
+            "planless": sum(1 for r in rows if not r.get("plan_assigned")),
         },
     }
 
@@ -2727,7 +4262,7 @@ def admin_ai_builder_overview(
 def admin_ai_builder_settings(
     body: AiBuilderSettingsIn,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     conf = _get_ai_config(db)
     if not conf:
@@ -2738,12 +4273,19 @@ def admin_ai_builder_settings(
         conf.daily_limit = max(1, min(int(body.daily_limit), 50))
     if body.builder_enabled is not None:
         conf.builder_enabled = bool(body.builder_enabled)
+    if body.platform_locked is not None:
+        # Platform-wide kill switch lives in the Website module config, which is
+        # what every generation route (client and admin) already reads.
+        _set_website_module_flag(db, "ai_lock", bool(body.platform_locked))
     db.commit()
     db.refresh(conf)
+    cfg = _website_module_cfg(db)
     return {
         "message": "AI builder settings updated.",
         "enabled": _builder_enabled(conf),
-        "daily_limit": _builder_limit(conf),
+        "builder_enabled": bool(getattr(conf, "builder_enabled", True)),
+        "platform_locked": _ai_locked_by_platform(cfg),
+        "daily_limit": _builder_limit(conf, cfg),
     }
 
 
@@ -2758,7 +4300,7 @@ def _lock_target_school(db: Session, school_id: int) -> School:
 def admin_ai_builder_unlock(
     school_id: int,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     school = _lock_target_school(db, school_id)
     build = _get_build_row(db, school.id)
@@ -2769,15 +4311,20 @@ def admin_ai_builder_unlock(
     build.unlock_request_note = ""
     build.usage_date = _utc_day()
     build.generations_used = 0
+    # Unlocking the builder also clears this month's plan meter, otherwise the
+    # 402 gate would still block the very generation the admin just unlocked.
+    from app.core import plans as _P
+
+    _P.reset_usage(db, school.id)
     db.commit()
-    return {"message": f"AI builder unlocked for {school.school_name}. Daily quota reset.", "school_id": school.id}
+    return {"message": f"AI builder unlocked for {school.school_name}. Daily & monthly quota reset.", "school_id": school.id}
 
 
 @router.post("/website/admin/ai-builder/{school_id}/lock")
 def admin_ai_builder_lock(
     school_id: int,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     school = _lock_target_school(db, school_id)
     build = _get_build_row(db, school.id)
@@ -2794,7 +4341,7 @@ def admin_ai_builder_lock(
 def admin_ai_builder_reset(
     school_id: int,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     school = _lock_target_school(db, school_id)
     build = _get_build_row(db, school.id)
@@ -2812,6 +4359,9 @@ def admin_ai_builder_reset(
     build.completeness = 0
     build.usage_date = _utc_day()
     build.submitted_at = None
+    from app.core import plans as _P
+
+    _P.reset_usage(db, school.id)
     db.commit()
     return {"message": f"AI website draft cleared for {school.school_name}.", "school_id": school.id}
 
@@ -2827,11 +4377,13 @@ def _admin_ensure_site(db: Session, school: School, theme: str = "royal") -> Sch
     if site:
         return site
     brand = (school.school_name or "").strip() or f"school-{school.id}"
+    is_edu = (getattr(school, "business_category", "") or "school") in ("school", "coaching", "university")
     site = SchoolWebsite(
         school_id=school.id,
         slug=_unique_slug(db, brand, school.id),
         brand_name=brand,
         theme_color=_normalize_theme(theme or "royal", db),
+        years_excellence="15+ Years of Academic Excellence" if is_edu else "",
         request_status="in_progress",
     )
     db.add(site)
@@ -2859,7 +4411,7 @@ def _admin_builder_payload(db: Session, school: School, state: Dict[str, Any]) -
 def admin_client_ai_builder_state(
     school_id: int,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     school = _lock_target_school(db, school_id)
     conf = _get_ai_config(db)
@@ -2877,7 +4429,7 @@ def admin_client_ai_builder_images(
     school_id: int,
     body: AdminBuilderImagesIn,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     school = _lock_target_school(db, school_id)
     site = _admin_ensure_site(db, school)
@@ -2892,19 +4444,16 @@ async def admin_client_ai_builder_quick_generate(
     school_id: int,
     body: AiBuilderQuickIn,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     school = _lock_target_school(db, school_id)
     conf = _get_ai_config(db)
     cfg = _website_module_cfg(db)
-    if _ai_locked_by_platform(cfg):
-        raise HTTPException(status_code=403, detail="AI generation is locked platform-wide.")
-    if not _builder_enabled(conf):
-        raise HTTPException(status_code=400, detail="AI website builder is disabled. Enable it in AI Studio.")
+    build = _guard_generation(db, school, conf)
+    _spend_plan_ai_build(db, school)
     api_key, base_url, model = _resolve_ai_call(conf)
 
     site = _admin_ensure_site(db, school, body.theme or "royal")
-    build = _get_build_row(db, school.id)
     brief = _brief_from_school(school, site)
     incoming = body.model_dump()
     for key in (
@@ -2934,7 +4483,12 @@ async def admin_client_ai_builder_quick_generate(
         site.brand_name = str(brief["brand_name"]).strip()[:180]
 
     allowed_themes = _allowed_themes(cfg, db)
-    picked_theme = str(brief.get("theme") or "").strip().lower()
+    requested_theme = str(body.theme or "").strip().lower()
+    picked_theme = (
+        requested_theme
+        if requested_theme in allowed_themes
+        else str(brief.get("theme") or "").strip().lower()
+    )
     if bool(body.auto_theme):
         brief["theme"] = ""
     elif picked_theme not in allowed_themes:
@@ -2949,6 +4503,9 @@ async def admin_client_ai_builder_quick_generate(
     resolved_theme = ""
     if isinstance(data, dict):
         resolved_theme = _normalize_theme(str(data.get("theme") or ""), db)
+    # An admin-chosen design always wins over the model's suggestion.
+    if not bool(body.auto_theme) and picked_theme in allowed_themes:
+        resolved_theme = picked_theme
     if resolved_theme not in allowed_themes:
         resolved_theme = picked_theme if picked_theme in allowed_themes else ""
     if resolved_theme not in allowed_themes:
@@ -2968,6 +4525,8 @@ async def admin_client_ai_builder_quick_generate(
                 contact[key] = str(brief.get(key) or "").strip()
         if not str(data.get("tagline") or "").strip() and str(brief.get("tagline") or "").strip():
             data["tagline"] = str(brief["tagline"]).strip()
+        data = normalize_site_content(data, brief)
+        data["theme"] = resolved_theme
 
     now = datetime.now(timezone.utc)
     build.brief_json = json.dumps(brief, ensure_ascii=False)
@@ -2996,12 +4555,133 @@ async def admin_client_ai_builder_quick_generate(
     }
 
 
+@router.post("/website/admin/clients/{school_id}/ai-builder/stream-generate")
+async def admin_client_ai_builder_stream_generate(
+    school_id: int,
+    body: AiBuilderQuickIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
+):
+    """SSE build for the Super Admin client control — progress + fields live."""
+    school = _lock_target_school(db, school_id)
+    conf = _get_ai_config(db)
+    cfg = _website_module_cfg(db)
+    build = _guard_generation(db, school, conf)
+    _spend_plan_ai_build(db, school)
+    api_key, base_url, model = _resolve_ai_call(conf)
+
+    site = _admin_ensure_site(db, school, body.theme or "royal")
+    brief = _brief_from_school(school, site)
+    incoming = body.model_dump()
+    for key in (
+        "school_name",
+        "brand_name",
+        "tagline",
+        "logo_url",
+        "theme",
+        "address",
+        "city",
+        "phone",
+        "email",
+        "board",
+        "classes",
+        "subjects",
+        "principal_name",
+    ):
+        val = incoming.get(key)
+        if isinstance(val, str) and val.strip():
+            brief[key] = val.strip()
+    brief = build_quick_prompt(body.one_liner or "", body.preset or "", brief)
+    brief["language"] = (body.language or "English").strip() or "English"
+    brief["tone"] = (body.tone or "warm").strip() or "warm"
+    if not (brief.get("school_name") or "").strip():
+        brief["school_name"] = school.school_name
+    if (brief.get("brand_name") or "").strip():
+        site.brand_name = str(brief["brand_name"]).strip()[:180]
+
+    allowed_themes = _allowed_themes(cfg, db)
+    requested_theme = str(body.theme or "").strip().lower()
+    picked_theme = (
+        requested_theme if requested_theme in allowed_themes else str(brief.get("theme") or "").strip().lower()
+    )
+    if bool(body.auto_theme):
+        brief["theme"] = ""
+    elif picked_theme not in allowed_themes:
+        brief["theme"] = allowed_themes[0]
+        site.theme_color = allowed_themes[0]
+    db.commit()
+    site_id = site.id
+
+    def _sse(payload: Dict[str, Any]) -> str:
+        return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    async def event_stream() -> AsyncIterator[str]:
+        yield _sse({"event": "stage", "stage": "brief", "pct": 6, "label": "Reading the client profile"})
+        final: Optional[Dict[str, Any]] = None
+        try:
+            async for chunk in stream_site_content(api_key, base_url, model, brief):
+                if chunk.get("event") == "done":
+                    final = chunk.get("data") or {}
+                else:
+                    yield _sse(chunk)
+            if not final:
+                raise RuntimeError("The AI response was empty. Please retry.")
+        except Exception as exc:  # noqa: BLE001
+            # Provider failed after the plan build was charged — refund it.
+            _refund_plan_ai_build(db, school)
+            yield _sse({"event": "error", "message": str(exc)[:300]})
+            return
+        if await request.is_disconnected():
+            _refund_plan_ai_build(db, school)
+            return
+
+        try:
+            db_site = db.query(SchoolWebsite).filter(SchoolWebsite.id == site_id).first()
+            resolved_theme = _resolve_quick_theme(
+                brief,
+                db_site,
+                final,
+                db,
+                allowed_themes,
+                category=getattr(school, "business_category", "") or "",
+                auto=bool(body.auto_theme),
+            )
+            if not bool(body.auto_theme) and picked_theme in allowed_themes:
+                resolved_theme = picked_theme
+                brief["theme"] = picked_theme
+                if db_site:
+                    db_site.theme_color = picked_theme
+            _store_quick_draft(db, school, db_site, build, brief, final, body, resolved_theme)
+            db.commit()
+            db.refresh(build)
+            state = _builder_state(build, _get_ai_config(db), db_site, school, cfg, db)
+            state["is_locked"] = False
+            state["admin_mode"] = True
+            yield _sse(
+                {
+                    "event": "done",
+                    "data": final,
+                    **_admin_builder_payload(db, school, state),
+                }
+            )
+        except Exception as exc:  # noqa: BLE001
+            db.rollback()
+            yield _sse({"event": "error", "message": f"Could not save the draft: {str(exc)[:240]}"})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"},
+    )
+
+
 @router.post("/website/admin/clients/{school_id}/ai-builder/draft")
 def admin_client_ai_builder_autosave(
     school_id: int,
     body: AiBuilderDraftIn,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     school = _lock_target_school(db, school_id)
     build = _get_build_row(db, school.id)
@@ -3053,7 +4733,7 @@ async def admin_client_ai_builder_rewrite(
     school_id: int,
     body: AiBuilderRewriteIn,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     school = _lock_target_school(db, school_id)
     conf = _get_ai_config(db)
@@ -3113,18 +4793,19 @@ async def admin_client_ai_builder_rewrite(
 def admin_client_ai_builder_preview_token(
     school_id: int,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     school = _lock_target_school(db, school_id)
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
     if not site or not site.slug:
         raise HTTPException(status_code=400, detail="Build a draft first — no website exists yet.")
     token = _make_preview_token(school.id)
+    path = _public_site_path(getattr(school, "business_category", ""), site.slug)
     return {
         "token": token,
         "expires_in": PREVIEW_TOKEN_TTL,
-        "preview_path": f"/school/{site.slug}",
-        "preview_url": f"/school/{site.slug}?preview_token={token}",
+        "preview_path": path,
+        "preview_url": f"{path}?preview_token={token}",
     }
 
 
@@ -3133,7 +4814,7 @@ def admin_client_ai_builder_submit(
     school_id: int,
     body: Optional[AiBuilderSubmitIn] = None,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
 ):
     school = _lock_target_school(db, school_id)
     conf = _get_ai_config(db)
@@ -3199,7 +4880,7 @@ def admin_client_ai_builder_submit(
 @router.get("/website/admin/ai-settings")
 def admin_get_ai_settings(
     db: Session = Depends(get_db),
-    _: School = Depends(require_super_admin),
+    _: School = Depends(require_admin_perm("manage_ai_studio")),
 ):
     return _ai_settings_out(_get_ai_config(db))
 
@@ -3208,7 +4889,7 @@ def admin_get_ai_settings(
 def admin_save_ai_settings(
     body: AiSettingsIn,
     db: Session = Depends(get_db),
-    _: School = Depends(require_super_admin),
+    _: School = Depends(require_admin_perm("manage_ai_studio")),
 ):
     provider = (body.provider or "openai").strip().lower()
     base_default, model_default = default_endpoint(provider)
@@ -3239,7 +4920,7 @@ def admin_save_ai_settings(
 async def admin_test_ai_settings(
     body: Optional[AiTestIn] = None,
     db: Session = Depends(get_db),
-    _: School = Depends(require_super_admin),
+    _: School = Depends(require_admin_perm("manage_ai_studio")),
 ):
     """Test AI connectivity — works with unsaved form values, so the key can be
     verified before it is stored."""
@@ -3302,12 +4983,17 @@ async def admin_ai_generate_school_website(
     school_id: int,
     body: AiBriefIn,
     db: Session = Depends(get_db),
-    _: School = Depends(require_super_admin),
+    _: School = Depends(require_admin_perm("manage_ai_studio")),
 ):
     school = db.query(School).filter(School.id == school_id).first()
     if not school:
         raise HTTPException(status_code=404, detail="School not found.")
     conf = _get_ai_config(db)
+    # Same guard as every other generation route: platform lock, per-school lock
+    # and the daily counter. The tenant's *plan* meter is not a gate here — the
+    # operator must be able to build for a client that has no plan yet (the very
+    # common case before billing is set up); it is still metered below.
+    build = _guard_generation(db, school, conf, enforce_plan=False)
     api_key, base_url, model = _resolve_ai_call(conf)
 
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
@@ -3341,6 +5027,14 @@ async def admin_ai_generate_school_website(
         raise HTTPException(status_code=502, detail=str(exc)[:400])
 
     _apply_ai_content(site, data, brief)
+    # Meter the plan build only once the provider actually delivered content, so
+    # a failed round-trip never consumes a paid build.
+    _spend_plan_ai_build(db, school, block=False)
+    # Mirror the counter the AI Studio overview and the daily cap read.
+    build.generations_used = int(build.generations_used or 0) + 1
+    build.total_generations = int(build.total_generations or 0) + 1
+    build.usage_date = _utc_day()
+    build.last_generated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(site)
     return {"message": "Website content generated with AI.", "site": _site_out(site, school, db), "generated": data}
@@ -3365,6 +5059,8 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
         "primary_cta": "Request Free Demo",
         "secondary_cta": "See 40+ Live Designs",
         "flow_pills": ["🏫 School", "🎯 Coaching", "🏥 Hospital", "⚖️ Tax", "🏋️ Gym", "🌐 Website"],
+        # Only consumed by the platform theme editor preview (platform_theme.py).
+        # The public hero computes its metrics live from the theme catalog.
         "campus_kpis": [
             {"value": "10+", "label": "Business categories"},
             {"value": "40+", "label": "Website themes"},
@@ -3403,6 +5099,20 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
             {"id": "royal", "name": "Theme 3", "board": "CBSE", "swatch": "#0d2d52", "image": "/samples/school-royal.png"},
             {"id": "indigo", "name": "Theme 4", "board": "IB", "swatch": "#0b3c63", "image": "/samples/school-indigo.png"},
         ],
+    },
+    "pricing": {
+        "eyebrow": "Pricing",
+        "heading": "Plans that scale with your website",
+        "subtitle": "Theme limits, automation and plugins — every entitlement is enforced, not just listed.",
+        "cta_label": "Book a demo",
+        "cta_custom_label": "Talk to us",
+        "note": "All plans include a managed website, free subdomain and ongoing support.",
+    },
+    "portfolio": {
+        "per_category": 4,
+        "order": "curated",
+        "auto_all_max": 6,
+        "client_cap": 12,
     },
     "live_demo": {
         "eyebrow": "Instant Experience",
@@ -3546,7 +5256,11 @@ class SaasSiteContentUpdateIn(BaseModel):
     home: Optional[Dict[str, Any]] = None
     features: Optional[Dict[str, Any]] = None
     websites: Optional[Dict[str, Any]] = None
+    pricing: Optional[Dict[str, Any]] = None
+    portfolio: Optional[Dict[str, Any]] = None
     live_demo: Optional[Dict[str, Any]] = None
+    testimonials: Optional[Dict[str, Any]] = None
+    faqs: Optional[Dict[str, Any]] = None
     contact: Optional[Dict[str, Any]] = None
 
 
@@ -3585,29 +5299,40 @@ def get_public_website_samples(db: Session = Depends(get_db)):
 
     Consumed by the Super Admin SaaS landing page AND the client dashboard
     "Sample Website & Color" tab, so both render identical, dynamic data.
+
+    The demo login block is *only* emitted outside production and only for
+    seeded `@eduvault.in` demo tenants: publishing it for real clients would
+    hand out the platform's whole customer roster plus a credential pattern on
+    an unauthenticated endpoint.
     """
+    demo_logins = str(getattr(get_settings(), "ENVIRONMENT", "development")).lower() != "production"
     schools = (
         db.query(School)
         .filter(School.role != "super_admin", School.is_active.is_(True))
         .order_by(School.school_name.asc())
         .all()
     )
-    portals = [
-        {
-            "tag": f"{s.board or 'CBSE'} · {s.city or 'India'}",
-            "name": s.school_name,
-            "email": s.email,
-            "pass": "demo123",
-            "role": "school",
-        }
-        for s in schools
-    ]
+    portals = (
+        [
+            {
+                "tag": f"{s.board or 'CBSE'} · {s.city or 'India'}",
+                "name": s.school_name,
+                "email": s.email,
+                "pass": "demo123",
+                "role": "school",
+            }
+            for s in schools
+            if (s.email or "").lower().endswith(DEMO_ACCOUNT_DOMAIN)
+        ]
+        if demo_logins
+        else []
+    )
     admin = (
         db.query(School)
         .filter(School.role == "super_admin", School.is_active.is_(True))
         .first()
     )
-    if admin:
+    if demo_logins and admin and (admin.email or "").lower().endswith(DEMO_ACCOUNT_DOMAIN):
         portals.append(
             {
                 "tag": "Super Admin",
@@ -3626,13 +5351,18 @@ def get_public_website_samples(db: Session = Depends(get_db)):
         {
             "id": s.id,
             "name": s.school_name,
-            "board": s.board or "CBSE",
+            "board": s.board or (
+                "CBSE"
+                if (getattr(s, "business_category", "") or "school") in ("school", "coaching", "university")
+                else ""
+            ),
             "city": s.city or "India",
             "category": (getattr(s, "business_category", "") or "school"),
             "slug": (sites.get(s.id).slug if sites.get(s.id) else "") or "",
             "students": int(student_counts.get(s.id, 0)),
             "is_published": bool(sites.get(s.id).is_published) if sites.get(s.id) else False,
             "theme_color": (sites.get(s.id).theme_color if sites.get(s.id) else "emerald") or "emerald",
+            "featured_rank": int(getattr(sites.get(s.id), "featured_rank", 0) or 0) if sites.get(s.id) else 0,
         }
         for s in schools
     ]
@@ -3672,6 +5402,22 @@ def get_public_website_samples(db: Session = Depends(get_db)):
             }
         )
 
+    # Home-page trust strip: only clients the Super Admin starred, in their order.
+    # Nothing starred yet → fall back to a curated set (real city, no QA/test rows)
+    # so the strip never leads with a placeholder tenant.
+    featured = sorted(
+        [r for r in portfolio if int(r.get("featured_rank") or 0) > 0],
+        key=lambda r: (int(r.get("featured_rank") or 0), r.get("city") or ""),
+    )
+    if not featured:
+        qa_re = re.compile(r"(^|\b)(qa|test|demo|sample|dummy|trial)(\b|$)", re.I)
+        featured = [
+            r
+            for r in portfolio
+            if not qa_re.search(str(r.get("name") or ""))
+            and str(r.get("city") or "").strip().lower() not in ("", "india")
+        ][:4]
+
     # Category catalog → its shipped starter themes + live client websites.
     # Legacy base layouts (keys emerald/crimson/royal/indigo) are engine skeletons,
     # not portfolio designs; every named design shows up under its category.
@@ -3687,13 +5433,69 @@ def get_public_website_samples(db: Session = Depends(get_db)):
         clients_by_category.setdefault(str(row.get("category") or "school"), []).append(row)
 
     categories = []
+    # Design Portfolio rendering policy (Super Admin → My Website → Portfolio):
+    # how many designs to show per category + whether to rotate the order.
+    _, saas_content = _load_saas_site_row(db)
+    pf = saas_content.get("portfolio") if isinstance(saas_content.get("portfolio"), dict) else {}
+    try:
+        per_category = int(pf.get("per_category") or 0)
+    except (TypeError, ValueError):
+        per_category = 0
+    try:
+        # A category this small is shown in full instead of hiding one card
+        # behind a "View all" button that reveals a single extra design.
+        auto_all_max = int(pf.get("auto_all_max", 6) or 0)
+    except (TypeError, ValueError):
+        auto_all_max = 6
+    try:
+        # Hard ceiling on rendered client cards per category: every card is a
+        # live iframe, so 100 opted-in clients must never boot 100 frames.
+        client_cap = int(pf.get("client_cap", 12) or 0)
+    except (TypeError, ValueError):
+        client_cap = 12
+    order_mode = str(pf.get("order") or "curated").strip().lower()
+    rng = random.SystemRandom()
+
     for cat in site_categories.CATEGORIES:
         key = cat["key"]
+        cat_themes = list(by_category.get(key, []))
+        cat_clients = list(clients_by_category.get(key, []))
+        if order_mode == "random":
+            rng.shuffle(cat_themes)
+            rng.shuffle(cat_clients)
+        total_before = len(cat_themes) + len(cat_clients)
+        limit = per_category
+        if auto_all_max and total_before <= auto_all_max:
+            limit = 0
+        hidden_themes: List[Dict[str, Any]] = []
+        hidden_clients: List[Dict[str, Any]] = []
+        if limit > 0 and total_before > limit:
+            # Live client sites win the slots, then themes fill the rest. The
+            # remainder is still returned (never lost) so the public page can
+            # expand it with "View all N designs" without a second request.
+            keep_clients = cat_clients[:limit]
+            remaining = max(limit - len(keep_clients), 0)
+            hidden_clients = cat_clients[len(keep_clients):]
+            hidden_themes = cat_themes[remaining:]
+            cat_clients = keep_clients
+            cat_themes = cat_themes[:remaining]
+        overflow_clients = 0
+        if client_cap > 0:
+            flat = cat_clients + hidden_clients
+            if len(flat) > client_cap:
+                overflow_clients = len(flat) - client_cap
+                flat = flat[:client_cap]
+                cat_clients = flat[:len(cat_clients)] if len(cat_clients) <= client_cap else flat[:client_cap]
+                hidden_clients = flat[len(cat_clients):]
         categories.append(
             {
                 **cat,
-                "themes": by_category.get(key, []),
-                "clients": clients_by_category.get(key, []),
+                "themes": cat_themes,
+                "clients": cat_clients,
+                "more_themes": hidden_themes,
+                "more_clients": hidden_clients,
+                "overflow_clients": overflow_clients,
+                "total": total_before,
             }
         )
 
@@ -3701,10 +5503,17 @@ def get_public_website_samples(db: Session = Depends(get_db)):
         "samples": samples,
         "themes": samples,
         "categories": categories,
+        "portfolio_settings": {
+            "per_category": per_category,
+            "order": order_mode,
+            "auto_all_max": auto_all_max,
+            "client_cap": client_cap,
+        },
         "layouts": list(THEME_LAYOUTS),
         "portals": portals,
         "schools": related_schools,
         "portfolio": portfolio,
+        "featured": featured,
         "theme_samples": theme_samples,
         "preview_slug": preview_slug or (related_schools[0]["slug"] if related_schools else ""),
     }
@@ -3726,6 +5535,7 @@ def get_public_theme_sample(theme_key: str, db: Session = Depends(get_db)):
         content = _safe_json_obj(row.content_json)
         meta = {
             "key": row.theme_key,
+            "id": row.id,
             "label": row.label,
             "tag": row.tag or "",
             "category": row.category or "school",
@@ -3787,6 +5597,8 @@ def get_public_theme_sample(theme_key: str, db: Session = Depends(get_db)):
         "theme_category": meta.get("category") or "school",
         "theme_design": design,
         "theme_content": content,
+        "gallery_photo_limit": MAX_GALLERY_PHOTOS,
+        "gallery_video_limit": MAX_GALLERY_VIDEOS,
         "is_published": True,
     }
     return {
@@ -3840,6 +5652,62 @@ class WebsiteThemeIn(BaseModel):
     content: Optional[Dict[str, Any]] = None
     is_active: Optional[bool] = True
     sort_order: Optional[int] = None
+    template: Optional[str] = None
+
+
+def _normalize_design(raw: Any, template: Optional[str] = None) -> Tuple[Dict[str, Any], List[str]]:
+    """Coerce a theme design onto the visual-editor schema.
+
+    Returns (design, unknown_sections). Sections are filtered to the schema ids,
+    de-duplicated and order-preserved; tokens outside the allowed sets fall back
+    to the template default, so a designer can never ship a theme whose copy the
+    visual editor cannot address. Unknown ids are reported (not silently kept).
+    """
+    base: Dict[str, Any] = {}
+    for tpl in THEME_LAYOUT_TEMPLATES:
+        if template and tpl["id"] == template:
+            base = dict(tpl.get("design") or {})
+            break
+    src = raw if isinstance(raw, dict) else {}
+    if not src and not base:
+        base = dict(THEME_LAYOUT_TEMPLATES[0]["design"])
+
+    design: Dict[str, Any] = {**base}
+    for key, allowed in DESIGN_TOKENS.items():
+        chosen = _pick(src.get(key, design.get(key)), allowed, str(design.get(key) or allowed[0]))
+        design[key] = chosen
+
+    colors_src = src.get("colors") if isinstance(src.get("colors"), dict) else {}
+    colors = {
+        "primary": _theme_hex(colors_src.get("primary"), "#00703c"),
+        "accent": _theme_hex(colors_src.get("accent"), "#facc15"),
+        "surface": _theme_hex(colors_src.get("surface"), "#ffffff"),
+        "ink": _theme_hex(colors_src.get("ink"), "#0f172a"),
+    }
+    design["colors"] = colors
+
+    requested = src.get("sections")
+    if not isinstance(requested, list) or not requested:
+        requested = design.get("sections") or []
+    seen: List[str] = []
+    unknown: List[str] = []
+    for item in requested:
+        sid = str(item or "").strip().lower()
+        if not sid:
+            continue
+        if sid not in DESIGN_SECTION_IDS:
+            unknown.append(sid)
+            continue
+        if sid not in seen:
+            seen.append(sid)
+    design["sections"] = seen or list(THEME_LAYOUT_TEMPLATES[0]["design"]["sections"])
+
+    # Everything else in the spec (image_variant, custom tokens) passes through.
+    for key, value in src.items():
+        if key in design or key in ("sections", "colors"):
+            continue
+        design[key] = value
+    return design, unknown
 
 
 class WebsiteThemeUpdateIn(BaseModel):
@@ -3857,6 +5725,37 @@ class WebsiteThemeUpdateIn(BaseModel):
     sort_order: Optional[int] = None
 
 
+class WebsiteThemeSchemaCheckIn(BaseModel):
+    score: int = 0
+    sections: Optional[Dict[str, Any]] = None
+    non_editable: Optional[List[Dict[str, Any]]] = None
+
+
+class WebsiteThemeSchemaFixIn(BaseModel):
+    sections: List[str] = []
+    category: Optional[str] = None
+
+
+# Mirrors `SECTION_SCHEMA` in frontend/src/lib/themeSchema.js — the editable
+# text keys AI must complete so a section renders 100% editable copy.
+SECTION_TEXT_KEYS: Dict[str, List[str]] = {
+    "hero": ["tagline", "hero_title", "hero_subtitle", "hero_cta_primary", "hero_cta_secondary"],
+    "about": ["about_title", "about_description", "leader_name", "leader_designation", "leader_experience", "leader_message", "leader_quote"],
+    "programmes": ["programmes_title"],
+    "courses": ["programmes_title"],
+    "specialities": ["programmes_title"],
+    "results": ["programmes_title"],
+    "gallery": ["site_gallery_title", "gallery_sub"],
+    "testimonials": ["reviews_title", "reviews_sub"],
+    "reviews": ["reviews_title", "reviews_sub"],
+    "faq": ["faq_title"],
+    "admissions": ["admissions_title", "adm_intro"],
+    "contact": ["contact_title", "contact_subtitle"],
+    "stats": [],
+    "trust-stats": [],
+}
+
+
 class AiThemeDraftIn(BaseModel):
     category: str = "school"
     brand_name: Optional[str] = ""
@@ -3867,7 +5766,11 @@ class AiThemeDraftIn(BaseModel):
 
 
 class WebsiteThemeOrderIn(BaseModel):
-    order: List[str]
+    order: List[str] = []
+    # Paginated consoles move one theme at a time; `key` + `direction` is resolved
+    # against the full sort order on the server so pages never disagree.
+    key: Optional[str] = None
+    direction: Optional[int] = None
 
 
 def _theme_hex(value: Optional[str], fallback: str) -> str:
@@ -3892,11 +5795,81 @@ def _theme_key_from(label: str, taken: set[str]) -> str:
     return key
 
 
+# ---------------------------------------------------------------------------
+# Name generation: a theme label must be unique across the whole registry, so
+# "Theme 47 · Modern School" can never silently become a duplicate.
+# ---------------------------------------------------------------------------
+THEME_NAME_STYLES = [
+    "Modern", "Heritage", "Signature", "Prime", "Elevate", "Aurora",
+    "Nova", "Bold", "Lumen", "Craft", "Vista", "Pulse",
+]
+THEME_NAME_NOUNS = {
+    "school": "School",
+    "coaching": "Academy",
+    "university": "Campus",
+    "digital_marketing": "Studio",
+    "real_estate": "Estates",
+    "pharmacy": "Pharmacy",
+    "pathology": "Labs",
+    "tax": "Ledger",
+    "gym": "Fitness",
+    "hospital": "Care",
+}
+
+
+def _clean_theme_label(raw: Optional[str]) -> str:
+    return re.sub(r"\s+", " ", str(raw or "").strip())[:72]
+
+
+def _unique_theme_label(db: Session, label: str) -> str:
+    """Return `label`, or the first free `label · N` variant."""
+    base = _clean_theme_label(label) or "Custom Theme"
+    taken = {str(t.label or "").strip().lower() for t in db.query(WebsiteTheme).all()}
+    if base.lower() not in taken:
+        return base
+    i = 2
+    while True:
+        candidate = f"{base} · {i}"[:80]
+        if candidate.lower() not in taken:
+            return candidate
+        i += 1
+
+
+def _theme_name_suggestions(db: Session, category: Optional[str], count: int = 4) -> List[str]:
+    """Unique, creation-ordered names a non-technical user can accept as-is."""
+    cat = str(category or "school").strip().lower()
+    noun = THEME_NAME_NOUNS.get(cat) or (
+        re.sub(r"[_\-]+", " ", cat).strip().split(" ")[-1].title() if cat else "Theme"
+    )
+    seed_website_themes(db)
+    taken = {str(t.label or "").strip().lower() for t in db.query(WebsiteTheme).all()}
+    next_no = int(db.query(func.count(WebsiteTheme.id)).scalar() or 0) + 1
+    out: List[str] = []
+    for style in THEME_NAME_STYLES:
+        candidate = f"Theme {next_no} · {style} {noun}"[:80]
+        if candidate.lower() in taken:
+            continue
+        taken.add(candidate.lower())
+        out.append(candidate)
+        if len(out) >= max(1, min(int(count or 4), 8)):
+            break
+    while len(out) < max(1, min(int(count or 4), 8)):
+        base = f"Theme {next_no} · Custom {noun}"[:80]
+        candidate = base
+        i = 2
+        while candidate.lower() in taken:
+            candidate = f"{base} · {i}"[:80]
+            i += 1
+        taken.add(candidate.lower())
+        out.append(candidate)
+    return out
+
+
 @router.post("/website/admin/themes/ai-draft")
 async def admin_ai_theme_draft(
     body: AiThemeDraftIn,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_themes")),
 ):
     """AI designs a brand-new theme (layout spec + colour tokens + full copy).
 
@@ -3907,6 +5880,9 @@ async def admin_ai_theme_draft(
     category = (body.category or "school").strip().lower()
     if category not in AI_THEME_CATEGORY_LABELS:
         category = "school"
+    ai_warning: Optional[str] = None
+    source = "ai"
+    result: Dict[str, Any] = {}
     try:
         result = await generate_theme_design(
             api_key,
@@ -3918,8 +5894,13 @@ async def admin_ai_theme_draft(
             (body.language or "English").strip()[:40],
             _theme_layout(body.base_layout) if (body.base_layout or "").strip() else "",
         )
-    except Exception as exc:  # noqa: BLE001 — surface provider/auth errors to the UI
-        raise HTTPException(status_code=400, detail=str(exc)[:400]) from exc
+    except Exception as exc:  # noqa: BLE001
+        # AI is an accelerator, not a dependency: keep the wizard usable.
+        ai_warning = str(exc)[:300]
+        result = {}
+    if not isinstance(result, dict) or not result:
+        source = "fallback"
+        result = _fallback_theme_result(category, body.brand_name or "", body.notes or "")
 
     design = result.get("design") if isinstance(result.get("design"), dict) else {}
     colors = result.get("colors") if isinstance(result.get("colors"), dict) else {}
@@ -3950,7 +5931,7 @@ async def admin_ai_theme_draft(
     # Normalise "Theme 4 · X" numbering so the registry reads in creation order.
     next_no = int(db.query(func.count(WebsiteTheme.id)).scalar() or 0) + 1
     clean = re.sub(r"^theme\s*\d+\s*[·:\-–]*\s*", "", label, flags=re.I).strip() or "Custom Design"
-    label = f"Theme {next_no} · {clean}"[:80]
+    label = _unique_theme_label(db, f"Theme {next_no} · {clean}"[:80])
     tag = re.sub(r"^theme\s*\d+\s*[·:\-–]*\s*", "", str(result.get("tag") or ""), flags=re.I).strip()
     return {
         "draft": {
@@ -3966,41 +5947,266 @@ async def admin_ai_theme_draft(
             "design": spec,
             "content": content,
             "is_active": True,
-            "source": "ai",
+            "source": "ai" if source == "ai" else "manual",
         },
+        "source": source,
+        "warning": ai_warning,
         "categories": [{"id": k, "label": v["label"]} for k, v in AI_THEME_CATEGORY_LABELS.items()],
     }
 
 
 @router.get("/website/admin/themes")
 def admin_list_website_themes(
+    page: Optional[int] = None,
+    page_size: Optional[int] = None,
+    category: Optional[str] = None,
+    q: Optional[str] = None,
+    status: Optional[str] = None,
+    active: Optional[str] = None,
+    schema: Optional[str] = None,
+    sort: Optional[str] = None,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_themes")),
 ):
+    """Theme registry.
+
+    Without `page`, returns every theme (kept for existing callers). With
+    `page`/`page_size`, returns one slice plus the totals/category counts so the
+    console can paginate at 10k themes without shipping 10k rows to the browser.
+    """
     rows = _theme_rows(db)
     usage = dict(
         db.query(SchoolWebsite.theme_color, func.count(SchoolWebsite.id))
         .group_by(SchoolWebsite.theme_color)
         .all()
     )
-    themes = []
-    for row in rows:
+
+    cat = (category or "all").strip().lower()
+    needle = (q or "").strip().lower()
+    # Status lens: "custom" = every theme a human added, "draft" = still needs
+    # the 100% verify pass, "live" = published, "attention" = custom + draft.
+    state = (status or "all").strip().lower()
+    # Availability lens (independent of the verify/publish lens):
+    #   on  = enabled for clients, off = disabled / hidden.
+    avail = (active or "all").strip().lower()
+    # Visual-editor schema lens: does the rendered page match the schema 100%?
+    #   full = schema_score 100 · partial = 1–99 · unscanned = 0 (never checked)
+    schema_lens = (schema or "all").strip().lower()
+
+    def schema_score_of(row: WebsiteTheme) -> int:
+        try:
+            return int(row.schema_score or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def passes_schema(row: WebsiteTheme) -> bool:
+        if schema_lens in ("", "all"):
+            return True
+        score = schema_score_of(row)
+        if schema_lens in ("full", "100", "match", "verified"):
+            return score >= 100
+        if schema_lens in ("partial", "incomplete"):
+            return 0 < score < 100
+        if schema_lens in ("below", "under"):
+            return score < 100
+        if schema_lens in ("unscanned", "none", "zero"):
+            return score == 0
+        return True
+
+    def kind(row: WebsiteTheme) -> str:
+        if (row.schema_status or "draft") != "verified":
+            return "draft"
+        return "live" if row.is_active else "verified"
+
+    def matches(row: WebsiteTheme) -> bool:
+        if cat not in ("", "all") and str(row.category or "school").lower() != cat:
+            return False
+        if avail in ("on", "off", "enabled", "disabled", "live", "draft"):
+            want_on = avail in ("on", "enabled", "live")
+            if bool(row.is_active) != want_on:
+                return False
+        if not passes_schema(row):
+            return False
+        if state and state not in ("", "all"):
+            row_kind = kind(row)
+            if state == "custom" and row.is_system:
+                return False
+            if state == "attention" and (row.is_system or row_kind != "draft"):
+                return False
+            if state in ("draft", "verified", "live") and row_kind != state:
+                return False
+        if needle:
+            hay = f"{row.theme_key} {row.label or ''} {row.tag or ''} {row.category or ''}".lower()
+            if needle not in hay:
+                return False
+        return True
+
+    matched = [r for r in rows if matches(r)]
+    # Reuse same-day, custom-first ordering so a freshly built theme is never
+    # buried on the last page.
+    order_mode = (sort or "position").strip().lower()
+    if order_mode == "newest":
+        matched.sort(
+            key=lambda r: (
+                (r.created_at or datetime.min).isoformat() if r.created_at else "",
+                int(r.id or 0),
+            ),
+            reverse=True,
+        )
+    elif order_mode == "custom-first":
+        matched.sort(key=lambda r: (bool(r.is_system), int(r.sort_order or 100)))
+
+    # Faceted counts. Each dropdown must reflect the OTHER active filter, or the
+    # numbers lie ("All themes · 48" while only 4 gym themes are on screen).
+    #   categories → scoped by status + search (category is the free axis)
+    #   status     → scoped by category + search (status is the free axis)
+    def passes_search(row: WebsiteTheme) -> bool:
+        if not needle:
+            return True
+        hay = f"{row.theme_key} {row.label or ''} {row.tag or ''} {row.category or ''}".lower()
+        return needle in hay
+
+    def passes_category(row: WebsiteTheme) -> bool:
+        return cat in ("", "all") or str(row.category or "school").lower() == cat
+
+    def passes_status(row: WebsiteTheme) -> bool:
+        if not state or state in ("", "all"):
+            return True
+        row_kind = kind(row)
+        if state == "custom":
+            return not row.is_system
+        if state == "attention":
+            return not row.is_system and row_kind == "draft"
+        if state in ("draft", "verified", "live"):
+            return row_kind == state
+        return True
+
+    def passes_avail(row: WebsiteTheme) -> bool:
+        if avail not in ("on", "off", "enabled", "disabled", "live", "draft"):
+            return True
+        want_on = avail in ("on", "enabled", "live")
+        return bool(row.is_active) == want_on
+
+    cat_scope = [r for r in rows if passes_search(r) and passes_status(r) and passes_avail(r) and passes_schema(r)]
+    status_scope = [r for r in rows if passes_search(r) and passes_category(r) and passes_avail(r) and passes_schema(r)]
+    avail_scope = [
+        r for r in rows if passes_search(r) and passes_category(r) and passes_status(r) and passes_schema(r)
+    ]
+    schema_scope = [r for r in rows if passes_search(r) and passes_category(r) and passes_status(r) and passes_avail(r)]
+
+    def status_counts(scope_rows) -> Dict[str, int]:
+        return {
+            "total": len(scope_rows),
+            "active": sum(1 for r in scope_rows if r.is_active),
+            "verified": sum(1 for r in scope_rows if kind(r) == "verified"),
+            "custom": sum(1 for r in scope_rows if not r.is_system),
+            "draft": sum(1 for r in scope_rows if kind(r) == "draft"),
+            "attention": sum(1 for r in scope_rows if not r.is_system and kind(r) == "draft"),
+        }
+
+    # Header counters stay global (the registry's true size).
+    counts = {**status_counts(rows), "categories": {}}
+    for r in rows:
+        key = str(r.category or "school").lower()
+        counts["categories"][key] = counts["categories"].get(key, 0) + 1
+
+    # Dependent facets returned alongside the global header numbers.
+    counts["status"] = status_counts(status_scope)
+    counts["available"] = {
+        "total": len(avail_scope),
+        "on": sum(1 for r in avail_scope if r.is_active),
+        "off": sum(1 for r in avail_scope if not r.is_active),
+    }
+    counts["categories_scoped"] = {}
+    for r in cat_scope:
+        key = str(r.category or "school").lower()
+        counts["categories_scoped"][key] = counts["categories_scoped"].get(key, 0) + 1
+
+    # Schema (visual text editor) coverage — 100% match vs not.
+    counts["schema"] = {
+        "total": len(schema_scope),
+        "full": sum(1 for r in schema_scope if schema_score_of(r) >= 100),
+        "partial": sum(1 for r in schema_scope if 0 < schema_score_of(r) < 100),
+        "unscanned": sum(1 for r in schema_scope if schema_score_of(r) == 0),
+        "below": sum(1 for r in schema_scope if schema_score_of(r) < 100),
+    }
+
+    def out(row: WebsiteTheme) -> Dict[str, Any]:
         item = _theme_out(row)
         item["in_use"] = int(usage.get(row.theme_key, 0))
-        themes.append(item)
-    return {"themes": themes, "layouts": list(THEME_LAYOUTS)}
+        return item
+
+    if not page:
+        payload = []
+        for i, r in enumerate(matched):
+            item = out(r)
+            item["position"] = i
+            payload.append(item)
+        return {
+            "themes": payload,
+            "layouts": list(THEME_LAYOUTS),
+            "total": len(matched),
+            "counts": counts,
+        }
+
+    size = max(1, min(100, int(page_size or 12)))
+    current = max(1, int(page))
+    start = (current - 1) * size
+    window = matched[start : start + size]
+    payload = []
+    for i, r in enumerate(window):
+        item = out(r)
+        item["position"] = start + i
+        payload.append(item)
+    return {
+        "themes": payload,
+        "layouts": list(THEME_LAYOUTS),
+        "total": len(matched),
+        "page": current,
+        "page_size": size,
+        "total_pages": max(1, (len(matched) + size - 1) // size),
+        "counts": counts,
+    }
+
+
+@router.get("/website/admin/themes/schema")
+def admin_theme_schema(
+    _: dict = Depends(require_admin_perm("manage_themes")),
+):
+    """Starter kit for custom themes: allowed sections, design tokens, the
+    pre-built schema-compliant layouts, and the build rules."""
+    return schema_contract()
+
+
+@router.get("/website/admin/themes/name-suggestion")
+def admin_theme_name_suggestion(
+    category: Optional[str] = None,
+    count: int = 4,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_themes")),
+):
+    """Guaranteed-unique theme names for the Add Theme wizard."""
+    suggestions = _theme_name_suggestions(db, category, count)
+    return {
+        "suggestions": suggestions,
+        "recommended": recommend_blueprint(category),
+        "total": int(db.query(func.count(WebsiteTheme.id)).scalar() or 0),
+    }
 
 
 @router.post("/website/admin/themes")
 def admin_create_website_theme(
     body: WebsiteThemeIn,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_themes")),
 ):
-    label = (body.label or "").strip()[:80]
+    label = _clean_theme_label(body.label)
     if not label:
         raise HTTPException(status_code=400, detail="Theme name is required.")
     seed_website_themes(db)
+    # Never allow a duplicate label: the console reads names, not keys.
+    requested_label = label
+    label = _unique_theme_label(db, label)
     taken = {t.theme_key for t in db.query(WebsiteTheme).all()}
     key = (body.key or "").strip().lower()
     if key and not THEME_KEY_RE.match(key):
@@ -4010,19 +6216,46 @@ def admin_create_website_theme(
     if key in taken:
         raise HTTPException(status_code=409, detail="A theme with this key already exists.")
     max_order = db.query(func.max(WebsiteTheme.sort_order)).scalar() or 0
+    design, unknown_sections = _normalize_design(
+        body.design,
+        body.template or recommend_blueprint(body.category)["template"],
+    )
+    content: Dict[str, Any] = {}
+    try:
+        demo = site_categories.CATEGORY_COPY.get((body.category or "school").strip().lower(), {})
+        content = {
+            "brand_name": demo.get("brand") or label,
+            "tagline": demo.get("tagline") or "",
+            "hero_title": demo.get("hero_title") or "",
+            "hero_subtitle": demo.get("hero_subtitle") or "",
+            "about_title": demo.get("about_title") or "",
+            "about": demo.get("about") or "",
+            "programmes": demo.get("programmes") or [],
+            "faqs": demo.get("faqs") or [],
+            "stats": demo.get("stats") or [],
+            "contact": demo.get("contact") or {},
+        }
+    except Exception:  # noqa: BLE001
+        content = {}
+    # Designer-supplied copy wins field-by-field over the industry demo copy, so
+    # a theme never previews half-empty just because one field was customised.
+    if isinstance(body.content, dict):
+        for key, value in body.content.items():
+            if value not in (None, "", [], {}):
+                content[key] = value
     row = WebsiteTheme(
         theme_key=key,
         label=label,
         tag=(body.tag or "").strip()[:80],
         layout=_theme_layout(body.layout),
-        swatch=_theme_hex(body.swatch, "#00703c"),
-        accent=_theme_hex(body.accent, "#facc15"),
+        swatch=_theme_hex(body.swatch, design["colors"]["primary"]),
+        accent=_theme_hex(body.accent, design["colors"]["accent"]),
         image=(body.image or "").strip()[:300],
         description=(body.description or "").strip()[:300],
         category=(body.category or "school").strip().lower()[:40],
         source="ai" if (body.source or "").strip().lower() == "ai" else "manual",
-        layout_spec_json=json.dumps(body.design or {}, ensure_ascii=False),
-        content_json=json.dumps(body.content or {}, ensure_ascii=False),
+        layout_spec_json=json.dumps(design, ensure_ascii=False),
+        content_json=json.dumps(content, ensure_ascii=False),
         is_active=bool(body.is_active is not False),
         is_system=False,
         sort_order=int(body.sort_order) if body.sort_order is not None else int(max_order) + 10,
@@ -4031,7 +6264,211 @@ def admin_create_website_theme(
     db.commit()
     db.refresh(row)
     _theme_module_toggle(db, row.theme_key, bool(row.is_active))
-    return {"message": "Theme created.", "theme": _theme_out(row)}
+    warnings: List[str] = []
+    if unknown_sections:
+        warnings.append(
+            f"Ignored sections not in the visual-editor schema: {', '.join(sorted(set(unknown_sections)))}"
+        )
+    if label != requested_label:
+        warnings.append(f"Name was already taken — saved as \"{label}\".")
+    return {
+        "message": "Theme created.",
+        "theme": _theme_out(row),
+        "renamed_from": requested_label if label != requested_label else None,
+        "warnings": warnings,
+    }
+
+
+class AiThemeTextIn(BaseModel):
+    """One request = one field (Write with AI) or one whole section (Fill with AI)."""
+
+    fields: List[Dict[str, Any]] = []
+    mode: str = "rewrite"  # rewrite | generate | fill
+    section: Optional[str] = None
+    instruction: Optional[str] = None
+    tone: Optional[str] = None
+    brand: Optional[str] = None
+    category: Optional[str] = None
+    language: Optional[str] = None
+    context: Optional[str] = None
+
+
+def _clean_ai_fields(raw: Any) -> List[Dict[str, str]]:
+    """Whitelist what the browser may send — key/label/kind/current only."""
+    rows: List[Dict[str, str]] = []
+    if not isinstance(raw, list):
+        return rows
+    for item in raw[:12]:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("key") or "").strip()[:160]
+        if not key:
+            continue
+        kind = str(item.get("kind") or "text").strip().lower()
+        rows.append(
+            {
+                "key": key,
+                "label": str(item.get("label") or key).strip()[:120],
+                "kind": kind if kind in ("text", "longtext", "list") else "text",
+                "current": str(item.get("current") or "").strip()[:600],
+            }
+        )
+    return rows
+
+
+def _theme_brand_context(row: WebsiteTheme) -> str:
+    """Small factual brief the model can rely on — never invented contacts."""
+    content = _safe_json_obj(row.content_json)
+    contact = content.get("contact") if isinstance(content.get("contact"), dict) else {}
+    bits: List[str] = []
+    brand = str(content.get("brand_name") or "").strip()
+    if brand:
+        bits.append(f"brand_name={brand}")
+    tag = str(row.tag or "").strip()
+    if tag:
+        bits.append(f"tag/board={tag}")
+    if row.description:
+        bits.append(f"tagline={str(row.description)[:160]}")
+    for k in ("phone", "email", "address", "city", "school_hours"):
+        val = str(content.get(k) or contact.get(k) or "").strip()
+        if val and k in ("city", "school_hours"):
+            bits.append(f"{k}={val}")
+    return "; ".join(bits)[:600]
+
+
+@router.post("/website/admin/themes/{theme_id}/ai-text")
+async def admin_theme_ai_text(
+    theme_id: int,
+    body: AiThemeTextIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_themes")),
+):
+    """Write / rewrite / fill website copy for a theme using the platform AI key."""
+    row = db.query(WebsiteTheme).filter(WebsiteTheme.id == theme_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Theme not found.")
+    fields = _clean_ai_fields(body.fields)
+    if not fields:
+        raise HTTPException(status_code=400, detail="Pick at least one field to write.")
+    mode = (body.mode or "rewrite").strip().lower()
+    if mode not in ("rewrite", "generate", "fill"):
+        mode = "rewrite"
+    conf = _get_ai_config(db)
+    api_key, base_url, model = _resolve_ai_call(conf)
+    payload = {
+        "category": (body.category or row.category or "school").strip().lower(),
+        "brand": (body.brand or "").strip() or _safe_json_obj(row.content_json).get("brand_name") or row.label,
+        "section": (body.section or "General").strip(),
+        "tone": (body.tone or "").strip(),
+        "mode": mode,
+        "instruction": (body.instruction or "").strip(),
+        "language": (body.language or "").strip(),
+        "context": (body.context or "").strip() or _theme_brand_context(row),
+        "fields": fields,
+    }
+    try:
+        values = await compose_field_copy(api_key, base_url, model, payload)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(exc)[:400])
+    if not values:
+        raise HTTPException(status_code=502, detail="AI returned no usable text. Try again.")
+    return {"mode": mode, "values": values}
+
+
+@router.post("/website/ai/site-text", dependencies=[Depends(require_feature("website")), Depends(_P.require_entitlement("ai_studio"))])
+async def client_site_ai_text(
+    body: AiThemeTextIn,
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+):
+    """Same Write/Fill with AI, for a school editing its own live website."""
+    fields = _clean_ai_fields(body.fields)
+    if not fields:
+        raise HTTPException(status_code=400, detail="Pick at least one field to write.")
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
+    category = (body.category or getattr(current, "category", "") or "school").strip().lower()
+    controls = _clean_theme_controls(_json_safe(getattr(site, "theme_controls_json", "{}"))) if site else {}
+    brand = (
+        (body.brand or "").strip()
+        or (controls.get("texts") or {}).get("brand_name")
+        or getattr(current, "school_name", "")
+        or ""
+    )
+    mode = (body.mode or "rewrite").strip().lower()
+    if mode not in ("rewrite", "generate", "fill"):
+        mode = "rewrite"
+    conf = _get_ai_config(db)
+    api_key, base_url, model = _resolve_ai_call(conf)
+    payload = {
+        "category": category,
+        "brand": brand,
+        "section": (body.section or "General").strip(),
+        "tone": (body.tone or "").strip(),
+        "mode": mode,
+        "instruction": (body.instruction or "").strip(),
+        "language": (body.language or "").strip(),
+        "context": (body.context or "").strip(),
+        "fields": fields,
+    }
+    try:
+        values = await compose_field_copy(api_key, base_url, model, payload)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(exc)[:400])
+    if not values:
+        raise HTTPException(status_code=502, detail="AI returned no usable text. Try again.")
+    return {"mode": mode, "values": values}
+
+
+@router.post("/website/admin/clients/{school_id}/ai-site-text")
+async def admin_client_site_ai_text(
+    school_id: int,
+    body: AiThemeTextIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
+):
+    """Write / fill copy on a client's live website (Super Admin → Client Control)."""
+    school = _lock_target_school(db, school_id)
+    fields = _clean_ai_fields(body.fields)
+    if not fields:
+        raise HTTPException(status_code=400, detail="Pick at least one field to write.")
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    controls = _clean_theme_controls(_json_safe(getattr(site, "theme_controls_json", "{}"))) if site else {}
+    brand = (
+        (body.brand or "").strip()
+        or (controls.get("texts") or {}).get("brand_name")
+        or getattr(school, "school_name", "")
+        or ""
+    )
+    category = (body.category or getattr(school, "category", "") or "school").strip().lower()
+    mode = (body.mode or "rewrite").strip().lower()
+    if mode not in ("rewrite", "generate", "fill"):
+        mode = "rewrite"
+    conf = _get_ai_config(db)
+    api_key, base_url, model = _resolve_ai_call(conf)
+    payload = {
+        "category": category,
+        "brand": brand,
+        "section": (body.section or "General").strip(),
+        "tone": (body.tone or "").strip(),
+        "mode": mode,
+        "instruction": (body.instruction or "").strip(),
+        "language": (body.language or "").strip(),
+        "context": (body.context or "").strip(),
+        "fields": fields,
+    }
+    try:
+        values = await compose_field_copy(api_key, base_url, model, payload)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(exc)[:400])
+    if not values:
+        raise HTTPException(status_code=502, detail="AI returned no usable text. Try again.")
+    return {"mode": mode, "values": values}
 
 
 @router.put("/website/admin/themes/{theme_id}")
@@ -4039,7 +6476,7 @@ def admin_update_website_theme(
     theme_id: int,
     body: WebsiteThemeUpdateIn,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_themes")),
 ):
     row = db.query(WebsiteTheme).filter(WebsiteTheme.id == theme_id).first()
     if not row:
@@ -4064,29 +6501,158 @@ def admin_update_website_theme(
         row.description = (body.description or "").strip()[:300]
     if "category" in fields:
         row.category = (body.category or "school").strip().lower()[:40]
+    warnings: List[str] = []
     if "design" in fields and body.design is not None:
-        row.layout_spec_json = json.dumps(body.design or {}, ensure_ascii=False)
+        design, unknown_sections = _normalize_design(body.design)
+        row.layout_spec_json = json.dumps(design, ensure_ascii=False)
+        if unknown_sections:
+            warnings.append(
+                f"Ignored sections not in the visual-editor schema: {', '.join(sorted(set(unknown_sections)))}"
+            )
     if "content" in fields and body.content is not None:
         row.content_json = json.dumps(body.content or {}, ensure_ascii=False)
     if "is_active" in fields and body.is_active is not None:
+        if body.is_active and (row.schema_status or "draft") != "verified":
+            raise HTTPException(
+                status_code=400,
+                detail="Theme must pass the 100% visual-editor check before going live.",
+            )
         row.is_active = bool(body.is_active)
     if "sort_order" in fields and body.sort_order is not None:
         row.sort_order = int(body.sort_order)
+    # The SaaS landing page is registered as a theme: editing that theme's copy
+    # must drive the public site, exactly like My Website does.
+    if row.theme_key == platform_theme.PLATFORM_THEME_KEY and "content" in fields:
+        _apply_platform_theme_to_saas(db, _safe_json_obj(row.content_json), commit=False)
     db.commit()
     db.refresh(row)
     if "is_active" in fields:
         _theme_module_toggle(db, row.theme_key, bool(row.is_active))
-    return {"message": "Theme updated.", "theme": _theme_out(row)}
+    return {"message": "Theme updated.", "theme": _theme_out(row), "warnings": warnings}
+
+
+@router.put("/website/admin/themes/{theme_id}/schema-check")
+def admin_schema_check_theme(
+    theme_id: int,
+    body: WebsiteThemeSchemaCheckIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_themes")),
+):
+    """Stamp the runtime editable-coverage result. Only 100% becomes `verified`
+    (the single state allowed to go Live)."""
+    row = db.query(WebsiteTheme).filter(WebsiteTheme.id == theme_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Theme not found.")
+    score = max(0, min(100, int(body.score or 0)))
+    row.schema_score = score
+    row.schema_status = "verified" if score == 100 else "draft"
+    row.schema_checked_at = datetime.now(timezone.utc)
+    # Verification is a privilege, not a backdoor: a theme that is somehow Live
+    # while failing the check is pulled back to Draft.
+    if score < 100 and row.is_active:
+        row.is_active = False
+        _theme_module_toggle(db, row.theme_key, False)
+    db.commit()
+    db.refresh(row)
+    return {"message": "Schema check saved.", "theme": _theme_out(row)}
+
+
+@router.post("/website/admin/themes/{theme_id}/schema-fix")
+async def admin_theme_schema_fix(
+    theme_id: int,
+    body: WebsiteThemeSchemaFixIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_themes")),
+):
+    """One-click "Fix with AI": regenerate the failing sections' copy against the
+    editable schema and store it as editable `texts` overrides, so a re-scan
+    shows the section fully editable. The theme still needs a re-run of the
+    checker (and a 100% score) before it can go Live."""
+    row = db.query(WebsiteTheme).filter(WebsiteTheme.id == theme_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Theme not found.")
+    content = _safe_json_obj(row.content_json)
+    sections = [s for s in (body.sections or []) if SECTION_TEXT_KEYS.get(s)]
+    if not sections:
+        spec = _safe_json_obj(row.layout_spec_json)
+        sections = [s for s in (spec.get("sections") or []) if SECTION_TEXT_KEYS.get(s)]
+    if not sections:
+        raise HTTPException(status_code=400, detail="No fixable sections found on this theme.")
+
+    fields: List[Dict[str, str]] = []
+    seen = set()
+    for sec in sections:
+        for key in SECTION_TEXT_KEYS[sec]:
+            if key in seen:
+                continue
+            seen.add(key)
+            fields.append(
+                {
+                    "key": f"theme_controls.texts.{key}",
+                    "label": key,
+                    "kind": "longtext" if any(t in key for t in ("subtitle", "description", "message", "intro")) else "text",
+                }
+            )
+    conf = _get_ai_config(db)
+    api_key, base_url, model = _resolve_ai_call(conf)
+    payload = {
+        "category": (body.category or row.category or "school").strip().lower(),
+        "brand": str(content.get("brand_name") or row.label or ""),
+        "section": ", ".join(sections),
+        "tone": "",
+        "mode": "generate",
+        "instruction": (
+            "Complete the theme sections so every visual text matches the editable schema "
+            "and reads like publish-ready website copy for this school."
+        ),
+        "language": "",
+        "context": _theme_brand_context(row),
+        "fields": fields,
+    }
+    try:
+        values = await compose_field_copy(api_key, base_url, model, payload)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=str(exc)[:400])
+    texts = dict(content.get("texts") or {})
+    applied = 0
+    for k, v in (values or {}).items():
+        base = str(k).replace("theme_controls.texts.", "", 1)
+        if base and str(v).strip():
+            texts[base] = str(v).strip()
+            applied += 1
+    if not applied:
+        raise HTTPException(status_code=502, detail="AI returned no usable copy. Try again.")
+    content["texts"] = texts
+    row.content_json = json.dumps(content, ensure_ascii=False)
+    # Content changed → the stored score is stale until the checker re-runs.
+    row.schema_status = "draft"
+    db.commit()
+    db.refresh(row)
+    return {"message": f"{applied} fields fixed with AI — re-run the checker to verify.", "theme": _theme_out(row)}
 
 
 @router.post("/website/admin/themes/reorder")
 def admin_reorder_website_themes(
     body: WebsiteThemeOrderIn,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_themes")),
 ):
     seed_website_themes(db)
     rows = {t.theme_key: t for t in db.query(WebsiteTheme).all()}
+    if body.key:
+        ordered = [t.theme_key for t in _theme_rows(db)]
+        if body.key not in rows:
+            raise HTTPException(status_code=404, detail="Theme not found.")
+        idx = ordered.index(body.key)
+        target = idx + (1 if int(body.direction or 1) > 0 else -1)
+        if 0 <= target < len(ordered):
+            ordered[idx], ordered[target] = ordered[target], ordered[idx]
+            for pos, key in enumerate(ordered):
+                rows[key].sort_order = (pos + 1) * 10
+            db.commit()
+        return {"message": "Theme order saved.", "themes": [_theme_out(t) for t in _theme_rows(db)]}
     unknown = [k for k in body.order if k not in rows]
     if unknown:
         raise HTTPException(status_code=400, detail=f"Unknown theme(s): {', '.join(unknown[:5])}")
@@ -4100,7 +6666,7 @@ def admin_reorder_website_themes(
 def admin_delete_website_theme(
     theme_id: int,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_themes")),
 ):
     row = db.query(WebsiteTheme).filter(WebsiteTheme.id == theme_id).first()
     if not row:
@@ -4174,6 +6740,24 @@ def submit_public_saas_demo_request(
     db.add(item)
     db.commit()
     db.refresh(item)
+
+    # Platform's own enquiry (owner_key "platform"): instant reply + drip, so a
+    # demo request from the marketing site is never left unanswered.
+    try:
+        from app.core.jobs import notify_async
+
+        notify_async(
+            None,
+            name=item.name,
+            email=item.email,
+            phone=item.phone,
+            source="saas_demo",
+            source_id=item.id,
+            summary=f"Demo request · {item.school_name or 'business'} · {item.category or ''}".strip(),
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
     return {
         "id": item.id,
         "message": "Demo request submitted! Our SELECTION AIM team will contact you shortly.",
@@ -4186,9 +6770,11 @@ def admin_get_saas_site(
     _: dict = Depends(require_admin_perm("manage_saas_website")),
 ):
     row, content = _load_saas_site_row(db)
+    theme_row = _ensure_platform_theme(db)
     return {
         "content": content,
         "updated_at": row.updated_at.isoformat() if row and row.updated_at else None,
+        "theme": _theme_out(theme_row) if theme_row else None,
     }
 
 
@@ -4212,11 +6798,13 @@ def admin_update_saas_site(
         db.add(row)
     else:
         row.content_json = serialized
+    theme_row = _sync_platform_theme_from_saas(db, current)
     db.commit()
     db.refresh(row)
     return {
         "content": current,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "theme": _theme_out(theme_row) if theme_row else None,
         "message": "Main SaaS website content updated.",
     }
 
@@ -4234,11 +6822,13 @@ def admin_reset_saas_site(
         db.add(row)
     else:
         row.content_json = serialized
+    theme_row = _sync_platform_theme_from_saas(db, fresh)
     db.commit()
     db.refresh(row)
     return {
         "content": fresh,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "theme": _theme_out(theme_row) if theme_row else None,
         "message": "Main SaaS website reset to defaults.",
     }
 
@@ -4312,23 +6902,32 @@ class TeamMemberCreateIn(BaseModel):
     email: str
     password: str
     role_label: str = "manager"
+    role_id: Optional[int] = None
     permissions: Optional[Dict[str, bool]] = None
 
 
 class TeamMemberUpdateIn(BaseModel):
     name: Optional[str] = None
     role_label: Optional[str] = None
+    role_id: Optional[int] = None
     permissions: Optional[Dict[str, bool]] = None
     is_active: Optional[bool] = None
     password: Optional[str] = None
 
 
-def _member_out(m: AdminTeamMember) -> dict:
+def _member_out(m: AdminTeamMember, db: Optional[Session] = None) -> dict:
+    role = None
+    if db is not None and getattr(m, "role_id", None):
+        row = db.query(Role).filter(Role.id == m.role_id).first()
+        if row is not None:
+            role = {"id": row.id, "slug": row.slug, "name": row.name, "is_system": bool(row.is_system)}
     return {
         "id": m.id,
         "name": m.name,
         "email": m.email,
         "role_label": m.role_label or "manager",
+        "role_id": getattr(m, "role_id", None),
+        "role": role,
         "permissions": parse_permissions(m.permissions_json, m.role_label),
         "is_active": bool(m.is_active),
         "created_at": m.created_at.isoformat() if m.created_at else None,
@@ -4341,10 +6940,50 @@ def admin_list_team_members(
     _: dict = Depends(require_admin_perm("manage_team")),
 ):
     rows = db.query(AdminTeamMember).order_by(AdminTeamMember.created_at.desc()).all()
+    platform_roles = [
+        r
+        for r in db.query(Role).filter(Role.school_id.is_(None)).order_by(Role.is_system.desc(), Role.slug.asc()).all()
+        if _is_platform_role(db, r)
+    ]
     return {
-        "items": [_member_out(r) for r in rows],
+        "items": [_member_out(r, db) for r in rows],
         "presets": ROLE_PERM_PRESETS,
+        "roles": [
+            {"id": r.id, "slug": r.slug, "name": r.name, "is_system": bool(r.is_system)}
+            for r in platform_roles
+        ],
     }
+
+
+PLATFORM_CODE_PREFIXES = ("platform.", "audit.", "settings.")
+
+
+def _is_platform_role(db: Session, role) -> bool:
+    """A platform role grants only platform-catalog codes — never tenant ones.
+
+    Tenant roles share `school_id = NULL` when they are global system roles, so
+    checking the slug family plus the granted codes is what keeps a tenant role
+    from being bound to a platform team member.
+    """
+    if role is None or role.school_id is not None:
+        return False
+    if (role.slug or "").startswith("platform_"):
+        return True
+    codes = [
+        row.permission_code
+        for row in db.query(RolePermission).filter(RolePermission.role_id == role.id).all()
+    ]
+    return bool(codes) and all(code.startswith(PLATFORM_CODE_PREFIXES) for code in codes)
+
+
+def _resolve_role_id(db: Session, role_id: Optional[int]) -> Optional[int]:
+    """Only a platform-scope role may be bound to a platform team member."""
+    if not role_id:
+        return None
+    row = db.query(Role).filter(Role.id == int(role_id)).first()
+    if row is None or not _is_platform_role(db, row):
+        raise HTTPException(status_code=400, detail="Unknown platform role.")
+    return row.id
 
 
 @router.post("/website/admin/team")
@@ -4379,13 +7018,14 @@ def admin_create_team_member(
         email=email,
         password_hash=hash_password(body.password),
         role_label=role_label,
+        role_id=_resolve_role_id(db, body.role_id),
         permissions_json=json.dumps(perms),
         is_active=True,
     )
     db.add(member)
     db.commit()
     db.refresh(member)
-    return _member_out(member)
+    return _member_out(member, db)
 
 
 @router.put("/website/admin/team/{member_id}")
@@ -4408,6 +7048,8 @@ def admin_update_team_member(
             if k in body.permissions:
                 cur[k] = bool(body.permissions[k])
         member.permissions_json = json.dumps(cur)
+    if "role_id" in getattr(body, "model_fields_set", set()):
+        member.role_id = _resolve_role_id(db, body.role_id)
     if body.is_active is not None:
         member.is_active = bool(body.is_active)
     if body.password is not None and body.password.strip():
@@ -4416,7 +7058,7 @@ def admin_update_team_member(
         member.password_hash = hash_password(body.password.strip())
     db.commit()
     db.refresh(member)
-    return _member_out(member)
+    return _member_out(member, db)
 
 
 @router.delete("/website/admin/team/{member_id}")
@@ -4499,7 +7141,7 @@ def admin_db_backup(
             }
             for r in db.query(SaasDemoEnquiry).all()
         ],
-        "team_members": [_member_out(m) for m in db.query(AdminTeamMember).all()],
+        "team_members": [_member_out(m, db) for m in db.query(AdminTeamMember).all()],
     }
 
 
@@ -4642,7 +7284,11 @@ def admin_clients_access(
                     "email": sch.email,
                     "phone": sch.phone or "",
                     "city": sch.city or "",
-                    "board": sch.board or "CBSE",
+                    "board": sch.board or (
+                        "CBSE"
+                        if (getattr(sch, "business_category", "") or "school") in ("school", "coaching", "university")
+                        else ""
+                    ),
                     "category": (getattr(sch, "business_category", "") or "school"),
                     "is_active": bool(sch.is_active),
                     "status": tenant_status(sch),
@@ -4664,13 +7310,15 @@ def admin_clients_access(
                     "requested_theme": (site.requested_theme if site else "royal") or "royal",
                     "dns_record_type": (site.dns_record_type if site else "CNAME") or "CNAME",
                     "dns_host": (site.dns_host if site else "www") or "www",
-                    "dns_target": (site.dns_target if site else DNS_DEFAULT_TARGET) or DNS_DEFAULT_TARGET,
+                    "dns_target": (site.dns_target if site else _platform_cname()) or _platform_cname(),
                     "dns_verified_at": site.dns_verified_at.isoformat() if site and site.dns_verified_at else None,
                     "dns_last_check": _json_safe(site.dns_last_check_json) if site else {},
                     "gallery_photo_limit": int(site.gallery_photo_limit or 50) if site else 50,
                     "gallery_video_limit": int(site.gallery_video_limit or 50) if site else 50,
                     "portfolio_visible": bool(site.portfolio_visible) if site else False,
                     "portfolio_theme": (site.portfolio_theme or "") if site else "",
+                    "featured_rank": int(getattr(site, "featured_rank", 0) or 0) if site else 0,
+                    "social": _json_safe(site.social_json) if site else {},
                 },
                 "users": combined,
                 "user_count": len(combined),
@@ -4809,8 +7457,11 @@ def admin_delete_client_school(
 
 
 class ClientPortfolioIn(BaseModel):
-    visible: bool = True
+    # None = leave the portfolio toggle untouched (ranking only changes the strip).
+    visible: Optional[bool] = None
     theme_key: Optional[str] = ""
+    # Home trust strip position (0 = not featured, 1 = first card).
+    featured_rank: Optional[int] = None
 
 
 @router.put("/website/admin/clients/{school_id}/portfolio")
@@ -4840,15 +7491,23 @@ def admin_set_client_portfolio(
         db.add(site)
         db.flush()
 
-    site.portfolio_visible = bool(body.visible)
+    if body.visible is not None:
+        site.portfolio_visible = bool(body.visible)
     if body.theme_key:
         site.portfolio_theme = _normalize_theme(body.theme_key, db, include_inactive=True)[:80]
+    if body.featured_rank is not None:
+        try:
+            rank = int(body.featured_rank)
+        except (TypeError, ValueError):
+            rank = 0
+        site.featured_rank = rank if 1 <= rank <= 9 else 0
     db.commit()
     return {
         "school_id": school.id,
         "slug": site.slug,
         "portfolio_visible": bool(site.portfolio_visible),
         "portfolio_theme": site.portfolio_theme or "",
+        "featured_rank": int(getattr(site, "featured_rank", 0) or 0),
     }
 
 
@@ -4880,7 +7539,7 @@ class AdminClientCreateIn(BaseModel):
     password: Optional[str] = None
     phone: Optional[str] = ""
     city: Optional[str] = ""
-    board: Optional[str] = "CBSE"
+    board: Optional[str] = None
     category: Optional[str] = "school"
     # ── optional instant website provisioning ──
     slug: Optional[str] = None            # subdomain label, e.g. "gd-school"
@@ -4899,6 +7558,10 @@ class AdminClientCreateIn(BaseModel):
     facebook_url: Optional[str] = ""
     instagram_url: Optional[str] = ""
     youtube_url: Optional[str] = ""
+    linkedin_url: Optional[str] = ""
+    twitter_url: Optional[str] = ""
+    # Free-form list: [{"network": "facebook", "url": "https://..."}] — any number of links.
+    social_links: Optional[List[Dict[str, str]]] = None
 
 
 class AdminClientProfileIn(BaseModel):
@@ -4911,6 +7574,8 @@ class AdminClientProfileIn(BaseModel):
     affiliation_no: Optional[str] = None
     school_code: Optional[str] = None
     category: Optional[str] = None
+    # Add/remove social rows straight from the client profile pane.
+    social_links: Optional[List[Dict[str, str]]] = None
 
 
 class ClientPasswordResetIn(BaseModel):
@@ -4994,6 +7659,11 @@ def admin_create_client(
     cat_key = (body.category or "school").strip().lower()
     if cat_key not in site_categories.CATEGORY_KEYS:
         cat_key = "school"
+    cat_copy = site_categories.CATEGORY_COPY.get(cat_key, {})
+    cat_leader = site_categories.LEADER_COPY.get(cat_key, {})
+    is_edu = cat_key in ("school", "coaching", "university")
+    # A board only exists for education clients — never stamp CBSE on a tax/gym/hospital tenant.
+    default_board = ((body.board or "").strip() or "CBSE") if is_edu else ""
 
     school = School(
         school_name=name,
@@ -5002,7 +7672,7 @@ def admin_create_client(
         password_hash=hash_password(password),
         phone=(body.phone or "").strip()[:40],
         city=(body.city or "").strip()[:100],
-        board=(body.board or "CBSE").strip()[:60],
+        board=default_board[:60],
         role="school",
         business_category=cat_key,
         is_active=True,
@@ -5026,11 +7696,18 @@ def admin_create_client(
         brand = (body.brand_name or "").strip()[:180] or school.school_name
         desired = (body.slug or "").strip() or _slugify(brand, f"school-{school.id}")
         clean_slug = _unique_slug(db, desired, school.id)
-        theme_key = _normalize_theme(body.theme_key or "emerald", db, include_inactive=True)
-        board = (body.board or "CBSE").strip()[:80]
+        theme_key = _normalize_theme(body.theme_key or "", db, include_inactive=True)
+        # Never hand a school theme to a tax/gym/hospital client: fall back to the
+        # first active theme of the client's own category.
+        theme_row = _theme_by_key(db, theme_key)
+        if not body.theme_key or (theme_row is not None and (theme_row.category or "school") != cat_key):
+            theme_key = _default_theme_for_category(db, cat_key) or theme_key
+        board = (body.board or "").strip()[:80] or ("" if not is_edu else "CBSE")
         city = (body.city or "").strip()[:100]
-        classes = (body.classes_offered or "").strip()[:200] or "Playway to Class VIII"
-        hours = (body.school_hours or "").strip()[:140] or "Mon – Sat · 8:00 AM – 2:30 PM"
+        classes = (body.classes_offered or "").strip()[:200] or ("Playway to Class VIII" if is_edu else "")
+        hours = (body.school_hours or "").strip()[:140] or (
+            "Mon – Sat · 8:00 AM – 2:30 PM" if is_edu else "Mon – Sat · 10:00 AM – 7:00 PM"
+        )
         addr = (body.address or "").strip()[:300] or (body.city or "").strip()
         social = {
             k: v
@@ -5038,12 +7715,27 @@ def admin_create_client(
                 "facebook": (body.facebook_url or "").strip()[:300],
                 "instagram": (body.instagram_url or "").strip()[:300],
                 "youtube": (body.youtube_url or "").strip()[:300],
+                "linkedin": (body.linkedin_url or "").strip()[:300],
+                "twitter": (body.twitter_url or "").strip()[:300],
             }.items()
             if v
         }
-        auto_tagline = (body.tagline or "").strip()[:220] or (
-            f"{board}-affiliated campus in {city}" if city else f"{board}-affiliated campus"
-        )
+        # Explicit list wins: the New Client editor lets the admin add/remove rows
+        # for any network. One live link per network (the footer shows one icon each).
+        for row in body.social_links or []:
+            if not isinstance(row, dict):
+                continue
+            net = str(row.get("network") or "").strip().lower()[:30]
+            url = _normalize_social_url(row.get("url"))
+            if net and url:
+                social[net] = url
+        cat_label = site_categories.CATEGORY_BY_KEY.get(cat_key, {}).get("label") or "Our team"
+        if (body.tagline or "").strip():
+            auto_tagline = body.tagline.strip()[:220]
+        elif board:
+            auto_tagline = f"{board}-affiliated campus{(' in ' + city) if city else ''}"
+        else:
+            auto_tagline = f"{cat_label}{(' in ' + city) if city else ''}"
         cat_copy = site_categories.CATEGORY_COPY.get(cat_key, {})
         is_senior = any(k in classes.upper() for k in ("XII", "XI", "SENIOR"))
         programs = [
@@ -5067,22 +7759,67 @@ def admin_create_client(
                     "description": "Science, Commerce & Humanities streams with competitive-exam mentorship and a strong board-exam track record.",
                 }
             )
-        if cat_key != "school" and cat_copy:
-            auto_tagline = (body.tagline or "").strip()[:220] or cat_copy["tagline"]
-            programs = [dict(p) for p in cat_copy["programmes"]]
-            classes = classes or cat_copy["programmes"][0]["meta"]
+        sample_brand = str(cat_copy.get("brand") or "")
+        sample_short = sample_brand.split(" ")[0] if len(sample_brand.split(" ")[0]) >= 4 else ""
+
+        def _repl(text):
+            out = str(text or "")
+            for needle in (sample_brand, sample_short):
+                if needle:
+                    out = out.replace(needle, brand)
+            return out.replace("{brand}", brand).replace("{city}", city)
+
+        if cat_copy:
+            auto_tagline = (body.tagline or "").strip()[:220] or _repl(cat_copy.get("tagline") or auto_tagline)[:220]
+            programs = [
+                {
+                    **p,
+                    "title": _repl(p.get("title")),
+                    "description": _repl(p.get("description")),
+                    "meta": _repl(p.get("meta")),
+                }
+                for p in (cat_copy.get("programmes") or programs)
+            ]
+            classes = (body.classes_offered or "").strip()[:200] or _repl(
+                (cat_copy.get("programmes") or [{}])[0].get("meta") or classes
+            )
+        default_hero_title = _repl(cat_copy.get("hero_title") or "").strip() or _repl(f"Welcome to {brand}")
+        hero_title = (body.hero_title or "").strip()[:240] or default_hero_title
+        default_hero_sub = _repl(cat_copy.get("hero_subtitle") or "").strip()
+        hero_subtitle = (body.hero_subtitle or "").strip() or (
+            default_hero_sub
+            if default_hero_sub
+            else f"{cat_label}{(' in ' + city) if city else ''} — {auto_tagline}."
+        )
+        about_title = _repl(cat_copy.get("about_title") or "").strip() or f"About {brand}"
+        about_description = (
+            _repl(cat_copy.get("about")).strip()
+            if cat_copy.get("about")
+            else (
+                f"{brand}{(' in ' + city) if city else ''} delivers strong academic foundations, modern classrooms, "
+                "dedicated mentorship, and all-round student development."
+                if is_edu
+                else f"{brand}{(' in ' + city) if city else ''} — {cat_label.lower()} focused on dependable service, "
+                "clear communication and long-term relationships."
+            )
+        )
+        leader_name = owner if cat_key != "school" or not cat_leader.get("name") else (school.principal_name or owner)
+        leader_designation = str(cat_leader.get("designation") or ("Principal" if is_edu else "Founder"))
+        leader_experience = ""
+        # Real clients start with NO demo quote / tenure: those are sample-preview
+        # copy only and must never appear on a live tenant site.
+        leader_message = ""
+        review_label = site_categories.REVIEW_LABELS.get(cat_key, "Customers")
         site = SchoolWebsite(
             school_id=school.id,
             slug=clean_slug,
             brand_name=brand,
             theme_color=theme_key,
             tagline=auto_tagline,
-            hero_title=(body.hero_title or "").strip()[:240] or f"Shaping Bright Futures at {brand}",
-            hero_subtitle=(body.hero_subtitle or "").strip()
-            or f"{board}-affiliated campus{(' in ' + city) if city else ''} offering smart classrooms, holistic academics, sports & online admissions for Session "
-            f"{(body.admission_session or current_session())}.",
+            hero_title=hero_title,
+            hero_subtitle=hero_subtitle,
             logo_url=(body.logo_url or "").strip()[:300],
-            board=(body.board or "CBSE").strip()[:80],
+            board=board,
             admission_session=(body.admission_session or current_session()).strip()[:40],
             classes_offered=classes,
             phone=(body.phone or "").strip()[:40],
@@ -5093,12 +7830,15 @@ def admin_create_client(
             school_hours=hours,
             social_json=json.dumps(social),
             programs_json=json.dumps(programs),
-            about_title=f"About {brand}",
-            about_description=(
-                f"{brand}{(' in ' + city) if city else ''} delivers strong academic foundations, modern classrooms, "
-                "dedicated mentorship, and all-round student development."
-            ),
-            principal_message="",
+            about_title=about_title[:200],
+            about_description=about_description[:4000],
+            principal_message=leader_message[:2000],
+            leader_name=leader_name[:120],
+            leader_designation=leader_designation[:120],
+            leader_experience=leader_experience[:160],
+            leader_quote=leader_message[:300],
+            review_label=review_label[:60],
+            years_excellence="",
             is_published=bool(body.publish),
             request_status="published" if body.publish else "not_requested",
             requested_theme=theme_key,
@@ -5115,7 +7855,7 @@ def admin_create_client(
             "email": school.email,
             "phone": school.phone or "",
             "city": school.city or "",
-            "board": (school.board or "CBSE"),
+            "board": (school.board or ""),
             "category": (school.business_category or "school"),
             "is_active": bool(school.is_active),
             "student_count": 0,
@@ -5123,18 +7863,18 @@ def admin_create_client(
         },
         "login_email": email,
         "temp_password": password,
-        "message": f"{school.school_name} created. Share the login credentials with the school.",
+        "message": f"{school.school_name} created. Share the login credentials with the client.",
     }
     if site is not None:
         data["website"] = _site_out(site, school, db)
         data["subdomain"] = site.slug
         data["subdomain_url"] = _subdomain_url(site.slug)
-        data["hosted_url"] = _hosted_url(site.slug)
+        data["hosted_url"] = _hosted_url(site.slug, school.business_category)
         data["is_published"] = bool(site.is_published)
         data["message"] = (
             f"{school.school_name} created"
             + (f" and published at {_subdomain_url(site.slug)}" if site.is_published else " with a draft website")
-            + ". Share the login credentials with the school."
+            + ". Share the login credentials with the client."
         )
     return data
 
@@ -5166,14 +7906,57 @@ def admin_update_client_profile(
     if body.city is not None:
         school.city = body.city.strip()[:100]
     if body.board is not None:
-        school.board = (body.board.strip() or "CBSE")[:60]
+        edu = (body.category or school.business_category or "") in ("school", "coaching", "university")
+        school.board = (body.board.strip() or ("CBSE" if edu else ""))[:60]
     if body.affiliation_no is not None:
         school.affiliation_no = body.affiliation_no.strip()[:80]
     if body.school_code is not None:
         school.school_code = body.school_code.strip()[:60]
     if body.category is not None:
         cat = (body.category or "").strip().lower()
+        prev = school.business_category or "school"
         school.business_category = cat if cat in site_categories.CATEGORY_KEYS else "school"
+        if school.business_category != prev:
+            # Category drives the leader block + reviews wording on the live site.
+            site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+            if site:
+                old_copy = site_categories.LEADER_COPY.get(prev, {})
+                new_copy = site_categories.LEADER_COPY.get(school.business_category, {})
+                site.review_label = site_categories.REVIEW_LABELS.get(school.business_category, "Customers")[:60]
+                if (site.leader_designation or "").strip() in ("", old_copy.get("designation", "")):
+                    site.leader_designation = str(new_copy.get("designation") or "")[:120]
+                if (site.leader_experience or "").strip() in ("", old_copy.get("experience", "")):
+                    site.leader_experience = str(new_copy.get("experience") or "")[:160]
+                if (site.principal_message or "").strip() in ("", old_copy.get("message", "")):
+                    site.principal_message = str(new_copy.get("message") or "")[:2000]
+                    site.leader_quote = str(new_copy.get("message") or "")[:300]
+                # A school design must never stay applied to a tax/gym/hospital
+                # client: repoint to the first active design of the new category.
+                raw_theme = (site.theme_color or "").strip()
+                if raw_theme and not _HEX_COLOR_RE.match(raw_theme):
+                    current_theme = _theme_by_key(db, raw_theme)
+                    if (current_theme is None) or (
+                        (current_theme.category or "school") != school.business_category
+                    ):
+                        default_theme = _default_theme_for_category(db, school.business_category)
+                        if default_theme:
+                            site.theme_color = default_theme
+                            site.requested_theme = default_theme
+                            site.portfolio_theme = default_theme
+    if body.social_links is not None:
+        site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+        if site:
+            # The editor loads every existing link and posts the full list back,
+            # so this is a replace: rows removed in the UI disappear from the site.
+            cleaned_links = {}
+            for row in body.social_links:
+                if not isinstance(row, dict):
+                    continue
+                net = str(row.get("network") or "").strip().lower()[:30]
+                url = _normalize_social_url(row.get("url"))
+                if net and url:
+                    cleaned_links[net] = url
+            site.social_json = json.dumps(cleaned_links, ensure_ascii=False)
     db.commit()
     db.refresh(school)
     return {
@@ -5183,7 +7966,7 @@ def admin_update_client_profile(
         "email": school.email,
         "phone": school.phone or "",
         "city": school.city or "",
-        "board": school.board or "CBSE",
+        "board": school.board or "",
         "affiliation_no": school.affiliation_no or "",
         "school_code": school.school_code or "",
         "category": school.business_category or "school",
@@ -5275,6 +8058,8 @@ def admin_quick_update_client_website(
     _: dict = Depends(require_admin_perm("manage_schools")),
 ):
     """Light website control — publish, slug, domain, theme. Never touches page content."""
+    from app.core import plans as _P
+
     school = db.query(School).filter(School.id == school_id, School.role != "super_admin").first()
     if not school:
         raise HTTPException(status_code=404, detail="Client school not found.")
@@ -5316,6 +8101,18 @@ def admin_quick_update_client_website(
             owner = _domain_in_use(db, new_domain, school.id)
             if owner:
                 raise HTTPException(status_code=409, detail=f"{new_domain} is already mapped to {owner}.")
+            # Plan gate: adding a *new* domain spends a domain slot (0 = none).
+            if new_domain != prev_domain:
+                in_use = (
+                    db.query(SchoolWebsite)
+                    .filter(
+                        SchoolWebsite.school_id == school.id,
+                        SchoolWebsite.custom_domain.isnot(None),
+                        SchoolWebsite.custom_domain != "",
+                    )
+                    .count()
+                )
+                _P.consume(db, school.id, "custom_domain", used=in_use)
         site.custom_domain = new_domain
         if not site.custom_domain:
             site.domain_status = "none"
@@ -5332,8 +8129,19 @@ def admin_quick_update_client_website(
         if not site.custom_domain:
             site.domain_status = "none"
     if body.theme_color is not None or body.theme_key is not None:
-        site.theme_color = _normalize_theme(body.theme_color or body.theme_key, db, include_inactive=True)
+        new_theme = _normalize_theme(body.theme_color or body.theme_key, db, include_inactive=True)
+        prev_row = _theme_by_key(db, site.theme_color)
+        new_row = _theme_by_key(db, new_theme)
+        school_category = _category_key(getattr(school, "business_category", "") or "")
+        prev_category = _category_key((prev_row.category if prev_row else "") or "") or school_category
+        new_category = _category_key((new_row.category if new_row else "") or "") or school_category
+        site.theme_color = new_theme
         site.requested_theme = site.theme_color
+        # Applying a design from another industry must not keep the old
+        # industry's uploaded photos on the live site.
+        if new_category and prev_category and new_category != prev_category:
+            site.theme_images_json = "{}"
+            site.portfolio_theme = new_theme
     if body.gallery_photo_limit is not None:
         site.gallery_photo_limit = _clamp_limit(body.gallery_photo_limit, MAX_GALLERY_PHOTOS)
     if body.gallery_video_limit is not None:
@@ -5353,14 +8161,15 @@ def admin_quick_update_client_website(
         "theme_key": (applied_theme.theme_key if applied_theme else site.theme_color) or "royal",
         "theme_label": (applied_theme.label if applied_theme else "") or "",
         "theme_layout": (applied_theme.layout if applied_theme else "") or "",
+        "theme_category": (applied_theme.category if applied_theme else "") or "",
         "theme_swatch": (applied_theme.swatch if applied_theme else "") or "",
         "theme_accent": (applied_theme.accent if applied_theme else "") or "",
-        "theme_preview_url": f"/school/{site.slug}?preview_theme={site.theme_color}&own=1",
+        "theme_preview_url": f"{_public_site_path(getattr(school, 'business_category', ''), site.slug)}?preview_theme={site.theme_color}&own=1",
         "gallery_photo_limit": _gallery_limits(site)[0],
         "gallery_video_limit": _gallery_limits(site)[1],
         "dns_record_type": site.dns_record_type or "CNAME",
         "dns_host": site.dns_host or "www",
-        "dns_target": site.dns_target or DNS_DEFAULT_TARGET,
+        "dns_target": site.dns_target or _platform_cname(),
         "dns_verified_at": site.dns_verified_at.isoformat() if site.dns_verified_at else None,
         "message": "Website settings updated.",
     }
@@ -5373,7 +8182,71 @@ class AdminClientDnsIn(BaseModel):
     dns_target: Optional[str] = None
 
 
-DNS_DEFAULT_TARGET = "schools.eduvault.in"
+def _store_mapping_result(site: SchoolWebsite, mapping: dict, db: Optional[Session] = None) -> None:
+    """Persist the Google mapping snapshot next to the DNS check result."""
+    try:
+        site.domain_mapping_status = str(mapping.get("state") or "none")[:24]
+        site.domain_mapping_json = json.dumps(mapping, ensure_ascii=False)[:20000]
+        if db is not None:
+            db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not persist domain mapping state: %s", exc)
+
+
+def _site_mapping(site: Optional[SchoolWebsite]) -> dict:
+    """Last known mapping snapshot (never raises, always shape-stable)."""
+    if site is None:
+        return {"state": "none", "ready": False, "ssl": "unknown", "message": "", "records": []}
+    raw = (getattr(site, "domain_mapping_json", "") or "").strip()
+    if raw and raw not in ("{}", "null"):
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict) and data.get("state"):
+                return data
+        except Exception:  # noqa: BLE001
+            pass
+    state = str(getattr(site, "domain_mapping_status", "") or "none")
+    return {
+        "state": state if state in ("active", "provisioning", "error", "manual", "missing") else "none",
+        "ready": state == "active",
+        "ssl": {"active": "active", "provisioning": "provisioning", "error": "error"}.get(state, "unknown"),
+        "message": "",
+        "records": [],
+    }
+
+
+def _domains_summary() -> dict:
+    """Automation config snapshot (project / service / fallback records)."""
+    try:
+        from app.core import cloud_run_domains as _domains
+
+        return _domains.summary()
+    except Exception:  # noqa: BLE001
+        return {"enabled": False, "problem": "module unavailable", "apex_ips": [], "cname": ""}
+
+
+def _platform_cname() -> str:
+    """CNAME every client points `www` at.
+
+    With Cloud Run domain mapping automation on, this is Google's shared target
+    (`ghs.googlehosted.com`) — the very record Google itself hands out. A
+    deployment that fronts Cloud Run with its own load balancer overrides it via
+    `SAAS_PLATFORM_CNAME`.
+    """
+    cfg = get_settings()
+    raw = (getattr(cfg, "SAAS_PLATFORM_CNAME", "") or "").strip().lower().rstrip(".")
+    if raw:
+        return raw
+    try:
+        from app.core import cloud_run_domains as _domains
+
+        if _domains.record_defaults_enabled():
+            mapped = str(getattr(cfg, "DOMAIN_MAPPING_CNAME", "") or "").strip().lower().rstrip(".")
+            if mapped:
+                return mapped
+    except Exception:  # noqa: BLE001
+        pass
+    return f"cname.{_root_domain()}"
 
 
 def _resolve_host(name: str) -> list[str]:
@@ -5385,6 +8258,88 @@ def _resolve_host(name: str) -> list[str]:
     except Exception:
         return []
     return sorted({ai[4][0] for ai in infos})
+
+
+def _doh(name: str, rtype: str) -> list[str]:
+    """DNS-over-HTTPS lookup (Cloudflare then Google).
+
+    Returns the `data` of every answer record, so CNAME / TXT / A can all be
+    inspected — `socket.getaddrinfo` hides CNAMEs and TXT entirely.
+    """
+    import httpx
+
+    name = (name or "").strip().lower().rstrip(".")
+    if not name:
+        return []
+    providers = (
+        ("https://cloudflare-dns.com/dns-query", {"accept": "application/dns-json"}),
+        ("https://dns.google/resolve", {}),
+    )
+    for url, headers in providers:
+        try:
+            with httpx.Client(timeout=6.0) as client:
+                res = client.get(url, params={"name": name, "type": rtype}, headers=headers)
+                if res.status_code != 200:
+                    continue
+                data = res.json()
+                answers = data.get("Answer") or []
+                out = [
+                    str(a.get("data", "")).strip().strip('"').rstrip(".")
+                    for a in answers
+                    if a.get("type") in _DOH_TYPES.get(rtype, {})
+                ]
+                out = [v for v in out if v]
+                if out or data.get("Status") in (0, 3):
+                    return out
+        except Exception:
+            continue
+    return []
+
+
+_DOH_TYPES = {
+    "A": {1},
+    "CNAME": {5},
+    "TXT": {16},
+    "AAAA": {28},
+}
+
+
+def _platform_a_records() -> list[str]:
+    """IPv4s an apex `A` record should point at (may be empty before go-live).
+
+    Order of truth: explicit `SAAS_PLATFORM_IPS` → Google's domain-mapping IPs
+    (valid for every mapped custom domain) → live DNS resolution of the platform
+    host as a last resort.
+    """
+    cfg = get_settings()
+    raw = (getattr(cfg, "SAAS_PLATFORM_IPS", "") or "").strip()
+    if raw:
+        return [ip.strip() for ip in raw.split(",") if ip.strip()]
+    try:
+        from app.core import cloud_run_domains as _domains
+
+        if _domains.record_defaults_enabled():
+            mapped = str(getattr(cfg, "DOMAIN_MAPPING_A_RECORDS", "") or "").strip()
+            ips = [ip.strip() for ip in mapped.split(",") if ip.strip()]
+            if ips:
+                return ips
+    except Exception:  # noqa: BLE001
+        pass
+    return _resolve_host(_platform_cname()) or _resolve_host(_root_domain())
+
+
+def _site_dns_token(site: SchoolWebsite, commit: bool = False, db: Optional[Session] = None) -> str:
+    """Stable per-site ownership token used in the `_smartweb` TXT record."""
+    token = (getattr(site, "dns_token", "") or "").strip()
+    if token:
+        return token
+    import secrets as _secrets
+
+    token = _secrets.token_hex(16)
+    site.dns_token = token
+    if commit and db is not None:
+        db.commit()
+    return token
 
 
 @router.put("/website/admin/clients/{school_id}/videos")
@@ -5420,6 +8375,144 @@ class ThemeControlsIn(BaseModel):
     theme_controls: Dict[str, Any] = {}
 
 
+class ThemeRestoreIn(BaseModel):
+    """Which layer of this client's theme overrides to drop.
+
+    Overrides live on the client's own `school_websites` row, never on the
+    shared theme, so one school restoring never touches another school that
+    picked the same design.
+      images   → custom banner/hero/leader photos back to the theme's originals
+      texts    → overridden copy back to the theme's original wording
+      sections → hidden sections/cards shown again
+      style    → brand colour, font and section skin back to the design
+      all      → every theme override (business content such as phone/address
+                 and gallery entries is always kept)
+    """
+
+    scope: str = "all"
+    # `scope == "item"` restores exactly these override keys / element paths.
+    keys: List[str] = []
+    paths: List[str] = []
+
+
+def _restore_theme_overrides(
+    site: SchoolWebsite,
+    scope: str,
+    keys: Optional[List[str]] = None,
+    paths: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Clear this client's theme overrides so the design renders as shipped.
+
+    Never deletes business data (contact details, staff, gallery, FAQ); only the
+    presentation layer that themes own and clients customise.
+
+    `scope="item"` restores a single element instead of a whole layer: the
+    per-element "Original" button in the inline editor sends that element's
+    override key (plus its logical path), so a deleted hero photo or an edited
+    stat comes back exactly as the shared theme ships it.
+    """
+    scope = (scope or "all").strip().lower()
+    cleared: Dict[str, Any] = {}
+
+    controls = _clean_theme_controls(_json_safe(getattr(site, "theme_controls_json", "{}")))
+    images = _parse_theme_images(getattr(site, "theme_images_json", "{}"))
+
+    if scope == "item":
+        restored_keys: List[str] = []
+        buckets = {
+            "theme_controls.texts.": controls["texts"],
+            "theme_controls.labels.": controls["labels"],
+            "theme_controls.lists.": controls["lists"],
+            "theme_controls.field_styles.": controls["field_styles"],
+            "theme_controls.icons.": controls["icons"],
+        }
+        for raw in (keys or [])[:40]:
+            key = str(raw or "").strip()
+            if not key:
+                continue
+            if key.startswith("theme_images."):
+                slot = key.split(".", 1)[1]
+                if slot in images:
+                    images.pop(slot)
+                    restored_keys.append(key)
+                continue
+            hit = False
+            for prefix, bucket in buckets.items():
+                if key.startswith(prefix):
+                    name = key[len(prefix):]
+                    if name in bucket:
+                        bucket.pop(name)
+                        restored_keys.append(key)
+                        hit = True
+                    break
+            if hit:
+                continue
+            # Bare key (no prefix): clear it wherever it lives.
+            for prefix, bucket in buckets.items():
+                if key in bucket:
+                    bucket.pop(key)
+                    restored_keys.append(prefix + key)
+                    hit = True
+            if not hit and key in images:
+                images.pop(key)
+                restored_keys.append(f"theme_images.{key}")
+        # Bring back anything that was removed (a hidden stat row or field).
+        targets = [str(p or "").strip() for p in (paths or [])] + [
+            ".".join(str(k).split(".")[1:]) if str(k).startswith("theme_controls.") else str(k)
+            for k in (keys or [])
+        ]
+        targets = [t for t in targets if t]
+        before = len(controls["hidden_items"])
+        controls["hidden_items"] = [
+            h for h in controls["hidden_items"]
+            if not any(t == h or t.startswith(f"{h}.") or h.startswith(f"{t}.") for t in targets)
+        ]
+        if len(controls["hidden_items"]) != before:
+            cleared["hidden_items"] = before - len(controls["hidden_items"])
+        site.theme_images_json = json.dumps(images, ensure_ascii=False)
+        site.theme_controls_json = json.dumps(_clean_theme_controls(controls), ensure_ascii=False)
+        return {"restored": restored_keys, **cleared}
+
+    if scope in ("images", "all"):
+        cleared["images"] = sorted(images.keys())
+        site.theme_images_json = "{}"
+
+    if scope in ("texts", "all"):
+        cleared["texts"] = sorted((controls.get("texts") or {}).keys())
+        cleared["labels"] = sorted((controls.get("labels") or {}).keys())
+        controls["texts"] = {}
+        controls["labels"] = {}
+
+    if scope in ("sections", "all"):
+        cleared["sections"] = sorted((controls.get("sections") or {}).keys())
+        cleared["hidden_tiles"] = list(controls.get("hidden_tiles") or [])
+        cleared["hidden_gallery"] = list(controls.get("hidden_gallery") or [])
+        controls["sections"] = {}
+        controls["hidden_tiles"] = []
+        controls["hidden_gallery"] = []
+
+    # Elements deleted from the page itself (`hidden_items`) — their copy is kept,
+    # so "Show removed elements" brings every one of them back.
+    if scope in ("removed", "all"):
+        cleared["hidden_items"] = list(controls.get("hidden_items") or [])
+        controls["hidden_items"] = []
+
+    if scope in ("style", "all"):
+        cleared["brand_color"] = controls.get("brand_color") or ""
+        cleared["font"] = dict(controls.get("font") or {})
+        cleared["section_style"] = dict(controls.get("section_style") or {})
+        cleared["field_styles"] = dict(controls.get("field_styles") or {})
+        controls["brand_color"] = ""
+        controls["font"] = {}
+        controls["section_style"] = {}
+        controls["field_styles"] = {}
+
+    site.theme_controls_json = json.dumps(_clean_theme_controls(controls), ensure_ascii=False)
+    return {key: value for key, value in cleared.items() if value not in ("", [], {}, None)}
+
+
+
+
 class AdminSiteContentIn(BaseModel):
     """Partial website content update — every page of the theme, lists allow empty (= delete all)."""
 
@@ -5440,6 +8533,13 @@ class AdminSiteContentIn(BaseModel):
     about_title: Optional[str] = None
     about_description: Optional[str] = None
     principal_message: Optional[str] = None
+    leader_name: Optional[str] = None
+    leader_designation: Optional[str] = None
+    leader_photo_url: Optional[str] = None
+    leader_experience: Optional[str] = None
+    leader_quote: Optional[str] = None
+    team: Optional[List[Dict[str, Any]]] = None
+    review_label: Optional[str] = None
     years_excellence: Optional[str] = None
     affiliation_no: Optional[str] = None
     school_code: Optional[str] = None
@@ -5478,6 +8578,12 @@ _SITE_TEXT_FIELDS = {
     "about_title": 200,
     "about_description": 4000,
     "principal_message": 2000,
+    "leader_name": 120,
+    "leader_designation": 120,
+    "leader_photo_url": 400,
+    "leader_experience": 160,
+    "leader_quote": 300,
+    "review_label": 60,
     "years_excellence": 80,
     "affiliation_no": 80,
     "school_code": 60,
@@ -5512,10 +8618,33 @@ def _apply_site_content(site: SchoolWebsite, body: "AdminSiteContentIn") -> None
         }
         site.social_json = json.dumps(cleaned_social, ensure_ascii=False)
 
+    if body.team is not None:
+        cleaned_team = []
+        for member in body.team[:12]:
+            if not isinstance(member, dict):
+                continue
+            name = str(member.get("name", "") or "").strip()[:120]
+            if not name:
+                continue
+            cleaned_team.append(
+                {
+                    "name": name,
+                    "role": str(member.get("role", "") or "").strip()[:120],
+                    "photo_url": str(member.get("photo_url", "") or "").strip()[:400],
+                    "note": str(member.get("note", "") or "").strip()[:240],
+                }
+            )
+        site.team_json = json.dumps(cleaned_team, ensure_ascii=False)
+
     if body.programs is not None:
         site.programs_json = json.dumps(
             [
-                {"title": (p.title or "").strip()[:140], "description": (p.description or "").strip()[:400]}
+                {
+                    "title": (p.title or "").strip()[:140],
+                    "description": (p.description or "").strip()[:400],
+                    "category": (p.category or "").strip()[:60],
+                    "meta": (p.meta or "").strip()[:80],
+                }
                 for p in body.programs
                 if (p.title or "").strip()
             ],
@@ -5616,7 +8745,7 @@ def admin_save_client_site_content(
 def admin_get_client_theme_controls(
     school_id: int,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_themes")),
 ):
     school = _lock_target_school(db, school_id)
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
@@ -5638,7 +8767,7 @@ def admin_save_client_theme_controls(
     school_id: int,
     body: ThemeControlsIn,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_perm("manage_themes")),
 ):
     """Super Admin controls any theme's nav labels, hidden sections and gallery style."""
     school = _lock_target_school(db, school_id)
@@ -5651,6 +8780,32 @@ def admin_save_client_theme_controls(
     return {
         "message": "Theme content controls saved.",
         "theme_controls": _clean_theme_controls(_json_safe(site.theme_controls_json)),
+        "website": _site_out(site, school, db),
+    }
+
+
+@router.post("/website/admin/clients/{school_id}/theme-restore")
+def admin_restore_client_theme(
+    school_id: int,
+    body: ThemeRestoreIn,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_themes")),
+):
+    """Put this client's theme back to the design as shipped.
+
+    Shared themes stay untouched: every override lives on the client's own row,
+    so restoring Kumar's hero never changes another school on the same design.
+    """
+    school = _lock_target_school(db, school_id)
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    if not site:
+        raise HTTPException(status_code=404, detail="This client has no website yet.")
+    cleared = _restore_theme_overrides(site, body.scope, body.keys, body.paths)
+    db.commit()
+    db.refresh(site)
+    return {
+        "message": f"Theme restored ({body.scope or 'all'}) — {school.school_name} now renders the original design.",
+        "cleared": cleared,
         "website": _site_out(site, school, db),
     }
 
@@ -5686,7 +8841,7 @@ def get_my_site_content(
 def save_my_site_content(
     body: AdminSiteContentIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_website")),
 ):
     """Client edits every page field of their own website — no school_id in the body."""
     site = _my_site(db, current, create=True)
@@ -5696,6 +8851,30 @@ def save_my_site_content(
     db.commit()
     db.refresh(site)
     return {"message": "Website content saved.", "website": _site_out(site, current, db)}
+
+
+@router.post("/website/me/theme-restore", dependencies=[Depends(require_feature("website"))])
+def restore_my_theme(
+    body: ThemeRestoreIn,
+    db: Session = Depends(get_db),
+    current: School = Depends(require_school_perm_school("manage_website")),
+):
+    """Client self-service: undo their own theme customisations.
+
+    The shared design is never modified — only this school's overrides — so a
+    parent theme stays identical for every other client using it.
+    """
+    site = _my_site(db, current)
+    if not site:
+        raise HTTPException(status_code=404, detail="Your website has not been created yet.")
+    cleared = _restore_theme_overrides(site, body.scope, body.keys, body.paths)
+    db.commit()
+    db.refresh(site)
+    return {
+        "message": f"Theme restored ({body.scope or 'all'}).",
+        "cleared": cleared,
+        "website": _site_out(site, current, db),
+    }
 
 
 @router.get("/website/me/theme-controls", dependencies=[Depends(require_feature("website"))])
@@ -5720,10 +8899,20 @@ def get_my_theme_controls(
 def save_my_theme_controls(
     body: ThemeControlsIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_website")),
 ):
     site = _my_site(db, current, create=True)
-    site.theme_controls_json = json.dumps(_clean_theme_controls(body.theme_controls), ensure_ascii=False)
+    from app.core import plans as _P
+
+    next_controls = _clean_theme_controls(body.theme_controls)
+    stored_controls = _clean_theme_controls(_json_safe(getattr(site, "theme_controls_json", "{}")))
+    if next_controls != stored_controls:
+        theme_key = (site.theme_color or "").strip().lower()
+        ok, reason, _usage = _P.theme_can_be_edited(db, current.id, theme_key)
+        if not ok:
+            raise HTTPException(status_code=402, detail=reason)
+        _P.record_theme_edit(db, current.id, theme_key)
+    site.theme_controls_json = json.dumps(next_controls, ensure_ascii=False)
     db.commit()
     db.refresh(site)
     return {
@@ -5731,6 +8920,143 @@ def save_my_theme_controls(
         "theme_controls": _clean_theme_controls(_json_safe(site.theme_controls_json)),
         "website": _site_out(site, current, db),
     }
+
+
+# ---------------------------------------------------------------------------
+# Customer reviews — client dashboard (view, add, approve, edit, hide, delete)
+# ---------------------------------------------------------------------------
+class ReviewCreateIn(BaseModel):
+    name: str
+    role: Optional[str] = ""
+    rating: Optional[int] = 5
+    message: Optional[str] = ""
+    photo_url: Optional[str] = ""
+
+
+class ReviewUpdateIn(BaseModel):
+    name: Optional[str] = None
+    role: Optional[str] = None
+    rating: Optional[int] = None
+    message: Optional[str] = None
+    photo_url: Optional[str] = None
+    status: Optional[str] = None  # pending | approved | hidden
+    is_featured: Optional[bool] = None
+
+
+def _clean_review_status(value: Optional[str]) -> str:
+    val = str(value or "").strip().lower()
+    return val if val in {"pending", "approved", "hidden"} else "approved"
+
+
+@router.get("/website/me/reviews", dependencies=[Depends(require_feature("website"))])
+def list_my_reviews(
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+    _perm=Depends(require_website_reviews),
+):
+    """Every review for this tenant — pending first so moderation is fast."""
+    rows = (
+        db.query(WebsiteReview)
+        .filter(WebsiteReview.school_id == current.id)
+        .order_by(WebsiteReview.status.asc(), WebsiteReview.created_at.desc())
+        .all()
+    )
+    reviews = [_review_out(r) for r in rows]
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
+    return {
+        "reviews": reviews,
+        "review_label": (getattr(site, "review_label", "") or "") if site else "",
+        "summary": _review_summary([r for r in reviews if r["status"] == "approved"]),
+        "counts": {
+            "total": len(reviews),
+            "pending": sum(1 for r in reviews if r["status"] == "pending"),
+            "approved": sum(1 for r in reviews if r["status"] == "approved"),
+            "hidden": sum(1 for r in reviews if r["status"] == "hidden"),
+        },
+    }
+
+
+@router.post("/website/me/reviews", dependencies=[Depends(require_feature("website"))])
+def create_my_review(
+    body: ReviewCreateIn,
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+    _perm=Depends(require_website_reviews),
+):
+    """Client adds a customer review directly — auto-approved and published."""
+    name = (body.name or "").strip()[:140]
+    message = (body.message or "").strip()[:1500]
+    if not name or not message:
+        raise HTTPException(status_code=400, detail="Reviewer name and review text are required.")
+    site = _my_site(db, current, create=True)
+    row = WebsiteReview(
+        school_id=current.id,
+        website_id=site.id,
+        name=name,
+        role=(body.role or "").strip()[:140],
+        rating=max(1, min(5, int(body.rating or 5))),
+        message=message,
+        photo_url=(body.photo_url or "").strip()[:400],
+        source="client",
+        status="approved",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return {"message": "Review published.", "review": _review_out(row)}
+
+
+@router.put("/website/me/reviews/{review_id}", dependencies=[Depends(require_feature("website"))])
+def update_my_review(
+    review_id: int,
+    body: ReviewUpdateIn,
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+    _perm=Depends(require_website_reviews),
+):
+    row = (
+        db.query(WebsiteReview)
+        .filter(WebsiteReview.id == review_id, WebsiteReview.school_id == current.id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Review not found.")
+    if body.name is not None:
+        row.name = body.name.strip()[:140] or row.name
+    if body.role is not None:
+        row.role = body.role.strip()[:140]
+    if body.rating is not None:
+        row.rating = max(1, min(5, int(body.rating or 5)))
+    if body.message is not None:
+        row.message = body.message.strip()[:1500]
+    if body.photo_url is not None:
+        row.photo_url = body.photo_url.strip()[:400]
+    if body.status is not None:
+        row.status = _clean_review_status(body.status)
+    if body.is_featured is not None:
+        row.is_featured = bool(body.is_featured)
+    db.commit()
+    db.refresh(row)
+    return {"message": "Review updated.", "review": _review_out(row)}
+
+
+@router.delete("/website/me/reviews/{review_id}", dependencies=[Depends(require_feature("website"))])
+def delete_my_review(
+    review_id: int,
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+    _perm=Depends(require_website_reviews),
+):
+    row = (
+        db.query(WebsiteReview)
+        .filter(WebsiteReview.id == review_id, WebsiteReview.school_id == current.id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Review not found.")
+    db.delete(row)
+    db.commit()
+    return {"message": "Review deleted."}
 
 
 @router.put("/website/admin/clients/{school_id}/dns")
@@ -5755,9 +9081,10 @@ def admin_save_client_dns(
         )
         db.add(site)
 
-    record_type = (body.dns_record_type or "CNAME").strip().upper()
-    if record_type not in {"CNAME", "A"}:
-        raise HTTPException(status_code=400, detail="Record type must be CNAME or A.")
+    # Records are now generated by the platform (apex A + www CNAME + TXT), so the
+    # old single-record fields are kept for compatibility but never trusted.
+    record_type = "CNAME"
+    previous_domain = (site.custom_domain or "").strip().lower()
 
     raw_domain = body.custom_domain if body.custom_domain is not None else site.custom_domain
     domain = _normalize_client_domain(raw_domain)
@@ -5766,27 +9093,20 @@ def admin_save_client_dns(
         if owner:
             raise HTTPException(status_code=409, detail=f"{domain} is already mapped to {owner}.")
 
-    target = (body.dns_target or site.dns_target or DNS_DEFAULT_TARGET).strip().lower()[:180]
-
-    if domain and record_type == "A":
-        if not re.fullmatch(r"(\d{1,3}\.){3}\d{1,3}", target):
-            raise HTTPException(status_code=400, detail="A record target must be an IPv4 address.")
-
-    host = (body.dns_host or site.dns_host or "www").strip().lower()[:120]
-    if domain and host in ("", "@"):
-        host = "@"
+    target = _platform_cname()
+    host = "www"
 
     changed = (
         (site.custom_domain or "") != domain
         or (site.dns_record_type or "CNAME") != record_type
         or (site.dns_host or "www") != host
-        or (site.dns_target or DNS_DEFAULT_TARGET) != (target or DNS_DEFAULT_TARGET)
+        or (site.dns_target or _platform_cname()) != (target or _platform_cname())
     )
 
     site.custom_domain = domain
     site.dns_record_type = record_type
     site.dns_host = host
-    site.dns_target = target or DNS_DEFAULT_TARGET
+    site.dns_target = target or _platform_cname()
     if changed:
         site.dns_verified_at = None
         site.dns_last_check_json = "{}"
@@ -5799,15 +9119,40 @@ def admin_save_client_dns(
 
     db.commit()
     db.refresh(site)
+
+    # Automatic hosting: register the domain with Google (managed SSL, no gcloud)
+    # and drop the old mapping when the domain was replaced or removed.
+    mapping = None
+    try:
+        from app.core import cloud_run_domains as _domains
+
+        if _domains.enabled():
+            if previous_domain and previous_domain != domain:
+                _domains.delete_mapping(previous_domain)
+            if domain and (changed or not (site.domain_mapping_json or "").strip() or site.domain_mapping_json == "{}"):
+                mapping = _domains.ensure_mapping(domain)
+            elif domain:
+                mapping = _domains.get_mapping(domain)
+        elif domain:
+            # Automation off: still report *why* so the panel never looks broken.
+            mapping = _domains.get_mapping(domain)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("domain mapping automation skipped for %s: %s", domain, exc)
+
+    if mapping is not None:
+        _store_mapping_result(site, mapping, db)
+
     return {
         "school_id": school.id,
         "custom_domain": site.custom_domain or "",
         "dns_record_type": site.dns_record_type or "CNAME",
         "dns_host": site.dns_host or "www",
-        "dns_target": site.dns_target or DNS_DEFAULT_TARGET,
+        "dns_target": site.dns_target or _platform_cname(),
         "domain_status": site.domain_status or "none",
         "dns_verified_at": site.dns_verified_at.isoformat() if site.dns_verified_at else None,
-        "dns": _dns_instructions(site, school),
+        "dns": _dns_instructions(site, school, db),
+        "mapping": mapping or _site_mapping(site),
+        "hosting": _domains_summary(),
         "message": "DNS configuration saved." if domain else "Custom domain removed.",
     }
 
@@ -5834,7 +9179,9 @@ def admin_get_client_dns(
         "is_published": bool(site.is_published),
         "custom_domain": site.custom_domain or "",
         "domain_status": site.domain_status or "none",
-        "dns": _dns_instructions(site, school),
+        "dns": _dns_instructions(site, school, db),
+        "mapping": _site_mapping(site),
+        "hosting": _domains_summary(),
     }
 
 
@@ -5844,7 +9191,7 @@ def admin_verify_client_dns(
     db: Session = Depends(get_db),
     _: dict = Depends(require_admin_perm("manage_schools")),
 ):
-    """Live-check the school's DNS. Marks the domain verified when records match."""
+    """Vercel-style check: TXT ownership + apex A + www CNAME, each reported separately."""
     import time as _time
 
     school = db.query(School).filter(School.id == school_id, School.role != "super_admin").first()
@@ -5854,49 +9201,171 @@ def admin_verify_client_dns(
     if not site or not (site.custom_domain or "").strip():
         raise HTTPException(status_code=400, detail="Add a custom domain before verifying DNS.")
 
+    domain = site.custom_domain.strip().lower()
+    if domain.startswith("www."):
+        domain = domain[4:]
+    token = _site_dns_token(site, commit=True, db=db)
+    expected_txt = f"smartweb-verify={token}"
+    target = _platform_cname()
+    apex_ips = _platform_a_records()
+
     started = _time.perf_counter()
-    domain_ips = _resolve_host(site.custom_domain)
-    target = (site.dns_target or DNS_DEFAULT_TARGET).strip().lower()
-    target_ips = _resolve_host(target) if target else []
+    txt_host = f"_smartweb.{domain}"
+    found_txt = _doh(txt_host, "TXT")
+    found_cname = _doh(f"www.{domain}", "CNAME")
+    found_apex = _doh(domain, "A")
+    www_ips = _doh(f"www.{domain}", "A")
     elapsed_ms = int((_time.perf_counter() - started) * 1000)
 
-    matched = sorted(set(domain_ips) & set(target_ips))
-    if (site.dns_record_type or "CNAME").upper() == "A":
-        ok = bool(domain_ips) and target in domain_ips
+    ownership_ok = any(expected_txt in v for v in found_txt)
+    cname_ok = any(v.lower().rstrip(".") in (target, f"www.{domain}") or target in v.lower() for v in found_cname) \
+        or bool(set(www_ips) & set(apex_ips))
+    apex_ok = bool(set(found_apex) & set(apex_ips)) if apex_ips else bool(found_apex)
+
+    checks = [
+        {
+            "key": "ownership",
+            "type": "TXT",
+            "host": txt_host,
+            "expected": expected_txt,
+            "found": found_txt,
+            "ok": ownership_ok,
+            "label": "Domain ownership",
+        },
+        {
+            "key": "apex",
+            "type": "A",
+            "host": "@",
+            "expected": ", ".join(apex_ips) or f"ALIAS → {target}",
+            "found": found_apex,
+            "ok": apex_ok,
+            "label": "Apex domain",
+        },
+        {
+            "key": "www",
+            "type": "CNAME",
+            "host": "www",
+            "expected": target,
+            "found": found_cname or www_ips,
+            "ok": cname_ok,
+            "label": "www subdomain",
+        },
+    ]
+
+    routing_ok = apex_ok or cname_ok
+    ok = ownership_ok and routing_ok
+    any_found = any(c["found"] for c in checks)
+
+    if ok:
+        status = "verified_ssl"
+        message = "Domain verified — TXT ownership and routing both match SmartWeb."
+    elif any_found:
+        status = "misconfigured"
+        message = "Some records resolve but do not match yet — copy the exact values shown."
     else:
-        ok = bool(domain_ips) and bool(target_ips) and bool(matched)
+        status = "pending_dns"
+        message = "No records found yet — add the TXT, A and CNAME records at the registrar."
 
     now = datetime.now(timezone.utc)
+    matched = sorted(set(found_apex) & set(apex_ips))
     result = {
         "checked_at": now.isoformat(),
         "elapsed_ms": elapsed_ms,
         "record_type": (site.dns_record_type or "CNAME").upper(),
-        "host": site.dns_host or "www",
+        "host": "www",
         "target": target,
-        "domain_ips": domain_ips,
-        "target_ips": target_ips,
+        "domain_ips": found_apex or www_ips,
+        "target_ips": apex_ips,
         "matched_ips": matched,
+        "checks": checks,
+        "ownership_ok": ownership_ok,
+        "routing_ok": routing_ok,
         "ok": ok,
-        "message": (
-            "DNS is correctly mapped and pointing to SmartWeb."
-            if ok
-            else "DNS not mapped yet — records are missing or still propagating."
-        ),
+        "status": status,
+        "message": message,
     }
     site.dns_last_check_json = json.dumps(result, ensure_ascii=False)
-    site.domain_status = "verified_ssl" if ok else "pending_dns"
+    site.domain_status = status
     site.dns_verified_at = now if ok else None
     if ok and not site.is_published:
         site.is_published = True
         site.request_status = "published"
     db.commit()
 
+    # Self-heal the Google mapping on every check: if the record was edited or
+    # Google never got the hostname, create it now and report SSL progress.
+    mapping = None
+    try:
+        from app.core import cloud_run_domains as _domains
+
+        if _domains.enabled():
+            mapping = _domains.ensure_mapping(domain, wait_seconds=4)
+        else:
+            mapping = _domains.get_mapping(domain)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("domain mapping verify skipped for %s: %s", domain, exc)
+
+    if mapping is not None:
+        _store_mapping_result(site, mapping, db)
+    else:
+        mapping = _site_mapping(site)
+
     return {
         **result,
         "domain_status": site.domain_status,
         "is_published": bool(site.is_published),
         "live_url": f"https://{site.custom_domain}" if site.domain_status == "verified_ssl" else "",
-        "dns": _dns_instructions(site, school),
+        "dns": _dns_instructions(site, school, db),
+        "mapping": mapping,
+        "hosting": _domains_summary(),
+    }
+
+
+@router.post("/website/admin/domain-mappings/reconcile")
+def admin_reconcile_domain_mappings(
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    """One-click automation pass: map every client domain that is missing or stale.
+
+    Safe to run any time (idempotent). Google creates a mapping per hostname and
+    issues the managed certificate; nothing here touches DNS, so a client that has
+    not added their records yet simply shows `provisioning`.
+    """
+    from app.core import cloud_run_domains as _domains
+
+    sites = (
+        db.query(SchoolWebsite)
+        .filter(SchoolWebsite.custom_domain.isnot(None), SchoolWebsite.custom_domain != "")
+        .all()
+    )
+    results = []
+    for site in sites:
+        domain = (site.custom_domain or "").strip().lower()
+        if domain.startswith("www."):
+            domain = domain[4:]
+        if not domain:
+            continue
+        try:
+            mapping = _domains.ensure_mapping(domain) if _domains.enabled() else _domains.get_mapping(domain)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("reconcile failed for %s: %s", domain, exc)
+            mapping = {"state": "error", "ready": False, "ssl": "error", "message": str(exc), "records": []}
+        _store_mapping_result(site, mapping, db)
+        results.append(
+            {
+                "school_id": site.school_id,
+                "domain": domain,
+                "dns_status": site.domain_status or "none",
+                "mapping": mapping.get("state"),
+                "ssl": mapping.get("ssl"),
+            }
+        )
+    return {
+        "checked": len(results),
+        "active": sum(1 for r in results if r["mapping"] == "active"),
+        "hosting": _domains_summary(),
+        "items": results,
     }
 
 
@@ -5905,7 +9374,7 @@ def admin_verify_client_dns(
 @router.get("/website/admin/all")
 def admin_list_all_school_websites(
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    _: dict = Depends(require_admin_any("manage_schools", "manage_ai_studio")),
 ):
     schools = (
         db.query(School)
@@ -5935,7 +9404,11 @@ def admin_list_all_school_websites(
                 "email": sch.email,
                 "phone": sch.phone or "",
                 "city": sch.city or "",
-                "board": sch.board or "CBSE",
+                "board": sch.board or (
+                    "CBSE"
+                    if (getattr(sch, "business_category", "") or "school") in ("school", "coaching", "university")
+                    else ""
+                ),
                 "category": (getattr(sch, "business_category", "") or "school"),
                 "student_count": int(student_counts.get(sch.id, 0)),
                 "admission_count": int(adm_counts.get(sch.id, 0)),
@@ -5991,10 +9464,15 @@ def admin_save_school_website(
         dom_status = "none"
 
     programs_clean = [
-        {"title": p.title.strip()[:140], "description": (p.description or "").strip()[:400]}
+        {
+            "title": p.title.strip()[:140],
+            "description": (p.description or "").strip()[:400],
+            "category": (p.category or "").strip()[:60],
+            "meta": (p.meta or "").strip()[:80],
+        }
         for p in body.programs
         if p.title and p.title.strip()
-    ] or list(DEFAULT_PROGRAMS)
+    ]  # explicit list wins, including an empty one (no demo rows)
     gallery_clean = [
         {
             "student_name": g.student_name.strip()[:120],
@@ -6006,7 +9484,7 @@ def admin_save_school_website(
         }
         for g in body.gallery
         if g.student_name and g.student_name.strip()
-    ] or list(DEFAULT_GALLERY)
+    ]
 
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
     if not site:
@@ -6072,12 +9550,13 @@ def admin_send_school_website_link(
         raise HTTPException(status_code=400, detail="Configure & save the school website before sending the link.")
 
     cfg = get_settings()
+    smtp = current_settings()
     to_email = (body.to_email or site.email or school.email or "").strip()
     if not to_email:
         raise HTTPException(status_code=400, detail="Recipient email is required.")
 
     base_url = cfg.PUBLIC_APP_URL.rstrip("/")
-    hosted_url = f"{base_url}/school/{site.slug}"
+    hosted_url = f"{base_url}{_public_site_path(getattr(school, 'business_category', ''), site.slug)}"
     primary_url = f"https://{site.custom_domain}" if (site.custom_domain and site.domain_status == "verified_ssl") else hosted_url
     subject = (body.subject or f"Your Official School Website is Live — {site.brand_name}").strip()
     extra_note = f"\n\nNote from SmartWeb Team:\n{body.custom_message.strip()}" if (body.custom_message or "").strip() else ""
@@ -6104,20 +9583,20 @@ def admin_send_school_website_link(
     smtp_sent = False
     smtp_note = "Delivery logged. Configure SMTP_HOST/SMTP_USER/SMTP_PASS in .env for automatic email dispatch, or click 'Open Mail Client' below."
 
-    if cfg.SMTP_HOST and cfg.SMTP_USER and cfg.SMTP_PASS:
-        try:
-            msg = MIMEText(email_body, "plain", "utf-8")
-            msg["Subject"] = subject
-            msg["From"] = cfg.SMTP_FROM or cfg.SMTP_USER
-            msg["To"] = to_email
-            with smtplib.SMTP(cfg.SMTP_HOST, cfg.SMTP_PORT, timeout=15) as server:
-                server.starttls()
-                server.login(cfg.SMTP_USER, cfg.SMTP_PASS)
-                server.sendmail(msg["From"], [to_email], msg.as_string())
+    if is_configured(smtp):
+        ok, detail = send_mail(
+            to_email,
+            subject,
+            email_body,
+            from_name=site.brand_name or "EduVault",
+            reply_to=site.email or "",
+            cfg=smtp,
+        )
+        if ok:
             smtp_sent = True
             smtp_note = f"Email dispatched via SMTP to {to_email}."
-        except Exception as exc:
-            smtp_note = f"SMTP dispatch failed ({exc}). Use 'Open Mail Client' below."
+        else:
+            smtp_note = f"SMTP dispatch failed ({detail}). Use 'Open Mail Client' below."
 
     site.link_sent_at = datetime.now(timezone.utc)
     site.link_sent_to = to_email
@@ -6220,6 +9699,8 @@ def get_public_school_by_host(
         .all()
     )
     site_payload = _site_out(site, school, db)
+    own_category = _category_key(site_payload.get("theme_category") or "")
+    preview_category = ""
     if preview_theme:
         preview_key = _normalize_theme(preview_theme, db)
         preview_row = _theme_by_key(db, preview_key)
@@ -6230,6 +9711,11 @@ def get_public_school_by_host(
         site_payload["theme_label"] = (preview_row.label if preview_row else "") or ""
         site_payload["theme_design"] = _localize_stock_media(_safe_json_obj(preview_row.layout_spec_json)) if preview_row else {}
         site_payload["theme_content"] = _safe_json_obj(preview_row.content_json) if preview_row else {}
+        preview_category = _category_key((preview_row.category if preview_row else "") or preview_key)
+        if preview_category and preview_category == own_category:
+            preview_category = ""
+
+    site_payload = _apply_category_defaults(site_payload, preview_category, force=bool(preview_category))
 
     return {
         "website": site_payload,
@@ -6285,6 +9771,22 @@ def get_public_school_website(
     student_count = db.query(Student).filter(Student.school_id == site.school_id).count()
 
     site_payload = _site_out(site, school, db)
+    own_category = _category_key(site_payload.get("theme_category") or "")
+    # Draft AI content is overlaid FIRST, so an explicit `preview_theme` can
+    # still win (theme gallery) while the draft copy stays visible.
+    if preview_school_id:
+        build = db.query(AiWebsiteBuild).filter(AiWebsiteBuild.school_id == preview_school_id).first()
+        if build and (build.status or "") == "draft":
+            site_payload = _overlay_preview(site_payload, _builder_preview(build, site, school, db))
+            # The draft picks its own theme — load that design's spec + navbar.
+            design_row = _theme_by_key(db, _normalize_theme(site_payload.get("theme_color"), db))
+            if design_row is not None:
+                site_payload["theme_color"] = design_row.theme_key
+                site_payload["theme_category"] = design_row.category or ""
+                site_payload["theme_design"] = _localize_stock_media(_safe_json_obj(design_row.layout_spec_json))
+                site_payload["theme_content"] = _safe_json_obj(design_row.content_json)
+
+    preview_category = ""
     if preview_theme:
         preview_key = _normalize_theme(preview_theme, db)
         preview_row = _theme_by_key(db, preview_key)
@@ -6296,10 +9798,11 @@ def get_public_school_website(
         site_payload["theme_category"] = (preview_row.category if preview_row else "") or ""
         site_payload["theme_design"] = _localize_stock_media(_safe_json_obj(preview_row.layout_spec_json)) if preview_row else {}
         site_payload["theme_content"] = _safe_json_obj(preview_row.content_json) if preview_row else {}
-    if preview_school_id:
-        build = db.query(AiWebsiteBuild).filter(AiWebsiteBuild.school_id == preview_school_id).first()
-        if build and (build.status or "") == "draft":
-            site_payload = _overlay_preview(site_payload, _builder_preview(build, site, school, db))
+        preview_category = _category_key((preview_row.category if preview_row else "") or preview_key)
+        if preview_category and preview_category == own_category:
+            preview_category = ""
+
+    site_payload = _apply_category_defaults(site_payload, preview_category, force=bool(preview_category))
 
     return {
         "website": site_payload,
@@ -6324,6 +9827,63 @@ def get_public_school_website(
             }
             for n in notices
         ],
+    }
+
+
+@router.post("/public/school/{slug}/review")
+def submit_public_school_review(
+    slug: str,
+    body: ReviewCreateIn,
+    db: Session = Depends(get_db),
+):
+    """Customer submits a review from the public website.
+
+    Tenant is resolved from the published site only; the row is stamped with the
+    server-side `school_id` and held as `pending` until the client approves it.
+    """
+    site = (
+        db.query(SchoolWebsite)
+        .filter(SchoolWebsite.slug == slug.strip().lower(), SchoolWebsite.is_published.is_(True))
+        .first()
+    )
+    if not site:
+        raise HTTPException(status_code=404, detail="Website not found.")
+
+    name = (body.name or "").strip()[:140]
+    message = (body.message or "").strip()[:1500]
+    if not name:
+        raise HTTPException(status_code=400, detail="Your name is required.")
+    if len(message) < 10:
+        raise HTTPException(status_code=400, detail="Please write at least a sentence about your experience.")
+
+    duplicate = (
+        db.query(WebsiteReview)
+        .filter(
+            WebsiteReview.school_id == site.school_id,
+            WebsiteReview.name == name,
+            WebsiteReview.message == message,
+        )
+        .first()
+    )
+    if duplicate:
+        return {"message": "Thanks — we already received this review.", "status": duplicate.status}
+
+    row = WebsiteReview(
+        school_id=site.school_id,
+        website_id=site.id,
+        name=name,
+        role=(body.role or "").strip()[:140],
+        rating=max(1, min(5, int(body.rating or 5))),
+        message=message,
+        photo_url=(body.photo_url or "").strip()[:400],
+        source="public",
+        status="pending",
+    )
+    db.add(row)
+    db.commit()
+    return {
+        "message": "Thank you! Your review has been submitted and will appear once the team approves it.",
+        "status": "pending",
     }
 
 
@@ -6361,6 +9921,24 @@ def submit_public_admission_form(
     )
     db.add(row)
     db.commit()
+
+    # Same instant acknowledgement as the enquiry form — an applicant should not
+    # wait for a human to confirm receipt.
+    try:
+        from app.core.jobs import notify_async
+
+        notify_async(
+            site.school_id,
+            name=row.parent_name or row.student_name,
+            email=row.email,
+            phone=row.phone,
+            source="admission",
+            source_id=row.id,
+            summary=f"Admission application {app_no} for {row.student_name} ({row.applying_class}).",
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
     return {
         "application_no": app_no,
         "message": f"Admission application {app_no} submitted for {body.student_name.strip()}! {site.brand_name} admissions desk will contact {body.phone.strip()} shortly.",
@@ -6394,6 +9972,25 @@ def submit_public_school_inquiry(
     db.add(row)
     db.commit()
     db.refresh(row)
+
+    # Instant acknowledgement ("same time reply"): the lead gets the category
+    # copy immediately and is enrolled for the 48h / 7-day follow-ups. Runs in a
+    # daemon thread so a slow SMTP handshake never delays the visitor.
+    try:
+        from app.core.jobs import notify_async
+
+        notify_async(
+            site.school_id,
+            name=row.name,
+            email=row.email,
+            phone=row.phone,
+            source="website_inquiry",
+            source_id=row.id,
+            summary=row.message,
+        )
+    except Exception:  # noqa: BLE001 - ack must never break the submit
+        pass
+
     return {
         "status": "received",
         "inquiry_id": row.id,
