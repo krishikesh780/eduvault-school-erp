@@ -1,0 +1,91 @@
+# Theme Visual-Editor Schema — Mandatory Contract
+
+Every website theme (system, AI-generated, or client custom) MUST be 100%
+editable in the visual text editor. A theme below 100% cannot go Live.
+
+## 1. Text: wrap, never hardcode
+
+Every visible string comes from the inline-edit helpers. A raw JSX string that a
+visitor reads is a bug.
+
+```jsx
+// ❌ hardcoded — fails the schema check
+<h2>About Us</h2>
+
+// ✅ editable: saved override → catalog default → theme fallback
+<h2>{et(controls, 'about_heading', 'About Us')}</h2>
+```
+
+Helper choice:
+- `ed(key, value)` — a real data field (`brand_name`, `phone`, `principal_message`).
+- `t(controls, key, fallback)` — shared catalogue copy (`txt`) for every theme.
+- `et(controls, key, fallback)` — theme-specific copy, keeps the theme's wording.
+- `ts / ets` — section headings (`theme_controls.labels`).
+- `tn` — navbar / footer page labels.
+
+Derived values (initials from a name, counters from data) are **not** authored
+copy: wrap them in `data-schema-skip` or the checker will count them.
+
+```jsx
+<span data-schema-skip>{initials(w.leader_name)}</span>
+```
+
+## 2. Images: always `edImg`
+
+```jsx
+<img src={resolveMediaUrl(w.logo_url)} {...edImg('logo_url')} alt={w.brand_name} />
+```
+
+Rules:
+- `edImg('theme_images.<slot>')` on every `<img>`; the slot must be read back
+  into `src` (`w.theme_images?.[slot]`) or the upload cannot replace it.
+- Galleries / repeatable photos: `photoGallery(rows)` → spread `pg.attrs`.
+- Icons: `icon('slot', FallbackIcon)`.
+- Decorative art (backgrounds via CSS, `svg`, data-URI) is exempt.
+
+## 3. Sections: use a schema id
+
+Each rendered section carries its id so the panel can report per section:
+
+```jsx
+<section id="about" data-skin="about">…</section>
+```
+
+Allowed ids (see `SECTION_SCHEMA` in `frontend/src/lib/themeSchema.js`):
+`hero`, `stats`, `trust-stats`, `about`, `programmes`, `courses`,
+`specialities`, `results`, `gallery`, `testimonials`, `reviews`, `faq`,
+`admissions`, `contact`.
+
+`design.sections` may only list those ids. `validateThemeSections(design)`
+runs on save in the Themes console and warns about off-schema ids.
+
+## 4. Theme chrome is exempt, everything else is not
+
+- `[data-edit-panel] [data-edit-ui] [data-insert-slot] [data-schema-skip]
+  script style noscript svg [aria-hidden="true"]` — not counted.
+- `button input textarea select option label [contenteditable]` text — not
+  counted (editor affordances).
+- Everything else a visitor can read or see counts.
+
+## 5. Enforcement
+
+| Layer | Where | Behaviour |
+|---|---|---|
+| Runtime scan | `scanCoverage()` | Div-based walk of the real DOM |
+| Editor panel | `SchemaCheckPanel` | % + section breakdown + **Fix with AI** |
+| Theme editor | `ThemePreviewPage` | auto-verifies once the live scan hits 100% |
+| Console | `AdminWebsiteThemesPage` | **Re-scan all** stamps the real %; publish blocked below 100% |
+| API | `PUT /themes/{id}/schema-check` | `verified` only at exactly 100 |
+| AI fix | `POST /themes/{id}/schema-fix` | regenerates failing section copy |
+
+## 6. Checklist before adding a theme or a section
+
+1. Every string wrapped (`et` / `ed` / `t`) — no raw copy.
+2. Every `<img>` has `edImg` and a matching `theme_images.<slot>` read.
+3. Section declares a schema id.
+4. `design.sections` contains only schema ids.
+5. Open `/theme-preview/<key>?edit=1` → Schema Check must read **100%**.
+6. Then click Verify (or let auto-verify stamp it) before going Live.
+
+Adding a genuinely new section type ⇒ add it to `SECTION_SCHEMA` +
+`SECTION_TEXT_KEYS` (backend `website.py`) **first**, then build the component.
