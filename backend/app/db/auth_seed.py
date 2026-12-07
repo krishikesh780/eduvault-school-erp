@@ -31,6 +31,7 @@ PERMISSION_CATALOG = [
     ("website.read", "website", "View school website"),
     ("website.request", "website", "Request website changes"),
     ("website.manage", "website", "Manage school website"),
+    ("website.reviews", "website", "Moderate & publish customer reviews"),
     ("materials.read", "materials", "View study materials"),
     ("materials.write", "materials", "Upload / edit study materials"),
     ("diary.read", "diary", "View daily diary"),
@@ -45,6 +46,11 @@ PERMISSION_CATALOG = [
     ("platform.leads.manage", "platform", "Manage SaaS leads"),
     ("platform.team.manage", "platform", "Manage platform team"),
     ("platform.db.manage", "platform", "Database & backup tools"),
+    ("platform.automation.manage", "platform", "Manage email / WhatsApp / SMS gateway credentials"),
+    ("platform.billing.manage", "platform", "Manage plans, subscriptions, invoices and payments"),
+    ("platform.themes.manage", "platform", "Manage website themes, categories and stock assets"),
+    ("platform.ai_studio.manage", "platform", "Manage AI studio providers, quotas and per-client credits"),
+    ("platform.security.manage", "platform", "Manage keys, sessions, audit log and database tools"),
     ("platform.impersonate", "platform", "Impersonate a tenant"),
 ]
 
@@ -55,7 +61,7 @@ _ALL_TENANT = [
     "fees.read", "fees.write", "fees.collect",
     "notices.read", "notices.write",
     "staff.read", "staff.write",
-    "website.read", "website.request", "website.manage",
+    "website.read", "website.request", "website.manage", "website.reviews",
     "materials.read", "materials.write",
     "diary.read", "diary.write",
     "reports.read", "auth.users.manage", "auth.roles.manage", "audit.read",
@@ -64,7 +70,8 @@ _ALL_TENANT = [
 _ALL_PLATFORM = [
     "platform.tenants.manage", "platform.websites.manage", "platform.domains.manage",
     "platform.leads.manage", "platform.team.manage", "platform.db.manage",
-    "platform.impersonate", "audit.read",
+    "platform.automation.manage", "platform.billing.manage", "platform.themes.manage",
+    "platform.ai_studio.manage", "platform.security.manage", "platform.impersonate", "audit.read",
 ]
 
 # slug -> (name, permissions)
@@ -73,11 +80,13 @@ SYSTEM_ROLES = {
     "platform_manager": (
         "Platform Manager",
         ["platform.tenants.manage", "platform.websites.manage", "platform.domains.manage",
-         "platform.leads.manage", "audit.read"],
+         "platform.leads.manage", "platform.automation.manage", "platform.billing.manage",
+         "platform.themes.manage", "platform.ai_studio.manage", "audit.read"],
     ),
     "platform_editor": (
         "Platform Editor",
-        ["platform.websites.manage", "platform.leads.manage", "audit.read"],
+        ["platform.websites.manage", "platform.leads.manage", "platform.themes.manage",
+         "platform.ai_studio.manage", "audit.read"],
     ),
     "platform_support": (
         "Platform Support",
@@ -120,6 +129,46 @@ LEGACY_ROLE_MAP = {
     "editor": "platform_editor",
     "support": "platform_support",
 }
+
+
+def ensure_permission_catalog(db: Session) -> None:
+    """Idempotent, additive: keep the global permission catalog + system roles current.
+
+    Runs even when seeding is disabled (Alembic-managed schema) so a newly added
+    module permission (e.g. `website.reviews`) always reaches the system roles.
+    """
+    try:
+        existing_codes = {row[0] for row in db.query(Permission.code).all()}
+        for code, module, label in PERMISSION_CATALOG:
+            if code not in existing_codes:
+                db.add(Permission(code=code, module=module, label=label))
+        db.commit()
+        roles = {
+            r.slug: r
+            for r in db.query(Role).filter(Role.school_id.is_(None), Role.is_system.is_(True)).all()
+        }
+        # A release can introduce a brand-new system role; without this the role
+        # never exists in production (RUN_DB_SEED=0) and team binding fails.
+        for slug, (name, _perms) in SYSTEM_ROLES.items():
+            if slug in roles:
+                continue
+            role = Role(school_id=None, slug=slug, name=name, is_system=True)
+            db.add(role)
+            db.flush()
+            roles[slug] = role
+        db.commit()
+        existing = {(rp.role_id, rp.permission_code) for rp in db.query(RolePermission).all()}
+        for slug, (_name, perms) in SYSTEM_ROLES.items():
+            role = roles.get(slug)
+            if not role:
+                continue
+            for code in perms:
+                if (role.id, code) not in existing:
+                    db.add(RolePermission(role_id=role.id, permission_code=code))
+        db.commit()
+    except Exception:  # never block boot on RBAC sync
+        log.warning("RBAC catalog sync skipped", exc_info=True)
+        db.rollback()
 
 
 def seed_rbac(db: Session) -> None:

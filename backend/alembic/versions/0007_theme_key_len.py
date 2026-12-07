@@ -23,34 +23,34 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.alter_column(
-        "school_websites",
-        "theme_color",
-        existing_type=sa.String(length=24),
-        type_=sa.String(length=80),
-        existing_nullable=True,
-    )
-    op.alter_column(
-        "school_websites",
-        "requested_theme",
-        existing_type=sa.String(length=24),
-        type_=sa.String(length=80),
-        existing_nullable=True,
-    )
+    # `batch_alter_table` rebuilds the table on SQLite (which has no ALTER
+    # COLUMN) and emits a plain ALTER on PostgreSQL.
+    with op.batch_alter_table("school_websites") as batch_op:
+        batch_op.alter_column(
+            "theme_color",
+            existing_type=sa.String(length=24),
+            type_=sa.String(length=80),
+            existing_nullable=True,
+        )
+        batch_op.alter_column(
+            "requested_theme",
+            existing_type=sa.String(length=24),
+            type_=sa.String(length=80),
+            existing_nullable=True,
+        )
 
 
 def downgrade() -> None:
-    op.alter_column(
-        "school_websites",
-        "requested_theme",
-        existing_type=sa.String(length=80),
-        type_=sa.String(length=24),
-        existing_nullable=True,
-    )
-    op.alter_column(
-        "school_websites",
-        "theme_color",
-        existing_type=sa.String(length=80),
-        type_=sa.String(length=24),
-        existing_nullable=True,
-    )
+    with op.batch_alter_table("school_websites") as batch_op:
+        batch_op.alter_column(
+            "requested_theme",
+            existing_type=sa.String(length=80),
+            type_=sa.String(length=24),
+            existing_nullable=True,
+        )
+        batch_op.alter_column(
+            "theme_color",
+            existing_type=sa.String(length=80),
+            type_=sa.String(length=24),
+            existing_nullable=True,
+        )

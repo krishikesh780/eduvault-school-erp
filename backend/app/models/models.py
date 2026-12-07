@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
@@ -92,8 +92,12 @@ class SchoolWebsite(Base):
     gallery_video_limit = Column(Integer, default=50)
 
     # Design Portfolio on the SaaS landing page (Super Admin picks per client)
-    portfolio_visible = Column(Boolean, default=True)
+    # Opt-in: a new client stays off the public portfolio until starred, so
+    # 100+ tenants never flood the landing page.
+    portfolio_visible = Column(Boolean, default=False)
     portfolio_theme = Column(String(80), default="")
+    # Home-page trust strip: featured clients, ordered by rank (0 = not featured).
+    featured_rank = Column(Integer, default=0)
 
     # About Us Page
     about_title = Column(String(200), default="")
@@ -129,9 +133,50 @@ class SchoolWebsite(Base):
     dns_target = Column(String(180), default="schools.eduvault.in")
     dns_verified_at = Column(DateTime(timezone=True), nullable=True)
     dns_last_check_json = Column(Text, default="{}")
+    # Automatic hosting (Cloud Run domain mapping): "missing" | "provisioning" |
+    # "active" | "error" | "manual", plus the last Google API snapshot.
+    domain_mapping_status = Column(String(24), default="none")
+    domain_mapping_json = Column(Text, default="{}")
+    dns_token = Column(String(64), default="")  # TXT ownership token (_smartweb.<domain>)
     link_sent_at = Column(DateTime(timezone=True), nullable=True)
     link_sent_to = Column(String(160), default="")
 
+    # About → Leader / leadership message (category-neutral: principal, director,
+    # founder, head doctor, lead coach, managing partner…)
+    leader_name = Column(String(120), default="")
+    leader_designation = Column(String(120), default="")
+    leader_photo_url = Column(String(400), default="")
+    leader_experience = Column(String(160), default="")
+    leader_quote = Column(String(300), default="")
+    # Leadership / team cards (JSON list of {name, role, photo_url, note})
+    team_json = Column(Text, default="[]")
+    # Public review section heading terminology per category (Parents / Patients / Clients…)
+    review_label = Column(String(60), default="")
+
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class WebsiteReview(Base):
+    """Customer review submitted on a public website or added by the tenant admin.
+
+    Tenant-scoped (`school_id`). Public submissions land as `pending` until the
+    client dashboard approves them; only `approved` rows render on the website.
+    """
+
+    __tablename__ = "website_reviews"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    website_id = Column(Integer, nullable=True)
+    name = Column(String(140), nullable=False)
+    role = Column(String(140), default="")  # Parent · Class V / Director / Patient / Member…
+    rating = Column(Integer, default=5)  # 1..5
+    message = Column(Text, default="")
+    photo_url = Column(String(400), default="")
+    source = Column(String(20), default="public")  # public | client
+    status = Column(String(20), default="pending", index=True)  # pending | approved | hidden
+    is_featured = Column(Boolean, default=False)
+    created_at = Column(DateTime(timezone=True), default=_now, index=True)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
@@ -290,6 +335,55 @@ class AiProviderConfig(Base):
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
+class AdminPanel(Base):
+    """Super Admin sidebar registry.
+
+    The sidebar used to be a hardcoded array in `components/Layout.jsx`, with
+    ad-hoc permission codes and no way to add a panel without a deploy. One row
+    here = one sidebar item, server-filtered by the caller's permissions.
+    """
+
+    __tablename__ = "admin_panels"
+
+    id = Column(Integer, primary_key=True, index=True)
+    key = Column(String(60), unique=True, index=True, nullable=False)
+    label = Column(String(80), nullable=False)
+    path = Column(String(160), default="")
+    icon = Column(String(60), default="LayoutGrid")
+    permission = Column(String(60), default="")  # legacy preset key, empty = everyone
+    group = Column(String(60), default="Platform")
+    sort_order = Column(Integer, default=100)
+    is_active = Column(Boolean, default=True)
+    external = Column(Boolean, default=False)  # opens in a new tab (Live Site)
+    created_at = Column(DateTime(timezone=True), default=_now)
+
+
+class WebsiteCategory(Base):
+    """DB-backed business-vertical catalog — the single source of truth.
+
+    Categories used to be hardcoded in ~10 frontend/backend files (module matrix,
+    per-industry labels, form vocabularies, theme briefs). One row here now drives
+    the client-control module matrix, the theme designer and the public portfolio,
+    so a new industry is a DB row, never a code change.
+    """
+
+    __tablename__ = "website_categories"
+
+    id = Column(Integer, primary_key=True, index=True)
+    key = Column(String(40), unique=True, index=True, nullable=False)
+    label = Column(String(80), nullable=False)
+    short = Column(String(80), default="")
+    blurb = Column(String(300), default="")
+    emoji = Column(String(8), default="")
+    edu = Column(Boolean, default=False)  # academic vertical (admissions/fees/attendance)
+    sort_order = Column(Integer, default=100)
+    is_active = Column(Boolean, default=True)
+    # module_keys, module_labels, module_groups, form_fields, keywords, theme_brief
+    config_json = Column(Text, default="{}")
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
 class WebsiteTheme(Base):
     """Super Admin-managed registry of school website designs.
 
@@ -315,6 +409,11 @@ class WebsiteTheme(Base):
     is_active = Column(Boolean, default=True)
     is_system = Column(Boolean, default=False)
     sort_order = Column(Integer, default=100)
+    # Visual-schema checker: a theme may go Live only when 100% of its rendered
+    # copy is editable (`schema_status == "verified"`).
+    schema_score = Column(Integer, default=0)
+    schema_status = Column(String(20), default="draft")  # draft | verified
+    schema_checked_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 
@@ -370,6 +469,7 @@ class AdminTeamMember(Base):
     email = Column(String(160), unique=True, index=True, nullable=False)
     password_hash = Column(String(256), nullable=False)
     role_label = Column(String(40), default="manager")  # manager | editor | support | viewer
+    role_id = Column(Integer, ForeignKey("roles.id", ondelete="SET NULL"), index=True, nullable=True)
     permissions_json = Column(Text, default="{}")
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), default=_now)
@@ -513,3 +613,446 @@ class SchoolFeature(Base):
     module_key = Column(String(60), index=True, nullable=False)
     is_enabled = Column(Boolean, default=True)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+# -- Lead Automation (email-first; WhatsApp & SMS coming soon) ----------------
+#
+# `owner_key` replaces a nullable `school_id` inside unique keys: Postgres treats
+# NULLs as distinct, so a platform prospect pool stored with school_id = NULL
+# could never be de-duplicated. Format: "s{id}" for a tenant, "platform" for
+# EduVault's own prospect pool.
+
+def owner_key_for(school_id: int | None) -> str:
+    return f"s{int(school_id)}" if school_id else "platform"
+
+
+class LeadContact(Base):
+    """A single person a tenant (or the platform) may email."""
+
+    __tablename__ = "lead_contacts"
+    __table_args__ = (UniqueConstraint("owner_key", "email_norm", name="uq_lead_contact_owner_email"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=True)
+    owner_key = Column(String(24), index=True, nullable=False, default="platform")
+    source = Column(String(40), default="manual")  # website_inquiry | admission | saas_demo | manual | import
+    source_id = Column(Integer, nullable=True)
+    name = Column(String(140), default="")
+    email = Column(String(160), default="")
+    email_norm = Column(String(160), index=True, nullable=False)
+    phone = Column(String(40), default="")
+    category = Column(String(40), default="")
+    stage = Column(String(30), default="new")  # new | contacted | qualified | won | lost
+    dob = Column(String(30), default="")
+    # ready | needs_email | opted_out | bounced - keeps phone-only leads visible
+    contact_status = Column(String(20), default="ready", index=True)
+    opt_out_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class LeadSequence(Base):
+    """An ordered drip. `school_id` NULL means a platform-wide sequence."""
+
+    __tablename__ = "lead_sequences"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=True)
+    owner_key = Column(String(24), index=True, nullable=False, default="platform")
+    category = Column(String(40), default="school")
+    name = Column(String(120), nullable=False)
+    trigger = Column(String(30), default="new_lead")  # new_lead | manual | birthday | festival
+    trigger_value = Column(String(60), default="")
+    is_active = Column(Boolean, default=True)
+    is_system = Column(Boolean, default=False)
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class LeadSequenceStep(Base):
+    __tablename__ = "lead_sequence_steps"
+    __table_args__ = (UniqueConstraint("sequence_id", "step_no", name="uq_lead_step_no"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    sequence_id = Column(
+        Integer, ForeignKey("lead_sequences.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    step_no = Column(Integer, nullable=False)
+    delay_hours = Column(Integer, default=0)
+    channel = Column(String(20), default="email")  # email | whatsapp | sms (latter two coming soon)
+    subject = Column(String(200), default="")
+    body = Column(Text, default="")
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class LeadEnrollment(Base):
+    """One contact walking through one sequence."""
+
+    __tablename__ = "lead_enrollments"
+    __table_args__ = (UniqueConstraint("contact_id", "sequence_id", name="uq_lead_enrollment"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=True)
+    owner_key = Column(String(24), index=True, nullable=False, default="platform")
+    contact_id = Column(Integer, ForeignKey("lead_contacts.id", ondelete="CASCADE"), index=True, nullable=False)
+    sequence_id = Column(
+        Integer, ForeignKey("lead_sequences.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    status = Column(String(20), default="pending", index=True)  # pending | sending | done | paused
+    next_run_at = Column(DateTime(timezone=True), index=True, nullable=True)
+    attempts = Column(Integer, default=0)
+    locked_at = Column(DateTime(timezone=True), nullable=True)
+    last_error = Column(String(300), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class LeadEmailLog(Base):
+    """Sent mail ledger. The unique key makes a double send impossible."""
+
+    __tablename__ = "lead_email_logs"
+    __table_args__ = (UniqueConstraint("enrollment_id", "step_id", name="uq_lead_email_step"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=True)
+    owner_key = Column(String(24), index=True, nullable=False, default="platform")
+    enrollment_id = Column(
+        Integer, ForeignKey("lead_enrollments.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    step_id = Column(
+        Integer, ForeignKey("lead_sequence_steps.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    to_email = Column(String(160), default="")
+    subject = Column(String(200), default="")
+    status = Column(String(20), default="sent")  # sent | failed | skipped | test_mode
+    provider_response = Column(String(300), default="")
+    sent_at = Column(DateTime(timezone=True), default=_now)
+
+
+class LeadSuppression(Base):
+    """Addresses that must never be mailed again (opt-out, bounce, complaint)."""
+
+    __tablename__ = "lead_suppressions"
+    __table_args__ = (UniqueConstraint("owner_key", "email_norm", name="uq_lead_suppression"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_key = Column(String(24), index=True, nullable=False, default="platform")
+    email_norm = Column(String(160), index=True, nullable=False)
+    reason = Column(String(40), default="opt_out")  # opt_out | bounce | complaint | manual
+    note = Column(String(240), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+
+
+class LeadAutomationSetting(Base):
+    """Per-owner sender identity, caps and the backfill switch."""
+
+    __tablename__ = "lead_automation_settings"
+    __table_args__ = (UniqueConstraint("owner_key", name="uq_lead_setting_owner"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=True)
+    owner_key = Column(String(24), index=True, nullable=False, default="platform")
+    is_enabled = Column(Boolean, default=False)
+    from_name = Column(String(120), default="")
+    reply_to = Column(String(160), default="")
+    daily_cap = Column(Integer, default=100)
+    timezone_label = Column(String(60), default="Asia/Kolkata")
+    backfill_enabled = Column(Boolean, default=False)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class AutomationProviderConfig(Base):
+    """Super Admin-managed credentials for every outbound channel.
+
+    One row per channel (email / whatsapp / sms). Non-secret settings live in
+    `config_json`; credentials live in `secret_json` and are **never** returned
+    by the API — only a `has_secret` flag and masked hints are exposed.
+
+    Email credentials entered here take precedence over the `.env` SMTP block, so
+    the platform can be reconfigured from the dashboard without a redeploy.
+    """
+
+    __tablename__ = "automation_provider_configs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    channel = Column(String(20), unique=True, index=True, nullable=False)  # email | whatsapp | sms
+    provider = Column(String(40), default="smtp")  # smtp | brevo | resend | meta_cloud | twilio | msg91
+    is_enabled = Column(Boolean, default=False)
+    config_json = Column(Text, default="{}")
+    secret_json = Column(Text, default="{}")
+    last_tested_at = Column(DateTime(timezone=True), nullable=True)
+    last_test_status = Column(String(20), default="")  # ok | failed
+    last_test_note = Column(String(300), default="")
+    updated_by = Column(String(160), default="")
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class AutomationCampaign(Base):
+    """Super Admin broadcast / follow-up mail (clients or their customers).
+
+    `audience` is one of:
+      platform   → EduVault's own team accounts
+      clients    → every tenant owner account
+      customers  → a tenant's customers (inquiries, applicants, students, demo leads)
+    `school_id` scopes a `customers` campaign to one tenant (NULL = all tenants).
+    """
+
+    __tablename__ = "automation_campaigns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    audience = Column(String(20), default="clients", index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=True)
+    trigger = Column(String(40), default="manual")  # manual | new_enquiry | new_admission | new_client
+    name = Column(String(140), default="")
+    subject = Column(String(200), default="")
+    body = Column(Text, default="")
+    status = Column(String(20), default="draft", index=True)  # draft | scheduled | sending | sent | failed | cancelled
+    scheduled_at = Column(DateTime(timezone=True), index=True, nullable=True)
+    sent_at = Column(DateTime(timezone=True), nullable=True)
+    recipients = Column(Integer, default=0)
+    delivered = Column(Integer, default=0)
+    failed = Column(Integer, default=0)
+    created_by = Column(String(160), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class AutomationCampaignSend(Base):
+    """Per-recipient delivery ledger (the unique key blocks double sends)."""
+
+    __tablename__ = "automation_campaign_sends"
+    __table_args__ = (UniqueConstraint("campaign_id", "email_norm", name="uq_campaign_send_email"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    campaign_id = Column(
+        Integer, ForeignKey("automation_campaigns.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=True)
+    name = Column(String(140), default="")
+    email = Column(String(160), default="")
+    email_norm = Column(String(160), index=True, nullable=False)
+    status = Column(String(20), default="sent")  # sent | test_mode | failed | skipped
+    detail = Column(String(300), default="")
+    sent_at = Column(DateTime(timezone=True), default=_now)
+
+
+class PlatformAlertSetting(Base):
+    """Data-receipt triggers: which arrivals email the Super Admin automatically."""
+
+    __tablename__ = "platform_alert_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event = Column(String(40), unique=True, index=True, nullable=False)  # new_enquiry | new_admission | new_client
+    is_enabled = Column(Boolean, default=True)
+    to_emails = Column(String(400), default="")  # comma separated; blank = platform admins
+    subject = Column(String(200), default="")
+    body = Column(Text, default="")
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PlatformSigningKey(Base):
+    """Rotatable platform signing keys (envelope-encrypted at rest).
+
+    `secret_enc` is a Fernet token produced with the master key (KEK) that lives
+    *outside* the database (env `MASTER_KEY` or `backend/.secrets/master.key`), so
+    a database leak alone never exposes a key that can mint access tokens.
+
+    status:  active (newest signs) · grace (still verifies, then retires) · retired
+    """
+
+    __tablename__ = "platform_signing_keys"
+
+    id = Column(Integer, primary_key=True, index=True)
+    key_id = Column(String(16), unique=True, index=True, nullable=False)
+    purpose = Column(String(30), default="token_signing", index=True)
+    secret_enc = Column(Text, nullable=False)
+    fingerprint = Column(String(24), default="")  # sha256 prefix, safe to display
+    status = Column(String(12), default="active", index=True)
+    note = Column(String(240), default="")
+    created_by = Column(String(160), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+    activated_at = Column(DateTime(timezone=True), default=_now)
+    retire_at = Column(DateTime(timezone=True), nullable=True)
+    retired_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class PlatformSetting(Base):
+    """Small key/value store for platform state that must survive deploys."""
+
+    __tablename__ = "platform_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    key = Column(String(80), unique=True, index=True, nullable=False)
+    value_json = Column(Text, default="{}")
+    updated_by = Column(String(160), default="")
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+# ── Billing / Subscription POS ──────────────────────────────────────────────
+# Money is stored in integer minor units (paise) so totals never drift the way
+# floats do. Dates are ISO `YYYY-MM-DD` strings so a renewal date means the same
+# calendar day in SQLite and Postgres, with no timezone shifting.
+
+class BillingPlan(Base):
+    """Sellable subscription plan — platform catalogue, not tenant data."""
+
+    __tablename__ = "billing_plans"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(40), unique=True, index=True, nullable=False)
+    name = Column(String(120), nullable=False)
+    description = Column(Text, default="")
+    price_minor = Column(Integer, default=0)
+    currency = Column(String(8), default="INR")
+    billing_cycle = Column(String(20), default="monthly")  # monthly | quarterly | half_yearly | yearly
+    features_json = Column(Text, default="[]")
+    # Entitlements (see app/core/plans.py): quotas + feature flags this plan grants.
+    limits_json = Column(Text, default="{}")
+    # Module entitlements this plan unlocks, per business category:
+    #   {"all": ["overview", "website"], "by_category": {"school": ["fees", ...]}}
+    # Empty → the category's built-in modules apply (see plans.resolve_plan_modules).
+    modules_json = Column(Text, default="{}")
+    # "Custom / Let's talk" plan: price is a quote, not a number.
+    custom_price = Column(Boolean, default=False)
+    is_active = Column(Boolean, default=True)
+    is_public = Column(Boolean, default=True)
+    # "Most popular" badge is data, not a hardcoded array index on the pricing grid.
+    is_featured = Column(Boolean, default=False)
+    sort_order = Column(Integer, default=100)
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class ClientSubscription(Base):
+    """The live subscription for one client (tenant). One row per school."""
+
+    __tablename__ = "client_subscriptions"
+    __table_args__ = (UniqueConstraint("school_id", name="uq_client_subscription_school"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    plan_id = Column(Integer, ForeignKey("billing_plans.id", ondelete="SET NULL"), nullable=True)
+    plan_name = Column(String(120), default="")  # snapshot, survives plan renames
+    status = Column(String(20), default="active", index=True)  # active | trial | past_due | cancelled | paused
+    billing_cycle = Column(String(20), default="monthly")
+    price_minor = Column(Integer, default=0)  # negotiated/override price
+    currency = Column(String(8), default="INR")
+    discount_percent = Column(Integer, default=0)
+    seats = Column(Integer, default=1)
+    started_on = Column(String(10), default="")
+    renews_on = Column(String(10), default="", index=True)
+    trial_ends_on = Column(String(10), default="")
+    auto_renew = Column(Boolean, default=True)
+    notes = Column(Text, default="")
+    cancelled_at = Column(String(10), default="")
+    # Per-client negotiated overrides on top of the plan's limits_json.
+    limits_json = Column(Text, default="{}")
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PlanUsage(Base):
+    """Metered plan usage — one row per (tenant, month, meter).
+
+    `kind` is either `theme:<theme_key>` (distinct themes edited this month, so
+    a 5-theme plan counts themes and not saves) or `ai_build` (generation count).
+    """
+
+    __tablename__ = "plan_usage"
+    __table_args__ = (
+        UniqueConstraint("school_id", "period", "kind", name="uq_plan_usage_meter"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    period = Column(String(7), default="", index=True)  # YYYY-MM
+    kind = Column(String(80), default="", index=True)
+    count = Column(Integer, default=1)
+    created_at = Column(DateTime(timezone=True), default=_now)
+
+
+class ClientService(Base):
+    """Add-on billed alongside the plan (extra domain, SMS pack, SEO, AMC …)."""
+
+    __tablename__ = "client_services"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    name = Column(String(140), nullable=False)
+    description = Column(Text, default="")
+    amount_minor = Column(Integer, default=0)
+    currency = Column(String(8), default="INR")
+    cycle = Column(String(20), default="monthly")  # monthly | quarterly | half_yearly | yearly | one_time
+    quantity = Column(Integer, default=1)
+    is_active = Column(Boolean, default=True)
+    started_on = Column(String(10), default="")
+    renews_on = Column(String(10), default="")
+    sort_order = Column(Integer, default=100)
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class BillingDocument(Base):
+    """A quotation or an invoice — one table, `doc_type` separates the lanes.
+
+    `line_items_json` keeps the billed description at the time of issue, so a
+    later plan change never rewrites an old receipt.
+    """
+
+    __tablename__ = "billing_documents"
+
+    id = Column(Integer, primary_key=True, index=True)
+    doc_type = Column(String(16), default="invoice", index=True)  # invoice | quotation
+    number = Column(String(40), unique=True, index=True, nullable=False)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="SET NULL"), index=True, nullable=True)
+
+    client_name = Column(String(180), default="")
+    client_email = Column(String(180), default="")
+    client_phone = Column(String(40), default="")
+    client_address = Column(Text, default="")
+
+    status = Column(String(20), default="draft", index=True)  # draft|sent|partial|paid|overdue|void|accepted|declined|expired
+    issue_date = Column(String(10), default="", index=True)
+    due_date = Column(String(10), default="")
+    period_start = Column(String(10), default="")
+    period_end = Column(String(10), default="")
+    currency = Column(String(8), default="INR")
+
+    line_items_json = Column(Text, default="[]")
+    subtotal_minor = Column(Integer, default=0)
+    discount_minor = Column(Integer, default=0)
+    tax_percent = Column(Integer, default=0)  # supports 0.5% steps via x10? kept whole/×100 below
+    tax_minor = Column(Integer, default=0)
+    total_minor = Column(Integer, default=0)
+    amount_paid_minor = Column(Integer, default=0)
+
+    notes = Column(Text, default="")
+    terms = Column(Text, default="")
+    public_token = Column(String(80), unique=True, index=True, nullable=False)
+
+    sent_at = Column(DateTime(timezone=True), nullable=True)
+    paid_at = Column(DateTime(timezone=True), nullable=True)
+    converted_document_id = Column(Integer, nullable=True)
+    converted_from_id = Column(Integer, nullable=True)
+    created_by = Column(String(160), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class BillingPayment(Base):
+    """Money actually received against a document. Ledger, never edited in place."""
+
+    __tablename__ = "billing_payments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    document_id = Column(Integer, ForeignKey("billing_documents.id", ondelete="CASCADE"), index=True, nullable=False)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="SET NULL"), index=True, nullable=True)
+    amount_minor = Column(Integer, default=0)
+    currency = Column(String(8), default="INR")
+    method = Column(String(24), default="upi")  # upi | bank | cash | card | cheque | other
+    reference = Column(String(120), default="")
+    paid_on = Column(String(10), default="")
+    note = Column(Text, default="")
+    recorded_by = Column(String(160), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+

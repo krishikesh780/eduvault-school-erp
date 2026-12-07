@@ -9,13 +9,21 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.v1 import (
     academics,
+    access,
     admissions,
     auth,
     automation,
+    automation_admin,
+    billing,
+    campaigns,
+    catalog,
+    entitlements,
     features,
     materials,
     media,
     notices,
+    panels,
+    platform_security,
     school_team,
     students,
     website,
@@ -34,18 +42,48 @@ mimetypes.add_type("image/avif", ".avif")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    # Guarantee a strong, rotatable signing key exists before the first login.
+    # Never fatal: the Security page reports anything that could not be set up.
+    try:
+        from app.core.secrets_store import ensure_bootstrap
+
+        ensure_bootstrap()
+    except Exception:  # noqa: BLE001
+        pass
+    # Scheduled automation and lead drips actually fire from here; without the
+    # loop a saved schedule would only ever run via the manual "Run now" button.
+    try:
+        from app.core.jobs import start_scheduler
+
+        start_scheduler()
+    except Exception:  # noqa: BLE001 - a scheduler hiccup must not block boot
+        pass
     yield
 
 
 app = FastAPI(title=cfg.APP_NAME, lifespan=lifespan)
 
-_cors_origins = {
-    "http://localhost:5176",
-    "http://127.0.0.1:5176",
-    "http://localhost:8020",
-    "http://127.0.0.1:8020",
-    cfg.PUBLIC_APP_URL.rstrip("/"),
-}
+_is_prod = str(getattr(cfg, "ENVIRONMENT", "development")).lower() == "production"
+_public_origin = (cfg.PUBLIC_APP_URL or "").rstrip("/")
+_cors_origins = {_public_origin} if _public_origin else set()
+# Dev-only origins. Shipping these to production would let a page served from
+# the operator's own localhost call the API with credentials, so they are gated
+# on the environment flag the Cloud Run deploy already sets.
+if not _is_prod:
+    _cors_origins |= {
+        "http://localhost:5176",
+        "http://127.0.0.1:5176",
+        "http://localhost:8020",
+        "http://127.0.0.1:8020",
+    }
+else:
+    # `PUBLIC_APP_URL` still carries the dev default when the deploy forgets to
+    # override it; never let that become a production allow-list entry.
+    _cors_origins = {
+        o
+        for o in _cors_origins
+        if "localhost" not in o and "127.0.0.1" not in o and "0.0.0.0" not in o
+    }
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o for o in _cors_origins if o],
@@ -129,9 +167,17 @@ app.include_router(notices.router, prefix="/api/v1")
 app.include_router(media.router, prefix="/api/v1")
 app.include_router(website.router, prefix="/api/v1")
 app.include_router(automation.router, prefix="/api/v1")
+app.include_router(automation_admin.router, prefix="/api/v1")
+app.include_router(campaigns.router, prefix="/api/v1")
+app.include_router(billing.router, prefix="/api/v1")
 app.include_router(school_team.router, prefix="/api/v1")
 app.include_router(materials.router, prefix="/api/v1")
 app.include_router(features.router, prefix="/api/v1")
+app.include_router(catalog.router, prefix="/api/v1")
+app.include_router(panels.router, prefix="/api/v1")
+app.include_router(access.router, prefix="/api/v1")
+app.include_router(entitlements.router, prefix="/api/v1")
+app.include_router(platform_security.router, prefix="/api/v1")
 
 
 @app.get("/health")
@@ -201,6 +247,12 @@ if STATIC_DIR.exists():
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa_fallback(request: Request, full_path: str):
+        # Unknown API paths must fail as JSON 404 — returning the SPA shell makes
+        # a typo'd endpoint look like a working 200 and hides real breakage.
+        if full_path == "api" or full_path.startswith("api/"):
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
         candidate = STATIC_DIR / full_path
         if full_path and candidate.is_file():
             # Bundled images (theme previews, stock photography) are immutable

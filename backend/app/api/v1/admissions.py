@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import List, Optional
 
 from app.api.v1.features import require_feature
-from app.core.auth import get_current_school
+from app.core.auth import get_current_school, require_school_perm_school
 from app.db.database import get_db
 from app.models.models import AdmissionApplication, FeeConfiguration, FeePayment, School, SchoolWebsite, Student
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -469,7 +469,7 @@ def export_admissions_csv(
 def submit_official_admission_form(
     body: OfficialAdmissionFormIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_students")),
 ):
     return _save_official_form(body, db, current)
 
@@ -479,7 +479,7 @@ def update_official_admission_form(
     app_id: int,
     body: OfficialAdmissionFormIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_students")),
 ):
     return _save_official_form(body, db, current, force_app_id=app_id)
 
@@ -488,7 +488,7 @@ def update_official_admission_form(
 def bulk_delete_admissions(
     body: BulkDeleteIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_students")),
 ):
     if not body.ids:
         return {"deleted_count": 0}
@@ -598,7 +598,7 @@ def get_admission_detail(
 def create_walkin_admission(
     body: AdmissionCreateIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_students")),
 ):
     if not body.student_name.strip() or not body.parent_name.strip() or not body.phone.strip():
         raise HTTPException(status_code=400, detail="Student name, parent name, and phone are required.")
@@ -631,7 +631,7 @@ def update_admission(
     app_id: int,
     body: AdmissionUpdateIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_students")),
 ):
     row = (
         db.query(AdmissionApplication)
@@ -658,7 +658,7 @@ def enroll_applicant_as_student(
     app_id: int,
     body: EnrollIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_students")),
 ):
     row = (
         db.query(AdmissionApplication)
@@ -706,7 +706,7 @@ def delete_admission(
     app_id: int,
     delete_student: bool = Query(False),
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_students")),
 ):
     row = (
         db.query(AdmissionApplication)

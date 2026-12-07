@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import logging
 import secrets
-import smtplib
 from datetime import datetime, timezone
-from email.mime.text import MIMEText
 from typing import Optional
 
 from app.core import firebase_auth as fb
@@ -17,6 +15,7 @@ from app.core.auth import (
     full_admin_perms,
     get_current_actor,
     hash_password,
+    legacy_perms_view,
     parse_permissions,
     parse_school_permissions,
     revoke_all_sessions,
@@ -26,6 +25,8 @@ from app.core.auth import (
     verify_password,
 )
 from app.core.config import get_settings
+from app.core.mailer import is_configured
+from app.core.mailer import send_email as send_mail
 from app.core.rate_limit import check_rate_limit, reset_rate_limit
 from app.db.auth_seed import LEGACY_ROLE_MAP, assign_role_slug, safe_legacy_uid
 from app.db.database import get_db
@@ -174,7 +175,7 @@ def _payload_from_actor(actor: dict, db=None) -> dict:
         payload = _staff_out(actor["staff"], actor["school"])
     else:
         payload = _school_out(actor["school"])
-    payload["permissions"] = actor.get("permissions") or {}
+    payload["permissions"] = legacy_perms_view(actor)
     payload["permission_codes"] = sorted(actor.get("perms") or [])
     payload["roles"] = actor.get("roles") or []
     school = actor.get("school")
@@ -267,11 +268,17 @@ def _link_legacy(db: Session, email: str, target, kind: str, password: str) -> A
         db.flush()
     else:
         user.school_id = user.school_id or school_id
-        user.staff_member_id = user.staff_member_id or staff_id
-        user.team_member_id = user.team_member_id or team_id
+        # A re-created member reuses the same email row, so the link must follow
+        # the *new* id instead of keeping a dangling pointer to the deleted one.
+        if staff_id is not None:
+            user.staff_member_id = staff_id
+        if team_id is not None:
+            user.team_member_id = team_id
 
     if fb.is_configured() and (not user.firebase_uid or user.firebase_uid.startswith("legacy:")):
-        uid = fb.get_user_by_email(email) or fb.create_user(email, password)
+        # get_user_by_email() returns a dict, create_user() returns a uid string.
+        existing = fb.get_user_by_email(email)
+        uid = (existing or {}).get("uid") or fb.create_user(email, password)
         if uid:
             user.firebase_uid = uid
     db.commit()
@@ -587,28 +594,19 @@ def reset_password(body: ResetPasswordIn, request: Request, db: Session = Depend
 
 
 def _send_reset_email(email: str, link: str) -> bool:
-    cfg = get_settings()
-    if not (cfg.SMTP_HOST and cfg.SMTP_USER and cfg.SMTP_PASS):
+    if not is_configured():
         log.info("SMTP not configured; password reset link generated for %s", email)
         return False
-    try:
-        msg = MIMEText(
-            f"Reset your EduVault password using this link:\n\n{link}\n\n"
-            "If you did not request this, you can ignore this email.",
-            "plain",
-            "utf-8",
-        )
-        msg["Subject"] = "Reset your EduVault password"
-        msg["From"] = cfg.SMTP_FROM or cfg.SMTP_USER
-        msg["To"] = email
-        with smtplib.SMTP(cfg.SMTP_HOST, cfg.SMTP_PORT, timeout=15) as server:
-            server.starttls()
-            server.login(cfg.SMTP_USER, cfg.SMTP_PASS)
-            server.send_message(msg)
-        return True
-    except Exception as exc:  # pragma: no cover
-        log.warning("password reset email failed for %s: %s", email, exc)
-        return False
+    ok, detail = send_mail(
+        email,
+        "Reset your EduVault password",
+        f"Reset your EduVault password using this link:\n\n{link}\n\n"
+        "If you did not request this, you can ignore this email.",
+        from_name="EduVault",
+    )
+    if not ok:
+        log.warning("password reset email failed for %s: %s", email, detail)
+    return ok
 
 
 @router.post("/register")
@@ -659,6 +657,26 @@ def register_school(body: RegisterSchoolIn, request: Request, db: Session = Depe
     _, ip = _client_meta(request)
     write_audit(db, "auth.register.school", actor_user_id=user.id, school_id=school.id,
                 target=email, ip=ip, meta={"school": school.school_name})
+
+    # Data-receipt alert: the platform hears about every new client signup.
+    import threading
+
+    from app.core.jobs import send_platform_alert
+
+    threading.Thread(
+        target=send_platform_alert,
+        args=(
+            "new_client",
+            {
+                "name": school.principal_name or school.school_name,
+                "brand": school.school_name,
+                "phone": school.phone or "",
+                "summary": f"New client signup from {school.city or 'unknown city'} ({school.board}).",
+            },
+        ),
+        daemon=True,
+        name="platform-alert-signup",
+    ).start()
     return {**tokens, "school": _payload_from_actor(build_actor(db, user), db)}
 
 

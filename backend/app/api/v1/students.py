@@ -6,7 +6,7 @@ import math
 from typing import Optional
 
 from app.api.v1.features import require_feature
-from app.core.auth import get_current_school
+from app.core.auth import get_current_school, require_school_perm_school
 from app.db.database import get_db
 from app.models.models import School, Student
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -105,7 +105,7 @@ def list_students(
 def create_student(
     body: StudentIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_students")),
 ):
     if not body.student_name.strip() or not body.class_name.strip():
         raise HTTPException(status_code=400, detail="Student name and class are required.")
@@ -139,7 +139,7 @@ def update_student(
     student_id: int,
     body: StudentIn,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_students")),
 ):
     s = db.query(Student).filter(Student.id == student_id, Student.school_id == current.id).first()
     if not s:
@@ -166,7 +166,7 @@ def update_student(
 def delete_student(
     student_id: int,
     db: Session = Depends(get_db),
-    current: School = Depends(get_current_school),
+    current: School = Depends(require_school_perm_school("manage_students")),
 ):
     s = db.query(Student).filter(Student.id == student_id, Student.school_id == current.id).first()
     if not s:

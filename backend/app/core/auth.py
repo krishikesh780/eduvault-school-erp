@@ -31,6 +31,11 @@ ALL_ADMIN_PERMS = (
     "manage_leads",
     "manage_team",
     "manage_db",
+    "manage_automation",
+    "manage_billing",
+    "manage_themes",
+    "manage_ai_studio",
+    "manage_security",
 )
 
 ROLE_PERM_PRESETS = {
@@ -41,6 +46,11 @@ ROLE_PERM_PRESETS = {
         "manage_leads": True,
         "manage_team": False,
         "manage_db": False,
+        "manage_automation": True,
+        "manage_billing": True,
+        "manage_themes": True,
+        "manage_ai_studio": True,
+        "manage_security": False,
     },
     "editor": {
         "manage_saas_website": True,
@@ -49,6 +59,11 @@ ROLE_PERM_PRESETS = {
         "manage_leads": True,
         "manage_team": False,
         "manage_db": False,
+        "manage_automation": False,
+        "manage_billing": False,
+        "manage_themes": True,
+        "manage_ai_studio": True,
+        "manage_security": False,
     },
     "support": {
         "manage_saas_website": False,
@@ -57,6 +72,11 @@ ROLE_PERM_PRESETS = {
         "manage_leads": True,
         "manage_team": False,
         "manage_db": False,
+        "manage_automation": False,
+        "manage_billing": False,
+        "manage_themes": False,
+        "manage_ai_studio": False,
+        "manage_security": False,
     },
     "viewer": {
         "manage_saas_website": False,
@@ -65,6 +85,11 @@ ROLE_PERM_PRESETS = {
         "manage_leads": False,
         "manage_team": False,
         "manage_db": False,
+        "manage_automation": False,
+        "manage_billing": False,
+        "manage_themes": False,
+        "manage_ai_studio": False,
+        "manage_security": False,
     },
 }
 
@@ -210,7 +235,6 @@ def create_access_token(
     school_id: Optional[int] = None,
     perms_version: Optional[int] = None,
 ) -> str:
-    cfg = get_settings()
     payload = {
         "sub": user_id,
         "role": role,
@@ -221,16 +245,34 @@ def create_access_token(
         # v2 token: sub = auth_users.id (identity), authorization resolved per request.
         payload.update({"v": 2, "uid": uid or "", "school_id": school_id, "pv": int(perms_version)})
     raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
-    sig = hmac.new(cfg.SECRET_KEY.encode(), raw.encode(), hashlib.sha256).hexdigest()
+    sig = hmac.new(_signing_secret(), raw.encode(), hashlib.sha256).hexdigest()
     return f"{raw}.{sig}"
 
 
+def _signing_secret() -> bytes:
+    """Active platform key (database-backed, rotatable) — never a code constant."""
+    from app.core.secrets_store import active_secret
+
+    return active_secret("token_signing").encode()
+
+
+def _verification_secrets() -> list:
+    """Every key that may still verify a token (active + grace + legacy .env)."""
+    from app.core.secrets_store import verification_secrets
+
+    return [s.encode() for s in verification_secrets("token_signing")]
+
+
 def decode_access_token(token: str) -> Optional[dict]:
-    cfg = get_settings()
     try:
         raw, sig = token.split(".", 1)
-        expected = hmac.new(cfg.SECRET_KEY.encode(), raw.encode(), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(sig, expected):
+        valid = False
+        for secret in _verification_secrets():
+            expected = hmac.new(secret, raw.encode(), hashlib.sha256).hexdigest()
+            if hmac.compare_digest(sig, expected):
+                valid = True
+                break
+        if not valid:
             return None
         padded = raw + "=" * (-len(raw) % 4)
         payload = json.loads(base64.urlsafe_b64decode(padded.encode()).decode())
@@ -319,13 +361,18 @@ LEGACY_PERM_TO_CODES = {
     "manage_diary": ("diary.read", "diary.write"),
     "manage_attendance": ("attendance.read", "attendance.write"),
     "manage_staff": ("staff.read", "staff.write"),
-    "manage_website": ("website.read", "website.request"),
+    "manage_website": ("website.read", "website.request", "website.reviews"),
     "manage_saas_website": ("platform.websites.manage",),
     "manage_schools": ("platform.tenants.manage",),
     "manage_domains": ("platform.domains.manage",),
     "manage_leads": ("platform.leads.manage",),
     "manage_team": ("platform.team.manage",),
     "manage_db": ("platform.db.manage",),
+    "manage_automation": ("platform.automation.manage",),
+    "manage_billing": ("platform.billing.manage",),
+    "manage_themes": ("platform.themes.manage",),
+    "manage_ai_studio": ("platform.ai_studio.manage",),
+    "manage_security": ("platform.security.manage",),
 }
 
 
@@ -335,6 +382,25 @@ def codes_from_legacy(perms: dict) -> set[str]:
         if enabled:
             codes.update(LEGACY_PERM_TO_CODES.get(key, ()))
     return codes
+
+
+def legacy_perms_view(actor: dict) -> dict:
+    """One view of "what may this actor do", shared by API guards and nav menus.
+
+    A legacy key saved as `False` is an explicit revocation and wins. Otherwise
+    the key is True when either the saved flag or a granted permission code says
+    so — so a custom role that grants `students.write` also lights up the
+    Students menu instead of leaving the sidebar empty.
+    """
+    legacy = dict(actor.get("permissions") or {})
+    codes = set(actor.get("perms") or ())
+    bound = bool(actor.get("role_bound"))
+    for key, required in LEGACY_PERM_TO_CODES.items():
+        if key in legacy and legacy[key] is False and not bound:
+            continue
+        if set(required) & codes:
+            legacy[key] = True
+    return legacy
 
 
 def role_slugs(db: Session, user_id: int) -> list[str]:
@@ -361,10 +427,38 @@ def actor_permission_codes(db: Session, user: AuthUser, legacy_perms: dict) -> s
     return codes_from_legacy(legacy_perms) | permission_codes(db, user.id)
 
 
+def role_permission_codes(db: Session, role_id: Optional[int]) -> set[str]:
+    """Permission codes attached directly to one role (a member's `role_id`)."""
+    if not role_id:
+        return set()
+    rows = db.query(RolePermission.permission_code).filter(RolePermission.role_id == role_id).all()
+    return {r[0] for r in rows}
+
+
 # ── Actor resolution ───────────────────────────────────────────────────────
 def _actor_from_auth_user(db: Session, user: AuthUser) -> dict:
+    if not user.team_member_id and not user.staff_member_id and not user.school_id and user.email:
+        # Deleting a team member nulls the FK on its auth row, so a re-invite with
+        # the same email would otherwise fall through to 401. Re-adopt the live row.
+        adopted = (
+            db.query(AdminTeamMember)
+            .filter(AdminTeamMember.email == (user.email or "").lower())
+            .first()
+        )
+        if adopted and adopted.is_active:
+            user.team_member_id = adopted.id
     if user.team_member_id:
         member = db.query(AdminTeamMember).filter(AdminTeamMember.id == user.team_member_id).first()
+        if not member and user.email:
+            # Deleted member left a dangling id on the auth row; a re-invite
+            # reuses the same email, so heal the link instead of returning 401.
+            member = (
+                db.query(AdminTeamMember)
+                .filter(AdminTeamMember.email == (user.email or "").lower())
+                .first()
+            )
+            if member:
+                user.team_member_id = member.id
         if member and member.is_active:
             perms = parse_permissions(member.permissions_json, member.role_label)
             actor = {
@@ -375,8 +469,11 @@ def _actor_from_auth_user(db: Session, user: AuthUser) -> dict:
                 "permissions": perms,
             }
             actor["user"] = user
-            actor["perms"] = actor_permission_codes(db, user, perms)
+            actor["perms"] = actor_permission_codes(db, user, perms) | role_permission_codes(
+                db, getattr(member, "role_id", None)
+            )
             actor["roles"] = role_slugs(db, user.id)
+            actor["role_bound"] = bool(getattr(member, "role_id", None))
             return actor
 
     if user.staff_member_id:
@@ -443,8 +540,9 @@ def get_current_actor(
             "member": member,
             "school": None,
             "permissions": perms,
-            "perms": codes_from_legacy(perms),
+            "perms": codes_from_legacy(perms) | role_permission_codes(db, getattr(member, "role_id", None)),
             "roles": [],
+            "role_bound": bool(getattr(member, "role_id", None)),
             "user": None,
         }
     if kind == "staff":
@@ -560,6 +658,60 @@ def require_school_perm_school(perm: str):
     return _dep
 
 
+def require_school_codes_school(*codes: str):
+    """Same as require_school_perm_school, but any one of `codes` is enough.
+
+    Lets `fees.collect` go to a cashier without also handing them the whole
+    `manage_fees` bundle (read + write + delete).
+    """
+    def _dep(actor: dict = Depends(get_school_actor)) -> School:
+        ensure_school_approved(actor.get("school"))
+        if actor["kind"] == "school":
+            return actor["school"]
+        perms = set(actor.get("perms") or ())
+        legacy = actor.get("permissions") or {}
+        for code in codes:
+            if code in perms:
+                return actor["school"]
+            if any(legacy.get(key) for key, mapped in LEGACY_PERM_TO_CODES.items() if code in mapped):
+                return actor["school"]
+        raise HTTPException(status_code=403, detail=f"Permission '{codes[0]}' required.")
+
+    return _dep
+
+
+def require_admin_any(*perms: str):
+    """Platform gate that accepts any one of several legacy preset keys.
+
+    A page often reads data owned by another module (AI Studio needs the client
+    list owned by Schools); requiring both would lock out roles that
+    legitimately hold only one of them.
+    """
+
+    def _dep(actor: dict = Depends(require_super_admin)) -> dict:
+        if actor["kind"] == "school" and actor["school"].role == "super_admin":
+            return actor
+        legacy = actor.get("permissions") or {}
+        role_bound = bool(actor.get("role_bound"))
+        actor_codes = actor.get("perms") or set()
+        for perm in perms:
+            # An explicit False saved in the Users pane is a revocation: that
+            # perm — and the codes it maps to — simply stop counting here.
+            if perm in legacy and not legacy[perm] and not role_bound:
+                continue
+            if legacy.get(perm):
+                return actor
+            if role_bound or perm not in legacy:
+                if set(LEGACY_PERM_TO_CODES.get(perm, ())) & actor_codes:
+                    return actor
+        raise HTTPException(
+            status_code=403,
+            detail="Permission required: " + " or ".join(f"'{p}'" for p in perms),
+        )
+
+    return _dep
+
+
 def require_super_admin(actor: dict = Depends(get_current_actor)) -> dict:
     if actor["kind"] == "school" and actor["school"] and actor["school"].role == "super_admin":
         return actor
@@ -569,10 +721,24 @@ def require_super_admin(actor: dict = Depends(get_current_actor)) -> dict:
 
 
 def require_admin_perm(perm: str):
+    """Platform gate. Accepts a legacy preset key (`manage_schools`) *or* the
+    equivalent permission code (`platform.tenants.manage`), so RBAC roles and
+    legacy presets both work while call sites stay untouched."""
+
     def _dep(actor: dict = Depends(require_super_admin)) -> dict:
         if actor["kind"] == "school" and actor["school"].role == "super_admin":
             return actor
-        if actor["permissions"].get(perm):
+        legacy = actor.get("permissions") or {}
+        # An explicit False saved in the Users pane is a revocation and must win
+        # over whatever the role label would otherwise grant — unless an RBAC
+        # role was deliberately bound to this member, in which case the role's
+        # own codes are the stronger, more recent signal.
+        if perm in legacy and not legacy[perm] and not actor.get("role_bound"):
+            raise HTTPException(status_code=403, detail=f"Permission '{perm}' required.")
+        if legacy.get(perm):
+            return actor
+        required = set(LEGACY_PERM_TO_CODES.get(perm, ()))
+        if required and required & (actor.get("perms") or set()):
             return actor
         raise HTTPException(status_code=403, detail=f"Permission '{perm}' required.")
 
@@ -588,6 +754,17 @@ def require_permission(code: str):
         raise HTTPException(status_code=403, detail=f"Permission '{code}' required.")
 
     return _dep
+
+
+def require_website_reviews(actor: dict = Depends(get_current_actor)) -> dict:
+    """Tenant account owner is always allowed; staff need `website.reviews`."""
+    if actor.get("kind") == "school":
+        ensure_school_approved(actor.get("school"))
+        return actor
+    if "website.reviews" in (actor.get("perms") or set()):
+        ensure_school_approved(actor.get("school"))
+        return actor
+    raise HTTPException(status_code=403, detail="Permission 'website.reviews' required.")
 
 
 def build_actor(db: Session, user: AuthUser) -> dict:

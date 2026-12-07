@@ -167,24 +167,45 @@ class ModuleAssignIn(BaseModel):
 
 class ModuleAssignAllIn(BaseModel):
     enabled_keys: List[str] = []
+    # Optional category scope: only clients of this industry are updated, and
+    # only these keys are touched (so a gym's modules are never overwritten).
+    category: Optional[str] = None
+    scope_keys: List[str] = []
 
 
 def seed_feature_modules(db: Session) -> None:
-    """Ensure every built-in client module exists in the registry."""
-    existing = {m.module_key for m in db.query(FeatureModule).all()}
+    """Ensure every built-in client module exists, and heal stale seed metadata.
+
+    Insert is additive (`is_active` / `default_enabled` / `sort_order` / `config_json`
+    stay as configured). The metadata pass only fills *empty or placeholder* values,
+    so a Super Admin's own label/icon/description edits are never overwritten — but
+    rows created by an older seed stop rendering as a generic "LayoutGrid" tile.
+    """
+    existing = {m.module_key: m for m in db.query(FeatureModule).all()}
     changed = False
     for row in DEFAULT_MODULES:
-        if row["module_key"] in existing:
-            continue
-        db.add(
-            FeatureModule(
-                **{
-                    **row,
-                    "default_enabled": row["module_key"] in MINIMUM_MODULE_KEYS,
-                }
+        current = existing.get(row["module_key"])
+        if current is None:
+            db.add(
+                FeatureModule(
+                    **{
+                        **row,
+                        "default_enabled": row["module_key"] in MINIMUM_MODULE_KEYS,
+                    }
+                )
             )
-        )
-        changed = True
+            changed = True
+            continue
+        for field in ("description", "icon", "group_label", "path", "permission"):
+            stored = (getattr(current, field) or "").strip()
+            wanted = str(row.get(field) or "").strip()
+            if not wanted or stored == wanted:
+                continue
+            # Placeholders from older seeds: nothing usable, or the generic icon.
+            if stored and not (field == "icon" and stored == "LayoutGrid"):
+                continue
+            setattr(current, field, wanted)
+            changed = True
     if changed:
         db.commit()
 
@@ -229,12 +250,37 @@ def _school_feature_map(db: Session, school_id: int) -> Dict[str, bool]:
     return {r.module_key: bool(r.is_enabled) for r in rows}
 
 
-def module_enabled_for_school(db: Session, school: School, module_key: str) -> bool:
+def _plan_module_keys(db: Session, school: School):
+    """Module keys the client's plan includes, or None when no plan is assigned.
+
+    `None` = the plan system does not constrain this tenant (keeps pre-billing
+    clients working); a set = hard entitlement the sidebar and API enforce.
+    """
+    try:
+        from app.core import plans as P
+
+        keys, meta = P.resolve_plan_modules(db, school.id, (school.business_category or "school"))
+        return set(keys) if meta.get("assigned") else None
+    except Exception:  # noqa: BLE001 - never let billing break the app
+        return None
+
+
+# Public alias: callers computing many module flags resolve the plan once.
+plan_module_keys = _plan_module_keys
+
+
+def module_enabled_for_school(db: Session, school: School, module_key: str, plan_keys=None) -> bool:
     """Single source of truth: global kill-switch + tenant approval + per-school override + default."""
     if not school or getattr(school, "role", "") == "super_admin":
         return True
     # Unapproved tenants (self-registered, pending/rejected/suspended) get nothing.
     if not school_is_approved(school):
+        return False
+    # Plan entitlement: a module the plan does not include is off, no matter the
+    # per-school toggle (the toggle can only narrow, never widen the plan).
+    if plan_keys is None:
+        plan_keys = _plan_module_keys(db, school)
+    if plan_keys is not None and module_key not in plan_keys:
         return False
     module = db.query(FeatureModule).filter(FeatureModule.module_key == module_key).first()
     if not module or not module.is_active:
@@ -283,6 +329,7 @@ def my_feature_modules(
     if not school_is_approved(school):
         return {"modules": [], "status": tenant_status(school)}
     overrides = _school_feature_map(db, school.id)
+    plan_keys = _plan_module_keys(db, school)
     perms = actor.get("permissions") or {}
     is_owner = actor["kind"] == "school"
 
@@ -296,6 +343,8 @@ def my_feature_modules(
     for m in modules:
         enabled = overrides.get(m.module_key, bool(m.default_enabled))
         if not enabled:
+            continue
+        if plan_keys is not None and m.module_key not in plan_keys:
             continue
         if m.permission and not is_owner and not perms.get(m.permission):
             continue
@@ -570,14 +619,23 @@ def admin_apply_features_to_all(
     all_modules = db.query(FeatureModule).all()
     valid = {m.module_key for m in all_modules if m.is_active}
     enabled = {k for k in (body.enabled_keys or []) if k in valid}
+    scope_keys = {k for k in (body.scope_keys or []) if k in valid}
+    category = (body.category or "").strip().lower()
 
     schools = db.query(School).filter(School.role != "super_admin").all()
+    if category:
+        schools = [s for s in schools if (s.business_category or "school").strip().lower() == category]
     for school in schools:
         existing = {
             r.module_key: r
             for r in db.query(SchoolFeature).filter(SchoolFeature.school_id == school.id).all()
         }
         for m in all_modules:
+            if m.module_key not in valid:
+                continue
+            # Category-scoped bulk apply never touches modules outside that vertical.
+            if scope_keys and m.module_key not in scope_keys:
+                continue
             row = existing.get(m.module_key)
             if row:
                 row.is_enabled = m.module_key in enabled

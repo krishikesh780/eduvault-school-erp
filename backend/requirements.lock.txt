@@ -57,6 +57,9 @@ argon2-cffi==25.1.0
 argon2-cffi-bindings==26.2.0
 cffi==2.0.0
 pycparser==3.0
+# Fernet envelope encryption for platform signing keys (`app/core/secrets_store.py`).
+# Imported lazily, so a missing wheel only fails at runtime — keep it pinned here.
+cryptography==46.0.5
 alembic==1.18.4
 Mako==1.3.10
 MarkupSafe==3.0.3

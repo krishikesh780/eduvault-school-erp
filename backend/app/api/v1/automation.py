@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import json
-import smtplib
 from datetime import date, datetime, timezone
-from email.mime.text import MIMEText
 from typing import List, Optional
 from urllib.parse import quote
 
 from app.api.v1.features import require_feature
-from app.core.auth import get_current_school
-from app.core.config import get_settings
+from app.core import plans as _P
+from app.core.auth import get_current_school, require_school_perm_school
+from app.core.mailer import current_settings
+from app.core.mailer import send_email as send_mail
 from app.db.database import get_db
 from app.models.models import (
     FeePayment,
@@ -144,20 +144,7 @@ def _render(template: str, school_name: str, t: dict) -> str:
 
 
 def _send_email(cfg, to_email: str, subject: str, body: str) -> tuple[bool, str]:
-    if not (cfg.SMTP_HOST and cfg.SMTP_USER and cfg.SMTP_PASS):
-        return False, "SMTP not configured - logged in test mode"
-    try:
-        msg = MIMEText(body, "plain", "utf-8")
-        msg["Subject"] = subject
-        msg["From"] = cfg.SMTP_FROM or cfg.SMTP_USER
-        msg["To"] = to_email
-        with smtplib.SMTP(cfg.SMTP_HOST, cfg.SMTP_PORT, timeout=15) as server:
-            server.starttls()
-            server.login(cfg.SMTP_USER, cfg.SMTP_PASS)
-            server.sendmail(msg["From"], [to_email], msg.as_string())
-        return True, "Email sent via SMTP"
-    except Exception as exc:
-        return False, f"SMTP failed ({exc})"
+    return send_mail(to_email, subject, body, cfg=cfg)
 
 
 def _wa_digits(phone: str, default_cc: str = "91") -> str:
@@ -189,7 +176,9 @@ def _dispatch(
     mode: str = "manual",
     schedule_id: Optional[int] = None,
 ) -> dict:
-    cfg = get_settings()
+    # Super Admin → Automation credentials win over `.env`; `current_settings()`
+    # resolves the dashboard row so a saved SMTP block actually sends mail.
+    cfg = current_settings()
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
     school_name = site.brand_name if site and site.brand_name else school.school_name
     subject = f"Fee Due Reminder - {school_name}"
@@ -319,7 +308,7 @@ def automation_overview(
     school: School = Depends(get_current_school),
     db: Session = Depends(get_db),
 ):
-    cfg = get_settings()
+    cfg = current_settings()
     row = _setting(db, school.id)
     channels = _parse_channels(row.channel_order_json)
     targets = _due_targets(db, school.id)
@@ -430,7 +419,7 @@ def automation_overview(
 @router.put("/automation/fee-reminders/settings")
 def update_reminder_settings(
     payload: ReminderSettingIn,
-    school: School = Depends(get_current_school),
+    school: School = Depends(require_school_perm_school("manage_fees")),
     db: Session = Depends(get_db),
 ):
     row = _setting(db, school.id)
@@ -442,10 +431,10 @@ def update_reminder_settings(
     return {"ok": True, "channel_order": _parse_channels(row.channel_order_json), "template": row.template}
 
 
-@router.post("/automation/fee-reminders/send")
+@router.post("/automation/fee-reminders/send", dependencies=[Depends(_P.require_entitlement("email_automation"))])
 def send_fee_reminders(
     payload: ReminderSendIn,
-    school: School = Depends(get_current_school),
+    school: School = Depends(require_school_perm_school("manage_fees")),
     db: Session = Depends(get_db),
 ):
     row = _setting(db, school.id)
@@ -554,7 +543,7 @@ class ManualLogIn(BaseModel):
 @router.post("/automation/fee-reminders/log-manual")
 def log_manual_send(
     payload: ManualLogIn,
-    school: School = Depends(get_current_school),
+    school: School = Depends(require_school_perm_school("manage_fees")),
     db: Session = Depends(get_db),
 ):
     """Record a manually sent (copy-paste) reminder so the activity log stays accurate."""
@@ -631,10 +620,10 @@ def list_schedules(
     }
 
 
-@router.post("/automation/schedules")
+@router.post("/automation/schedules", dependencies=[Depends(_P.require_entitlement("email_automation"))])
 def create_schedule(
     payload: ScheduleIn,
-    school: School = Depends(get_current_school),
+    school: School = Depends(require_school_perm_school("manage_fees")),
     db: Session = Depends(get_db),
 ):
     row = _setting(db, school.id)
@@ -656,11 +645,11 @@ def create_schedule(
     return {"ok": True, "id": s.id}
 
 
-@router.put("/automation/schedules/{schedule_id}")
+@router.put("/automation/schedules/{schedule_id}", dependencies=[Depends(_P.require_entitlement("email_automation"))])
 def update_schedule(
     schedule_id: int,
     payload: ScheduleIn,
-    school: School = Depends(get_current_school),
+    school: School = Depends(require_school_perm_school("manage_fees")),
     db: Session = Depends(get_db),
 ):
     s = (
@@ -687,7 +676,7 @@ def update_schedule(
 @router.delete("/automation/schedules/{schedule_id}")
 def delete_schedule(
     schedule_id: int,
-    school: School = Depends(get_current_school),
+    school: School = Depends(require_school_perm_school("manage_fees")),
     db: Session = Depends(get_db),
 ):
     s = (
@@ -702,10 +691,10 @@ def delete_schedule(
     return {"deleted": True}
 
 
-@router.post("/automation/schedules/{schedule_id}/run")
+@router.post("/automation/schedules/{schedule_id}/run", dependencies=[Depends(_P.require_entitlement("email_automation"))])
 def run_schedule_now(
     schedule_id: int,
-    school: School = Depends(get_current_school),
+    school: School = Depends(require_school_perm_school("manage_fees")),
     db: Session = Depends(get_db),
 ):
     s = (

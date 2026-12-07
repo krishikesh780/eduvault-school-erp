@@ -12,13 +12,44 @@ from app.core.auth import (
     require_school_perm,
 )
 from app.db.database import get_db
-from app.models.auth_models import AuthUser
+from app.models.auth_models import AuthUser, Role, RolePermission
 from app.models.models import AdminTeamMember, School, SchoolStaffMember
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["School Staff & Roles"])
+
+
+def _seat_guard(db: Session, school: School) -> None:
+    """Block a new staff login when the plan's `staff_seats` is exhausted.
+
+    Seats are an inventory limit (live count), not a per-period meter, so the
+    count is passed in rather than consumed.
+    """
+    from app.core import plans as P
+
+    used = (
+        db.query(SchoolStaffMember)
+        .filter(SchoolStaffMember.school_id == school.id, SchoolStaffMember.is_active.is_(True))
+        .count()
+    )
+    snap = P.quota_snapshot(db, school.id, "staff_seat", used)
+    if not snap["assigned"]:
+        raise HTTPException(
+            status_code=402,
+            detail={"code": "entitlement", "message": "No plan is assigned to this account. Ask the platform team to assign a plan."},
+        )
+    if not snap["allowed"]:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "code": "entitlement",
+                "message": f"Staff seat limit reached ({snap['used']}/{snap['limit']}). Upgrade the plan to add more staff.",
+                "limit": snap["limit"],
+                "used": snap["used"],
+            },
+        )
 
 
 def _detach_auth_user(db: Session, email: str) -> None:
@@ -27,6 +58,15 @@ def _detach_auth_user(db: Session, email: str) -> None:
     if user:
         user.is_active = False
         user.staff_member_id = None
+
+
+def _revive_auth_user(db: Session, email: str, staff_id: int) -> None:
+    """Re-inviting or re-activating a staff member clears the old disable flag."""
+    user = db.query(AuthUser).filter(AuthUser.email == (email or "").strip().lower()).first()
+    if not user:
+        return
+    user.is_active = True
+    user.staff_member_id = staff_id
 
 
 def _out(m: SchoolStaffMember, school: Optional[School] = None) -> dict:
@@ -149,6 +189,7 @@ def school_create_staff(
     if len(body.password or "") < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
     _ensure_email_free(db, email)
+    _seat_guard(db, school)
 
     role = _clean_role(body.role_label)
     row = SchoolStaffMember(
@@ -166,6 +207,8 @@ def school_create_staff(
     db.add(row)
     db.commit()
     db.refresh(row)
+    _revive_auth_user(db, row.email, row.id)
+    db.commit()
     return _out(row, school)
 
 
@@ -208,6 +251,9 @@ def school_update_staff(
         row.password_hash = hash_password(body.password.strip())
     db.commit()
     db.refresh(row)
+    if row.is_active:
+        _revive_auth_user(db, row.email, row.id)
+        db.commit()
     return _out(row, school)
 
 
@@ -270,6 +316,7 @@ def admin_create_school_staff(
     if len(body.password or "") < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
     _ensure_email_free(db, email)
+    _seat_guard(db, school)
 
     role = _clean_role(body.role_label)
     row = SchoolStaffMember(
@@ -287,6 +334,8 @@ def admin_create_school_staff(
     db.add(row)
     db.commit()
     db.refresh(row)
+    _revive_auth_user(db, row.email, row.id)
+    db.commit()
     return _out(row, school)
 
 
@@ -329,6 +378,9 @@ def admin_update_school_staff(
         row.password_hash = hash_password(body.password.strip())
     db.commit()
     db.refresh(row)
+    if row.is_active:
+        _revive_auth_user(db, row.email, row.id)
+        db.commit()
     school = db.query(School).filter(School.id == row.school_id).first()
     return _out(row, school)
 
@@ -462,3 +514,120 @@ def school_bulk_staff(
         "school",
     )
     return {"ok": True, "school_id": school.id, **result}
+
+
+# ── Tenant custom roles (owner edits own roles; system roles read-only) ──────
+
+class SchoolRoleIn(BaseModel):
+    slug: str
+    name: str
+    permissions: list[str] = []
+
+
+def _tenant_catalog() -> list[dict]:
+    from app.db.auth_seed import PERMISSION_CATALOG
+
+    return [
+        {"code": code, "module": module, "label": label}
+        for code, module, label in PERMISSION_CATALOG
+        if not code.startswith("platform.")
+    ]
+
+
+def _tenant_codes() -> set[str]:
+    return {row["code"] for row in _tenant_catalog()}
+
+
+def _role_codes(db: Session, role_id: int) -> list[str]:
+    return [r[0] for r in db.query(RolePermission.permission_code).filter(RolePermission.role_id == role_id).all()]
+
+
+@router.get("/school/roles")
+def list_school_roles(actor: dict = Depends(require_school_perm("manage_staff")), db: Session = Depends(get_db)):
+    school = actor["school"]
+    rows = (
+        db.query(Role)
+        .filter(Role.is_system.is_(True) | (Role.school_id == school.id))
+        .order_by(Role.is_system.desc(), Role.name)
+        .all()
+    )
+    items = [
+        {
+            "id": row.id,
+            "slug": row.slug,
+            "name": row.name,
+            "school_id": row.school_id,
+            "is_system": bool(row.is_system),
+            "permissions": _role_codes(db, row.id),
+        }
+        for row in rows
+    ]
+    return {"items": items, "catalog": _tenant_catalog()}
+
+
+@router.post("/school/roles")
+def create_school_role(
+    body: SchoolRoleIn,
+    request: Request,
+    actor: dict = Depends(require_school_perm("manage_staff")),
+    db: Session = Depends(get_db),
+):
+    school = actor["school"]
+    slug = (body.slug or "").strip().lower().replace(" ", "_")[:60]
+    name = (body.name or "").strip()[:120]
+    if len(slug) < 2 or len(name) < 2:
+        raise HTTPException(status_code=400, detail="A role needs a name and a slug.")
+    if db.query(Role).filter(Role.slug == slug, Role.school_id == school.id).first():
+        raise HTTPException(status_code=409, detail=f"Role '{slug}' already exists.")
+    allowed = _tenant_codes()
+    codes = [c for c in dict.fromkeys(body.permissions) if c in allowed]
+    role = Role(school_id=school.id, slug=slug, name=name, is_system=False)
+    db.add(role)
+    db.flush()
+    for code in codes:
+        db.add(RolePermission(role_id=role.id, permission_code=code))
+    db.commit()
+    return {"id": role.id, "slug": role.slug, "name": role.name, "permissions": codes, "is_system": False}
+
+
+@router.put("/school/roles/{role_id}")
+def update_school_role(
+    role_id: int,
+    body: SchoolRoleIn,
+    request: Request,
+    actor: dict = Depends(require_school_perm("manage_staff")),
+    db: Session = Depends(get_db),
+):
+    school = actor["school"]
+    role = db.query(Role).filter(Role.id == role_id, Role.school_id == school.id).first()
+    if not role:
+        raise HTTPException(status_code=404, detail="Role not found.")
+    if role.is_system:
+        raise HTTPException(status_code=403, detail="System roles are read-only.")
+    if body.name and body.name.strip():
+        role.name = body.name.strip()[:120]
+    allowed = _tenant_codes()
+    codes = [c for c in dict.fromkeys(body.permissions) if c in allowed]
+    db.query(RolePermission).filter(RolePermission.role_id == role.id).delete()
+    for code in codes:
+        db.add(RolePermission(role_id=role.id, permission_code=code))
+    db.commit()
+    return {"id": role.id, "slug": role.slug, "name": role.name, "permissions": codes, "is_system": False}
+
+
+@router.delete("/school/roles/{role_id}")
+def delete_school_role(
+    role_id: int,
+    actor: dict = Depends(require_school_perm("manage_staff")),
+    db: Session = Depends(get_db),
+):
+    school = actor["school"]
+    role = db.query(Role).filter(Role.id == role_id, Role.school_id == school.id).first()
+    if not role:
+        raise HTTPException(status_code=404, detail="Role not found.")
+    if role.is_system:
+        raise HTTPException(status_code=403, detail="System roles cannot be deleted.")
+    db.query(RolePermission).filter(RolePermission.role_id == role.id).delete()
+    db.delete(role)
+    db.commit()
+    return {"ok": True, "deleted": role_id}
