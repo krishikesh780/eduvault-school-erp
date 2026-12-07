@@ -3,6 +3,8 @@ backend/.env
 .env
 .env.*
 !.env.example
+# Envelope-encryption master key (never commit — see /admin/security)
+backend/.secrets/
 
 # Local database & uploads
 backend/school_erp.db
@@ -39,3 +41,26 @@ Thumbs.db
 # Local scratch/debug files
 backend/_*.py
 !backend/__init__.py
+
+# Local artefacts that must never reach a commit or an image:
+# editor backups, ad-hoc DB dumps, server stderr dumps, probe scripts, tokens.
+*.bak
+*.qabak
+*.orig
+*.rej
+backend/*.db
+backend/*.db.*
+backend/.tok
+backend/backups/
+backend/scripts/_probe*.py
+qa/_probe*.py
+
+# One-off client repair / manual scratch scripts (not application code).
+# Real tests live in backend/tests/ and are tracked.
+backend/inspect_*.py
+backend/restore_*.py
+backend/test_*.py
+*.err
+
+# Local QA scratchpad (probe scripts, captured output, findings) - never shipped.
+qa/
