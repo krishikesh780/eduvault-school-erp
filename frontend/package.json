@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite --port 5176",
     "build": "vite build",
-    "preview": "vite preview --port 5176"
+    "preview": "vite preview --port 5176",
+    "e2e:seed": "node e2e/seed/tenants.mjs --count 100",
+    "e2e:purge": "node e2e/seed/tenants.mjs --purge"
   },
   "dependencies": {
     "lucide-react": "^0.475.0",

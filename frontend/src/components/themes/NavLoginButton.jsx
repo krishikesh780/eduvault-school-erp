@@ -2,6 +2,7 @@ import { LayoutDashboard, LogIn } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { homePathFor } from '../../lib/homePath';
+import useSiteInlineEdit from './useSiteInlineEdit';
 
 /**
  * "Login" entry point shown in every public theme navbar. Opens that school's
@@ -17,12 +18,17 @@ export default function NavLoginButton({
   size = 'md',
   onClick,
   className = '',
+  controls = {},
 }) {
-  const { school, loading } = useAuth();
-  const authed = Boolean(school) && !loading;
+  const { school } = useAuth();
+  // `school` is the single source of truth (AuthContext paints it from the
+  // cached session instantly), so a signed-in admin never sees "Login".
+  const authed = Boolean(school);
   const compact = size === 'sm';
   const href = authed ? homePathFor(school) : to;
-  const label = authed ? 'Dashboard' : 'Login';
+  const fallback = authed ? 'Dashboard' : 'Login';
+  const { et } = useSiteInlineEdit({ theme_controls: controls });
+  const label = et(controls, authed ? 'btn_dashboard' : 'btn_login', fallback);
   const Icon = authed ? LayoutDashboard : LogIn;
 
   return (

@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
@@ -19,16 +19,21 @@ import AiWebsiteBuilderPage from './pages/AiWebsiteBuilderPage';
 import PreviewPage from './pages/PreviewPage';
 import AdminSaasSitePage from './pages/AdminSaasSitePage';
 import AdminSettingsPage from './pages/AdminSettingsPage';
+import AdminSecurityPage from './pages/AdminSecurityPage';
 import AdminAiStudioPage from './pages/AdminAiStudioPage';
+import AdminAutomationPage from './pages/AdminAutomationPage';
+import AdminBillingPage from './pages/AdminBillingPage';
 import AdminWebsiteThemesPage from './pages/AdminWebsiteThemesPage';
 import AdminClientsPage from './pages/AdminClientsPage';
-import AdminWebsitesPage from './pages/AdminWebsitesPage';
+import AdminClientSiteEditorPage from './pages/AdminClientSiteEditorPage';
+import StaffPage from './pages/StaffPage';
 import FeatureModulePage from './pages/FeatureModulePage';
 import PublicSchoolWebsitePage from './pages/PublicSchoolWebsitePage';
 import ThemePreviewPage from './pages/ThemePreviewPage';
 import PendingApprovalPage from './pages/PendingApprovalPage';
-import { tenantSlug, appLoginUrl } from './lib/tenantHost';
+import { tenantSlug, appLoginUrl, isCustomHost, resolveCustomHost } from './lib/tenantHost';
 import { homePathFor } from './lib/homePath';
+import { isPublicPrefix } from './lib/siteRoutes';
 import { useBrandName } from './lib/brandName';
 
 function AppLoading() {
@@ -45,6 +50,17 @@ function TenantLoginRedirect() {
     window.location.replace(appLoginUrl());
   }, []);
   return <div className="min-h-screen flex items-center justify-center text-sm text-neutral-500">Redirecting to login…</div>;
+}
+
+/**
+ * Industry-namespaced public sites: `/tax/kumar-tax`, `/gym/iron-house`,
+ * `/digital-marketing/adreach`. Any 2–3 segment URL reaches this last route, so
+ * the prefix is validated against the category catalog; anything else falls home.
+ */
+function PublicSiteRoute({ children }) {
+  const { sitePrefix } = useParams();
+  if (!isPublicPrefix(sitePrefix)) return <Navigate to="/" replace />;
+  return children;
 }
 
 function Protected({ children }) {
@@ -88,7 +104,25 @@ export default function App() {
   // live website for every path (no admin/login routes are exposed there).
   const tenant = tenantSlug();
 
-  if (tenant) {
+  // Client *custom* domain hosting: livicafe.in (any host that is not ours) is
+  // resolved server-side to a school slug, then rendered like a tenant subdomain.
+  const [customTenant, setCustomTenant] = useState('');
+  useEffect(() => {
+    if (tenant || !isCustomHost()) return;
+    let alive = true;
+    resolveCustomHost()
+      .then((slug) => {
+        if (alive && slug) setCustomTenant(slug);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [tenant]);
+
+  const hostedTenant = tenant || customTenant;
+
+  if (hostedTenant) {
     return (
       <AuthProvider>
         <Toaster position="top-right" richColors />
@@ -98,7 +132,7 @@ export default function App() {
             <Route path="/school/:slug/login" element={<TenantLoginRedirect />} />
             <Route path="/school/:slug" element={<PublicSchoolWebsitePage />} />
             <Route path="/school/:slug/:section" element={<PublicSchoolWebsitePage />} />
-            <Route path="*" element={<PublicSchoolWebsitePage slugOverride={tenant} />} />
+            <Route path="*" element={<PublicSchoolWebsitePage slugOverride={hostedTenant} />} />
           </Routes>
         </BrowserRouter>
       </AuthProvider>
@@ -111,6 +145,8 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<HomeRoute />} />
+          {/* Public preview of the main SaaS website — reachable even when signed in. */}
+          <Route path="/site" element={<LandingPage />} />
           <Route path="/login" element={<GuestOnly><LoginPage /></GuestOnly>} />
           <Route path="/school/:slug/login" element={<Navigate to="/login" replace />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
@@ -121,6 +157,7 @@ export default function App() {
           <Route path="/notices" element={<Protected><FeatureGuard moduleKey="notices"><NoticesPage /></FeatureGuard></Protected>} />
           <Route path="/inquiries" element={<Protected><FeatureGuard moduleKey="inquiries"><InquiriesPage /></FeatureGuard></Protected>} />
           <Route path="/attendance" element={<Protected><FeatureGuard moduleKey="attendance"><AttendancePage /></FeatureGuard></Protected>} />
+          <Route path="/staff" element={<Protected><StaffPage /></Protected>} />
           <Route path="/fees" element={<Protected><FeatureGuard moduleKey="fees"><FeesPage /></FeatureGuard></Protected>} />
           <Route path="/automation" element={<Protected><FeatureGuard moduleKey="automation"><AutomationPage /></FeatureGuard></Protected>} />
           <Route path="/website-setup" element={<Protected><FeatureGuard moduleKey="website"><AiWebsiteBuilderPage defaultTab="manage" /></FeatureGuard></Protected>} />
@@ -128,16 +165,23 @@ export default function App() {
           <Route path="/ai-website-builder/preview" element={<Protected><FeatureGuard moduleKey="website"><PreviewPage /></FeatureGuard></Protected>} />
           <Route path="/admin/saas-website" element={<Protected><AdminSaasSitePage /></Protected>} />
           <Route path="/admin/clients" element={<Protected><AdminClientsPage /></Protected>} />
-          <Route path="/admin/websites" element={<Protected><AdminWebsitesPage /></Protected>} />
+          <Route path="/admin/client-site/:schoolId" element={<AdminClientSiteEditorPage />} />
           <Route path="/admin/settings" element={<Protected><AdminSettingsPage /></Protected>} />
+          <Route path="/admin/security" element={<Protected><AdminSecurityPage /></Protected>} />
           <Route path="/admin/client-access" element={<Navigate to="/admin/clients" replace />} />
           <Route path="/admin/ai-studio" element={<Protected><AdminAiStudioPage /></Protected>} />
           <Route path="/admin/themes" element={<Protected><AdminWebsiteThemesPage /></Protected>} />
-          <Route path="/admin/features" element={<Navigate to="/admin/clients?tab=modules" replace />} />
+          <Route path="/admin/automation" element={<Protected><AdminAutomationPage /></Protected>} />
+          <Route path="/admin/billing" element={<Protected><AdminBillingPage /></Protected>} />
+          <Route path="/admin/features" element={<Navigate to="/admin/clients" replace />} />
           <Route path="/module/:moduleKey" element={<Protected><FeatureModulePage /></Protected>} />
           <Route path="/school/:slug" element={<PublicSchoolWebsitePage />} />
           <Route path="/school/:slug/:section" element={<PublicSchoolWebsitePage />} />
           <Route path="/theme-preview/:key" element={<ThemePreviewPage />} />
+          <Route path="/theme-preview/:key/:section" element={<ThemePreviewPage />} />
+          <Route path="/:sitePrefix/:slug/login" element={<Navigate to="/login" replace />} />
+          <Route path="/:sitePrefix/:slug" element={<PublicSiteRoute><PublicSchoolWebsitePage /></PublicSiteRoute>} />
+          <Route path="/:sitePrefix/:slug/:section" element={<PublicSiteRoute><PublicSchoolWebsitePage /></PublicSiteRoute>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

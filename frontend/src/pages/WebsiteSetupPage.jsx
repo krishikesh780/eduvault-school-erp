@@ -24,9 +24,11 @@ import {
   Phone,
   Plus,
   RotateCcw,
+  Save,
   Send,
   Sparkles,
   Trash2,
+  Type,
   Upload,
   X,
 } from 'lucide-react';
@@ -34,6 +36,8 @@ import { toast } from 'sonner';
 import { apiFetch, resolveMediaUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { resolveThemeHex, SCHOOL_THEME_PRESETS } from '../lib/brandTheme';
+import { FONT_CATALOG, FONT_SCOPES, FONT_WEIGHTS, resolveFontChoice } from '../lib/siteFonts';
+import { siteHref } from '../lib/siteRoutes';
 import ThemeLivePreview from '../components/ThemeLivePreview';
 import { THEME_IMAGE_SLOTS } from '../lib/themeImages';
 
@@ -77,6 +81,8 @@ export default function WebsiteSetupPage() {
   const [aiStatus, setAiStatus] = useState({ enabled: false });
   const [aiOpen, setAiOpen] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  const [fontSaving, setFontSaving] = useState(false);
+  const [newServiceCategory, setNewServiceCategory] = useState('');
   const [aiBrief, setAiBrief] = useState({
     school_name: '',
     board: '',
@@ -195,10 +201,10 @@ export default function WebsiteSetupPage() {
     });
   }
 
-  function addProgram() {
+  function addProgram(category = '') {
     setForm((prev) => ({
       ...prev,
-      programs: [...(prev.programs || []), { title: '', description: '' }],
+      programs: [...(prev.programs || []), { title: '', description: '', category, meta: '' }],
     }));
   }
 
@@ -207,6 +213,79 @@ export default function WebsiteSetupPage() {
       ...prev,
       programs: (prev.programs || []).filter((_, i) => i !== idx),
     }));
+  }
+
+  function addServiceCategory() {
+    const name = newServiceCategory.trim();
+    if (!name) return;
+    setForm((prev) => {
+      const exists = (prev.programs || []).some((p) => String(p.category || '').trim().toLowerCase() === name.toLowerCase());
+      if (exists) return prev;
+      return {
+        ...prev,
+        programs: [...(prev.programs || []), { title: '', description: '', category: name, meta: '' }],
+      };
+    });
+    setNewServiceCategory('');
+  }
+
+  /** Remove a category heading — its services stay and move to "General". */
+  function removeServiceCategory(name) {
+    setForm((prev) => ({
+      ...prev,
+      programs: (prev.programs || []).filter((p) => {
+        const same = String(p.category || '').trim() === name;
+        if (!same) return true;
+        return Boolean(String(p.title || '').trim());
+      }).map((p) => (String(p.category || '').trim() === name ? { ...p, category: '' } : p)),
+    }));
+  }
+
+  function renameServiceCategory(oldName, newName) {
+    setForm((prev) => ({
+      ...prev,
+      programs: (prev.programs || []).map((p) =>
+        String(p.category || '').trim() === oldName ? { ...p, category: newName } : p,
+      ),
+    }));
+  }
+
+  function setFontField(key, val) {
+    setForm((prev) => ({
+      ...prev,
+      theme_controls: {
+        ...(prev.theme_controls || {}),
+        font: { ...(prev.theme_controls?.font || {}), [key]: val },
+      },
+    }));
+  }
+
+  async function persistFont(font, message) {
+    setFontSaving(true);
+    try {
+      const res = await apiFetch('/website/me/theme-controls', {
+        method: 'PUT',
+        body: JSON.stringify({ theme_controls: { ...(form.theme_controls || {}), font } }),
+      });
+      setForm((prev) => ({ ...prev, theme_controls: res.theme_controls || { ...(prev.theme_controls || {}), font } }));
+      toast.success(message);
+    } catch (err) {
+      toast.error(err.message || 'Could not save typography');
+    } finally {
+      setFontSaving(false);
+    }
+  }
+
+  function saveFontChoice() {
+    const choice = resolveFontChoice(form?.theme_controls);
+    return persistFont(
+      { family: choice.family, scope: choice.scope, weight: choice.weight },
+      'Font applied — live on every theme',
+    );
+  }
+
+  function resetFontChoice() {
+    return persistFont({ family: '', scope: 'all', weight: 'regular' }, 'Font reset to the theme default');
   }
 
   function updateGallery(idx, field, val) {
@@ -384,7 +463,7 @@ export default function WebsiteSetupPage() {
     return <div className="p-8 text-sm text-slate-500">Loading school website request...</div>;
   }
 
-  const hostedUrl = `${window.location.origin}/school/${form.slug}`;
+  const hostedUrl = `${window.location.origin}${siteHref(form.category || school?.business_category, form.slug)}`;
   const liveUrl =
     form.custom_domain && form.domain_status === 'verified_ssl'
       ? `https://${form.custom_domain}`
@@ -396,6 +475,24 @@ export default function WebsiteSetupPage() {
   const selectedLabel = matchedSample ? matchedSample.name : `Custom (${activeHex.toUpperCase()})`;
   const reqStatus = form.is_published ? 'published' : form.request_status || 'not_requested';
   const currentPageIdx = PAGE_SECTIONS.findIndex((p) => p.id === pageTab);
+  const fontChoice = resolveFontChoice(form?.theme_controls);
+  const isEduForm = ['school', 'coaching', 'university'].includes(
+    String(form.category || form.theme_category || 'school').toLowerCase(),
+  );
+  const serviceGroups = (() => {
+    const rows = form.programs || [];
+    const order = [];
+    const map = new Map();
+    rows.forEach((p, idx) => {
+      const key = String(p.category || '').trim();
+      if (!map.has(key)) {
+        map.set(key, []);
+        order.push(key);
+      }
+      map.get(key).push({ row: p, idx });
+    });
+    return order.map((name) => ({ name, rows: map.get(name) }));
+  })();
 
   function copyLink() {
     navigator.clipboard.writeText(liveUrl);
@@ -690,29 +787,89 @@ export default function WebsiteSetupPage() {
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-base font-bold text-slate-900">Academics, Wings &amp; Facilities</h3>
-                    <p className="text-xs text-slate-500">Add or edit academic wings, streams, STEM labs, and co-curricular facilities.</p>
+                    <h3 className="text-base font-bold text-slate-900">
+                      {isEduForm ? 'Academics, Wings & Facilities' : 'Services & Categories'}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {isEduForm
+                        ? 'Add academic wings, streams, labs and facilities. Group them under a category if you offer several streams.'
+                        : 'Group your services into categories (e.g. Individuals, Business, GST) and add as many services as you need under each.'}
+                    </p>
                   </div>
-                  <button type="button" onClick={addProgram} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-brand-50 text-brand-700 border border-brand-200 text-xs font-semibold hover:bg-brand-100">
+                  <button type="button" onClick={() => addProgram('')} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-brand-50 text-brand-700 border border-brand-200 text-xs font-semibold hover:bg-brand-100">
                     <Plus className="w-3.5 h-3.5" />
-                    Add Program
+                    {isEduForm ? 'Add Program' : 'Add Service'}
                   </button>
                 </div>
 
-                <div className="space-y-3">
-                  {(form.programs || []).map((p, idx) => (
-                    <div key={idx} className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-slate-400 w-5">{idx + 1}.</span>
-                        <input value={p.title} onChange={(e) => updateProgram(idx, 'title', e.target.value)} placeholder="Program / Wing title" className="flex-1 px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg" />
-                        <button type="button" onClick={() => removeProgram(idx)} className="p-2 rounded-lg text-rose-500 hover:bg-rose-50">
-                          <Trash2 className="w-4 h-4" />
+                {/* Add Category → services live inside it */}
+                <div className="flex flex-wrap items-center gap-2 p-3 rounded-xl border border-dashed border-brand-200 bg-brand-50/40">
+                  <LayoutGrid className="w-4 h-4 text-brand-600" />
+                  <input
+                    value={newServiceCategory}
+                    onChange={(e) => setNewServiceCategory(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addServiceCategory(); } }}
+                    placeholder="New category name — e.g. Individuals, Business, GST, Audit"
+                    maxLength={60}
+                    className="flex-1 min-w-[220px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg"
+                  />
+                  <button type="button" onClick={addServiceCategory} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700">
+                    <Plus className="w-3.5 h-3.5" />
+                    Add Category
+                  </button>
+                </div>
+
+                <div className="space-y-4">
+                  {serviceGroups.length === 0 && (
+                    <p className="text-xs text-slate-500">No services yet. Add a category, then add services under it.</p>
+                  )}
+                  {serviceGroups.map((group) => (
+                    <div key={group.name || '__general'} className="rounded-xl border border-slate-200 overflow-hidden">
+                      <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 bg-slate-50 border-b border-slate-200">
+                        <span className="w-1.5 h-4 rounded-full bg-brand-500" />
+                        <input
+                          value={group.name}
+                          onChange={(e) => renameServiceCategory(group.name, e.target.value)}
+                          placeholder="General services"
+                          maxLength={60}
+                          className="flex-1 min-w-[160px] px-2 py-1 text-xs font-bold uppercase tracking-wide text-slate-700 bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-300 rounded"
+                        />
+                        <span className="text-[11px] text-slate-400">{group.rows.filter((r) => String(r.row.title || '').trim()).length} services</span>
+                        <button type="button" onClick={() => addProgram(group.name)} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50">
+                          <Plus className="w-3 h-3" />
+                          Add Service
                         </button>
+                        {group.name && (
+                          <button type="button" onClick={() => removeServiceCategory(group.name)} title="Remove category (services move to General)" className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50">
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
-                      <textarea rows={2} value={p.description} onChange={(e) => updateProgram(idx, 'description', e.target.value)} placeholder="Description..." className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg" />
+                      <div className="p-3 space-y-2">
+                        {group.rows.length === 0 && (
+                          <p className="text-[11px] text-slate-400 px-1">No services in this category yet.</p>
+                        )}
+                        {group.rows.map(({ row: p, idx }) => (
+                          <div key={idx} className="p-3 rounded-lg border border-slate-200 bg-white space-y-2">
+                            <div className="flex items-center gap-2">
+                              <input value={p.title || ''} onChange={(e) => updateProgram(idx, 'title', e.target.value)} placeholder={isEduForm ? 'Program / Wing title' : 'Service name'} className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg" />
+                              <button type="button" onClick={() => removeProgram(idx)} className="p-2 rounded-lg text-rose-500 hover:bg-rose-50">
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                              <textarea rows={2} value={p.description || ''} onChange={(e) => updateProgram(idx, 'description', e.target.value)} placeholder="Description..." className="md:col-span-2 w-full px-3 py-2 text-xs border border-slate-200 rounded-lg" />
+                              <input value={p.meta || ''} onChange={(e) => updateProgram(idx, 'meta', e.target.value)} placeholder="Price / duration / eligibility (optional)" maxLength={80} className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg" />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   ))}
                 </div>
+                <p className="text-[11px] text-slate-500">
+                  Categories with no services are not shown on the website. Save the request below to publish changes.
+                </p>
               </div>
             )}
 
@@ -1019,6 +1176,100 @@ export default function WebsiteSetupPage() {
                 <ExternalLink className="w-3.5 h-3.5" />
                 Preview
               </a>
+            </div>
+          </div>
+
+          {/* Typography — one font chooser for every theme & category */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
+                  <Type className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Website Font / Typography</h3>
+                  <p className="text-xs text-slate-500">Works on every theme. Pick a font, choose where it applies, then save.</p>
+                </div>
+              </div>
+              <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${fontChoice.isDefault ? 'bg-slate-50 text-slate-600 border-slate-200' : 'bg-brand-50 text-brand-700 border-brand-200'}`}>
+                {fontChoice.isDefault ? 'Theme default' : fontChoice.label}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Font family</label>
+                <select
+                  value={fontChoice.family || 'default'}
+                  onChange={(e) => setFontField('family', e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                >
+                  {FONT_CATALOG.map((f) => (
+                    <option key={f.id} value={f.id}>{f.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Apply to</label>
+                <select
+                  value={fontChoice.scope}
+                  onChange={(e) => setFontField('scope', e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                >
+                  {FONT_SCOPES.map((s) => (
+                    <option key={s.id} value={s.id}>{s.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Weight</label>
+                <select
+                  value={fontChoice.weight}
+                  onChange={(e) => setFontField('weight', e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                >
+                  {FONT_WEIGHTS.map((w) => (
+                    <option key={w.id} value={w.id}>{w.label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-3">
+              <p
+                className="text-lg font-bold text-slate-900"
+                style={{ fontFamily: fontChoice.isDefault ? undefined : fontChoice.stack, fontWeight: Number(fontChoice.weightValue) }}
+              >
+                Aa — {form.brand_name || 'Your business name'}
+              </p>
+              <p
+                className="text-xs text-slate-500 mt-1"
+                style={{ fontFamily: fontChoice.isDefault ? undefined : fontChoice.stack, fontWeight: Number(fontChoice.weightValue) }}
+              >
+                The quick brown fox jumps over the lazy dog. 1234567890 · ₹ $ · GST / ITR / Tax
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={saveFontChoice}
+                disabled={fontSaving}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 disabled:opacity-50"
+              >
+                {fontSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                Save &amp; Apply
+              </button>
+              <button
+                type="button"
+                onClick={resetFontChoice}
+                disabled={fontSaving}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset to default
+              </button>
+              <span className="text-[11px] text-slate-500">Applies to every theme, all categories. Headings-only or body-only are both supported.</span>
             </div>
           </div>
 

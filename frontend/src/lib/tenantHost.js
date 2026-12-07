@@ -39,6 +39,28 @@ export function tenantPathPrefix() {
   return tenantSlug() ? '' : '';
 }
 
+/**
+ * True when the page is served from a hostname that is NOT ours.
+ *
+ * Tenant subdomains (`slug.selectionaim.com`) and the platform's own hosts
+ * (localhost, raw IPs, *.run.app previews) are excluded — everything else is a
+ * client's own domain and must be resolved through /public/resolve-host.
+ */
+const PLATFORM_SUFFIXES = [
+  '.run.app', '.web.app', '.firebaseapp.com', '.onrender.com',
+  '.ngrok-free.app', '.ngrok.io', '.vercel.app', '.netlify.app',
+];
+
+export function isCustomHost(hostname = window.location.hostname) {
+  const host = String(hostname || '').toLowerCase().split(':')[0].replace(/\.$/, '');
+  if (!host) return false;
+  if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.localhost')) return false;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) return false;
+  if (host === rootDomain() || host.endsWith(`.${rootDomain()}`)) return false;
+  if (PLATFORM_SUFFIXES.some((suffix) => host.endsWith(suffix))) return false;
+  return host.includes('.');
+}
+
 /** Host of the main SaaS app (subdomain stripped off), e.g. 'selectionaim.com'. */
 export function appBaseHost(hostname = window.location.hostname, port = window.location.port) {
   const host = String(hostname || '').toLowerCase();
@@ -50,8 +72,39 @@ export function appBaseHost(hostname = window.location.hostname, port = window.l
   return host.slice(slug.length + 1);
 }
 
-/** Absolute login URL for the main app (used from client subdomains). */
+/** Absolute login URL for the main app (used from client subdomains/domains). */
 export function appLoginUrl() {
+  if (isCustomHost()) return `${window.location.protocol}//${rootDomain()}/login`;
   if (!tenantSlug()) return '/login';
   return `${window.location.protocol}//${appBaseHost()}/login`;
+}
+
+// One resolution per page load — the hostname cannot change without a reload.
+let _customHostSlug;
+const _customHostPromise = { current: null };
+
+/**
+ * Ask the backend which client website this custom domain belongs to.
+ *
+ * Uses `/public/resolve-host` (no auth): any domain a Super Admin mapped to a
+ * published site resolves to its slug, which the router then renders exactly
+ * like a `slug.selectionaim.com` tenant. Resolves `''` when nothing matches.
+ */
+export function resolveCustomHost() {
+  if (_customHostSlug !== undefined) return Promise.resolve(_customHostSlug);
+  if (_customHostPromise.current) return _customHostPromise.current;
+  const base = '/api/v1';
+  _customHostPromise.current = fetch(`${base}/public/resolve-host`, {
+    headers: { Accept: 'application/json' },
+  })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      _customHostSlug = data && data.matched ? String(data.slug || '') : '';
+      return _customHostSlug;
+    })
+    .catch(() => '')
+    .finally(() => {
+      _customHostPromise.current = null;
+    });
+  return _customHostPromise.current;
 }

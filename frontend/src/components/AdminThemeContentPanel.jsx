@@ -2,13 +2,39 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, EyeOff, GalleryHorizontal, Loader2, LayoutGrid, Save, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
-import { NAV_DEFAULTS, SECTION_LABELS, TEXT_CATALOG, labelDefaults, resolveTexts } from '../lib/themeControls';
+import {
+  NAV_DEFAULTS,
+  labelDefaults,
+  localNavDefaults,
+  resolveTexts,
+  sectionLabels,
+  textCatalog,
+} from '../lib/themeControls';
+import { FONT_CATALOG, FONT_SCOPES, FONT_WEIGHTS, resolveFontChoice } from '../lib/siteFonts';
+import { siteCopy } from '../lib/siteCategoryCopy';
+import { themeNavTargets } from '../lib/siteNav';
 
 const NAV_IDS = NAV_DEFAULTS.map((n) => n.id);
 
 export default function AdminThemeContentPanel({ schoolId, website, onSaved, scope = 'admin' }) {
   const isClient = scope === 'client';
   const base = isClient ? '/website/me' : `/website/admin/clients/${schoolId}`;
+  // Read the category from every field the API can expose, so a gym never falls
+  // back to the school navbar / wording.
+  const category = String(
+    website?.business_category || website?.category || website?.theme_category || 'school'
+  ).toLowerCase();
+  const copy = useMemo(() => siteCopy(category), [category]);
+  const isEdu = copy.edu;
+  const labelsFor = useMemo(() => sectionLabels(category), [category]);
+  const catalog = useMemo(() => textCatalog(category), [category]);
+  const navDefaults = useMemo(() => {
+    if (isEdu) return localNavDefaults(category);
+    const plan = themeNavTargets(website?.theme_content || {}, website?.programs || []);
+    return plan.length
+      ? plan.map((r) => ({ id: r.id, label: r.label.toUpperCase(), path: r.id === 'home' ? '' : `#${r.id}` }))
+      : localNavDefaults(category);
+  }, [isEdu, website?.theme_content, category]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState({
@@ -18,6 +44,7 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
     nav: NAV_DEFAULTS.map((n) => ({ ...n, visible: true })),
     gallery_mode: 'grid',
     hidden_gallery: [],
+    font: { family: '', scope: 'all', weight: 'regular' },
   });
 
   const gallery = useMemo(() => (Array.isArray(website?.gallery) ? website.gallery : []), [website]);
@@ -33,16 +60,17 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
         const navMap = new Map((c.nav || []).map((r) => [r.id, r]));
         setDraft({
           sections: c.sections || {},
-          labels: { ...labelDefaults(), ...(c.labels || {}) },
+          labels: { ...labelDefaults(category), ...(c.labels || {}) },
           // Seed every field with the value actually served today (override or built-in default).
-          texts: resolveTexts(c),
-          nav: NAV_DEFAULTS.map((n) => ({
+          texts: resolveTexts(c, category),
+          nav: navDefaults.map((n) => ({
             id: n.id,
             label: navMap.get(n.id)?.label || n.label,
             visible: navMap.get(n.id)?.visible !== false,
           })),
           gallery_mode: c.gallery_mode === 'plain' ? 'plain' : 'grid',
           hidden_gallery: Array.isArray(c.hidden_gallery) ? c.hidden_gallery : [],
+          font: c.font && typeof c.font === 'object' ? c.font : { family: '', scope: 'all', weight: 'regular' },
         });
       })
       .catch((err) => toast.error(err.message || 'Could not load content controls'))
@@ -50,7 +78,7 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
     return () => {
       alive = false;
     };
-  }, [schoolId, base, isClient]);
+  }, [schoolId, base, isClient, navDefaults, category]);
 
   const sectionOn = (key) => draft.sections[key] !== false;
   const toggleSection = (key) =>
@@ -77,6 +105,9 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
         : [...d.hidden_gallery, idx],
     }));
 
+  const fontChoice = resolveFontChoice({ font: draft.font });
+  const setFont = (key, val) => setDraft((d) => ({ ...d, font: { ...d.font, [key]: val } }));
+
   async function save() {
     if (!schoolId) return;
     setSaving(true);
@@ -89,6 +120,7 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
           nav: draft.nav.map((r, i) => ({ id: r.id, label: r.label, visible: r.visible, order: i })),
           gallery_mode: draft.gallery_mode,
           hidden_gallery: draft.hidden_gallery,
+          font: draft.font,
         },
       };
       const res = await apiFetch(`${base}/theme-controls`, {
@@ -152,7 +184,7 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
                   onChange={(e) => setNavLabel(row.id, e.target.value)}
                   maxLength={24}
                   className="flex-1 min-w-0 px-2 py-1 text-[11px] border border-gray-200 rounded-md"
-                  placeholder={NAV_DEFAULTS.find((n) => n.id === row.id)?.label}
+                  placeholder={navDefaults.find((n) => n.id === row.id)?.label}
                 />
                 <div className="flex flex-col">
                   <button type="button" onClick={() => moveNav(idx, -1)} className="text-gray-400 hover:text-gray-700" title="Up">
@@ -172,7 +204,7 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
         <section className="rounded-xl border border-gray-200 bg-white p-3 space-y-2">
           <h3 className="text-[11px] font-bold uppercase tracking-wide text-gray-500">Sections</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            {Object.entries(SECTION_LABELS).map(([key, label]) => (
+            {Object.entries(labelsFor).map(([key, label]) => (
               <button
                 key={key}
                 type="button"
@@ -215,13 +247,75 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
           </div>
         </section>
 
+        {/* Typography — one chooser for every theme / category */}
+        <section className="rounded-xl border border-gray-200 bg-white p-3 space-y-2 lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[11px] font-bold uppercase tracking-wide text-gray-500">Website font (all themes)</h3>
+            <span className="text-[10px] text-gray-400">{fontChoice.isDefault ? 'Theme default font' : fontChoice.label}</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <label className="block">
+              <span className="block text-[10px] text-gray-400 mb-0.5">Font family</span>
+              <select
+                value={fontChoice.family || 'default'}
+                onChange={(e) => setFont('family', e.target.value)}
+                className="w-full px-2 py-1.5 text-[11px] border border-gray-200 rounded-md bg-white"
+              >
+                {FONT_CATALOG.map((f) => (
+                  <option key={f.id} value={f.id}>{f.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="block text-[10px] text-gray-400 mb-0.5">Apply to</span>
+              <select
+                value={fontChoice.scope}
+                onChange={(e) => setFont('scope', e.target.value)}
+                className="w-full px-2 py-1.5 text-[11px] border border-gray-200 rounded-md bg-white"
+              >
+                {FONT_SCOPES.map((s) => (
+                  <option key={s.id} value={s.id}>{s.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="block text-[10px] text-gray-400 mb-0.5">Weight</span>
+              <select
+                value={fontChoice.weight}
+                onChange={(e) => setFont('weight', e.target.value)}
+                className="w-full px-2 py-1.5 text-[11px] border border-gray-200 rounded-md bg-white"
+              >
+                {FONT_WEIGHTS.map((w) => (
+                  <option key={w.id} value={w.id}>{w.label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span
+              className="px-3 py-1.5 rounded-lg border border-dashed border-gray-200 bg-gray-50 text-[13px] font-bold text-[#1D2B4F]"
+              style={{ fontFamily: fontChoice.isDefault ? undefined : fontChoice.stack, fontWeight: Number(fontChoice.weightValue) }}
+            >
+              Aa — Sample text 123
+            </span>
+            <button
+              type="button"
+              onClick={() => setDraft((d) => ({ ...d, font: { family: '', scope: 'all', weight: 'regular' } }))}
+              className="px-2.5 py-1 rounded-lg border border-gray-200 text-[10px] font-semibold text-gray-600 hover:bg-gray-50"
+            >
+              Reset to default
+            </button>
+            <span className="text-[10px] text-gray-400">Applies to every theme in this category. Save to publish.</span>
+          </div>
+        </section>
+
         {/* Every theme text */}
         <section className="rounded-xl border border-gray-200 bg-white p-3 space-y-3 lg:col-span-2">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[11px] font-bold uppercase tracking-wide text-gray-500">All website texts</h3>
             <span className="text-[10px] text-gray-400">Current value shown · edit &amp; save</span>
           </div>
-          {TEXT_CATALOG.map((group) => (
+          {catalog.map((group) => (
             <div key={group.group} className="space-y-1.5">
               <p className="text-[10px] font-bold uppercase tracking-wide text-[#EE6330]">{group.group}</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -244,13 +338,15 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
           ))}
         </section>
 
-        {/* Achievers / reviews */}
+        {/* Achiever / gallery cards */}
         <section className="rounded-xl border border-gray-200 bg-white p-3 space-y-2">
           <h3 className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
-            Achievers &amp; parent reviews ({gallery.length})
+            {copy.galleryItemPlural} &amp; {copy.reviewsAudience.toLowerCase()} reviews ({gallery.length})
           </h3>
           {gallery.length === 0 ? (
-            <p className="text-[11px] text-gray-400">No achiever cards yet. Add them via the AI builder or gallery editor.</p>
+            <p className="text-[11px] text-gray-400">
+              No {copy.galleryItem.toLowerCase()} cards yet. Add them in the {(copy.gallery || 'Gallery').toLowerCase()} tab.
+            </p>
           ) : (
             <div className="max-h-52 overflow-y-auto space-y-1.5 pr-1">
               {gallery.map((g, idx) => {
@@ -274,7 +370,7 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
                     </button>
                     <div className="min-w-0 flex-1">
                       <p className="text-[11px] font-semibold text-[#1D2B4F] truncate">
-                        {g.student_name || 'Achiever'} <span className="text-gray-400">· {g.category || '—'}</span>
+                        {g.student_name || copy.galleryName} <span className="text-gray-400">· {g.category || '—'}</span>
                       </p>
                       <p className="text-[10px] text-gray-500 truncate">{g.quote || g.achievement || g.class_or_batch || '—'}</p>
                     </div>

@@ -14,6 +14,7 @@ export const MANAGE_STEPS = [
   { id: 'theme', label: 'Live design' },
   { id: 'images', label: 'Live photos' },
   { id: 'content', label: 'Live content' },
+  { id: 'reviews', label: 'Customer reviews' },
   { id: 'notices', label: 'Notices & updates' },
   { id: 'review', label: 'Publish changes' },
 ];

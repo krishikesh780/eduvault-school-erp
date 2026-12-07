@@ -81,7 +81,7 @@ const EMPTY_AI_CONFIG = {
 };
 
 export default function AdminFeaturesPage({ embedded = false }) {
-  const { school } = useAuth();
+  const { school, hasPermission } = useAuth();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('modules'); // modules | schools
@@ -441,7 +441,7 @@ export default function AdminFeaturesPage({ embedded = false }) {
     }
   }
 
-  if (school?.role !== 'super_admin') {
+  if (!hasPermission('platform.tenants.manage')) {
     return <div className="p-6 text-sm text-gray-500">Super Admin access required.</div>;
   }
 

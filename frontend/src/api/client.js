@@ -24,6 +24,16 @@ export function setRefreshToken(token) {
 export function clearSession() {
   setToken('');
   setRefreshToken('');
+  // Drop every tenant/user-scoped cache so the next account on a shared
+  // machine never sees the previous tenant's slug, feature gates or tour state.
+  try {
+    const keep = new Set(['eduvault_platform_theme']);
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith('eduvault_') && !keep.has(key))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch {
+    /* storage unavailable — nothing to purge */
+  }
 }
 
 async function refreshAccessToken() {
@@ -91,6 +101,52 @@ export async function apiFetch(path, options = {}, allowRetry = true) {
   const ct = res.headers.get('content-type') || '';
   if (ct.includes('application/json')) return res.json();
   return res;
+}
+
+/** Stream a Server-Sent-Events POST and hand every JSON frame to `onEvent`. */
+export async function apiStream(path, body, onEvent, signal) {
+  const res = await fetch(`/api/v1${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
+    },
+    body: JSON.stringify(body || {}),
+    signal,
+  });
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`;
+    try {
+      const err = await res.json();
+      msg = err.detail || err.message || msg;
+    } catch {}
+    throw new Error(msg);
+  }
+  if (!res.body) throw new Error('Streaming is not supported by this browser.');
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx = buffer.indexOf('\n\n');
+    while (idx !== -1) {
+      const frame = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      idx = buffer.indexOf('\n\n');
+      for (const line of frame.split('\n')) {
+        if (!line.startsWith('data:')) continue;
+        const raw = line.slice(5).trim();
+        if (!raw) continue;
+        try {
+          onEvent?.(JSON.parse(raw));
+        } catch {}
+      }
+    }
+  }
 }
 
 export async function logoutSession() {

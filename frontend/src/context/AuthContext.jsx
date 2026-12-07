@@ -3,10 +3,34 @@ import { apiFetch, clearSession, getRefreshToken, getToken, logoutSession, setRe
 
 const AuthContext = createContext(null);
 const TOKEN_KEY = 'eduvault_token';
+// Last-known `/auth/me` payload. Lets every public page paint the real session
+// (Dashboard instead of Login) immediately, without waiting for the API.
+const ME_KEY = 'eduvault_me';
+
+function readCachedMe() {
+  try {
+    const raw = localStorage.getItem(ME_KEY);
+    const me = raw ? JSON.parse(raw) : null;
+    return me && typeof me === 'object' && me.email ? me : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedMe(me) {
+  try {
+    if (me && me.email) localStorage.setItem(ME_KEY, JSON.stringify(me));
+    else localStorage.removeItem(ME_KEY);
+  } catch {
+    /* storage unavailable — nothing to persist */
+  }
+}
 
 export function AuthProvider({ children }) {
-  const [school, setSchool] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [school, setSchool] = useState(() => (getToken() ? readCachedMe() : null));
+  // A cached user means we already know who is signed in — don't blank the UI
+  // (and don't flash "Login") while the session revalidates in the background.
+  const [loading, setLoading] = useState(() => !(getToken() && readCachedMe()));
   const schoolRef = useRef(null);
   schoolRef.current = school;
 
@@ -16,21 +40,31 @@ export function AuthProvider({ children }) {
     const tok = getToken();
     if (!tok) {
       setSchool(null);
+      writeCachedMe(null);
       return null;
     }
     try {
       const me = await apiFetch('/auth/me');
       setSchool(me);
+      writeCachedMe(me);
       try {
         if (me?.website_slug) localStorage.setItem('eduvault_site_slug', me.website_slug);
       } catch {}
       return me;
     } catch (err) {
-      // Only a real auth failure ends the session; a network blip must not
-      // silently sign the user out.
+      // Only a real auth failure ends the session; a network blip or a transient
+      // 5xx must not silently sign the user out (that showed "Login" on public
+      // pages to an already signed-in Super Admin).
       if (err?.status === 401 || err?.status === 403) {
         clearSession();
+        writeCachedMe(null);
         setSchool(null);
+        return null;
+      }
+      if (!schoolRef.current) {
+        // Keep trusting the cached user we already painted from.
+        const cached = readCachedMe();
+        if (cached) setSchool(cached);
       }
       return null;
     }
@@ -47,13 +81,21 @@ export function AuthProvider({ children }) {
   }, [hydrateSession]);
 
   useEffect(() => {
-    const onExpired = () => setSchool(null);
+    const onExpired = () => {
+      setSchool(null);
+      writeCachedMe(null);
+    };
     // Login/logout in one tab must update every other open tab.
     const onStorage = (e) => {
-      if (e.key !== null && e.key !== TOKEN_KEY) return;
+      if (e.key !== null && e.key !== TOKEN_KEY && e.key !== ME_KEY) return;
       if (!getToken()) {
         setSchool(null);
+        writeCachedMe(null);
         return;
+      }
+      if (e.key === ME_KEY) {
+        const cached = readCachedMe();
+        if (cached) setSchool(cached);
       }
       hydrateSession();
     };
@@ -81,6 +123,7 @@ export function AuthProvider({ children }) {
     setToken(data.access_token);
     setRefreshToken(data.refresh_token || '');
     setSchool(data.school);
+    writeCachedMe(data.school);
     try {
       if (data.school?.website_slug) {
         localStorage.setItem('eduvault_site_slug', data.school.website_slug);
@@ -114,6 +157,7 @@ export function AuthProvider({ children }) {
 
   function logout() {
     setSchool(null);
+    writeCachedMe(null);
     logoutSession();
     // Other tabs notice the cleared token through the storage event.
   }

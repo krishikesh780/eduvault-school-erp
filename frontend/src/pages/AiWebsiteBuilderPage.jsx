@@ -19,13 +19,16 @@ import {
   Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { apiFetch } from '../api/client';
+import { apiFetch, apiStream } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import AiWebsitePreviewFrame from '../components/AiWebsitePreviewFrame';
 import BuilderStepBar, { AI_BUILDER_STEPS, MANAGE_STEPS } from '../components/BuilderStepBar';
 import ManageWebsitePanel from '../components/ManageWebsitePanel';
 import AiChatComposer from '../components/AiChatComposer';
 import { SITE_SAMPLE_THEMES, siteThemeById } from '../lib/siteThemes';
+import { categoryLabelFor, isEduCategory, useCatalog } from '../lib/catalog';
+import { sitePrompts } from '../lib/sitePrompts';
+import { siteCopy } from '../lib/siteCategoryCopy';
 import { getBrandName, useBrandName } from '../lib/brandName';
 
 const DEVICES = [
@@ -34,14 +37,12 @@ const DEVICES = [
   { id: 'desktop', icon: Monitor, label: 'Desktop' },
 ];
 
-const QUICK_PROMPTS = [
-  'Premium CBSE school with strong board results',
-  'Modern school with STEM, robotics and sports',
-  'Warm, traditional school with 25 years legacy',
-];
+const QUICK_PROMPTS = sitePrompts('school');
+
+const EDU_CATEGORIES = ['school', 'coaching', 'university'];
 
 const BUILD_STEPS = [
-  { at: 15, label: 'Reading your school details' },
+  { at: 15, label: 'Reading your business details' },
   { at: 40, label: 'Choosing theme & photos' },
   { at: 78, label: 'Writing content for every page' },
   { at: 96, label: 'Checking pages before review' },
@@ -75,6 +76,7 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
   const [step, setStep] = useState('chat'); // chat | building | review | done
   const [manageStep, setManageStep] = useState('theme');
   const [progress, setProgress] = useState(0);
+  const [liveNote, setLiveNote] = useState('');
   const [draft, setDraft] = useState(null);
   const [previewUrl, setPreviewUrl] = useState('');
   const [device, setDevice] = useState('desktop');
@@ -88,20 +90,25 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
   const restoredRef = useRef(false);
 
   const setTab = (next) => setSearchParams({ tab: next }, { replace: true });
-
+  const { items: catalogItems } = useCatalog();
   const prefill = state?.prefill || {};
+  const siteCategory = prefill.category || school?.business_category || 'school';
+  const isEduCategory = isEduCategory(catalogItems, siteCategory) || EDU_CATEGORIES.includes(siteCategory);
+  const categoryLabel = categoryLabelFor(catalogItems, siteCategory) || 'Business';
+  const quickPrompts = sitePrompts(siteCategory);
 
   const knownDetails = useMemo(
     () =>
       [
-        { label: 'School', value: prefill.school_name },
-        { label: 'Board', value: (prefill.board || '').replace(/\s*Affiliated$/i, '') },
+        { label: categoryLabel, value: prefill.school_name },
+        { label: isEduCategory ? 'Board' : 'Certification', value: isEduCategory ? (prefill.board || '').replace(/\s*Affiliated$/i, '') : '' },
         { label: 'City', value: prefill.city },
-        { label: 'Principal', value: prefill.principal_name },
+        { label: isEduCategory ? 'Principal' : 'Owner', value: prefill.principal_name },
         { label: 'Phone', value: prefill.phone },
         { label: 'Email', value: prefill.email },
       ].filter((k) => k.value),
-    [prefill.board, prefill.city, prefill.email, prefill.phone, prefill.principal_name, prefill.school_name]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [prefill.board, prefill.city, prefill.email, prefill.phone, prefill.principal_name, prefill.school_name, categoryLabel, isEduCategory]
   );
 
   function readSession() {
@@ -223,29 +230,47 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
     setMessages(nextMessages);
     setBusy(true);
     try {
-      const res = await apiFetch('/website/ai/builder/quick-generate', {
-        method: 'POST',
-        body: JSON.stringify({
-          one_liner: nextMessages.map((m) => m.text).join(' ').slice(0, 900),
-          // A logo-derived theme is authoritative; otherwise AI picks the theme.
-          auto_theme: !logo.theme,
-          theme: logo.theme || '',
-          tone: state?.tone || 'warm',
-          language: state?.language || 'English',
-          logo_url: logo.url || prefill.logo_url || '',
-          school_name: prefill.school_name || school?.school_name || '',
-          principal_name: prefill.principal_name || '',
-          board: prefill.board || '',
-          city: prefill.city || '',
-          phone: prefill.phone || '',
-          email: prefill.email || '',
-          address: prefill.address || '',
-          classes: prefill.classes || '',
-        }),
-      });
+      const payload = {
+        one_liner: nextMessages.map((m) => m.text).join(' ').slice(0, 900),
+        // A logo-derived theme is authoritative; otherwise AI picks the theme.
+        auto_theme: !logo.theme,
+        theme: logo.theme || '',
+        tone: state?.tone || 'warm',
+        language: state?.language || 'English',
+        logo_url: logo.url || prefill.logo_url || '',
+        school_name: prefill.school_name || school?.school_name || '',
+        principal_name: prefill.principal_name || '',
+        board: prefill.board || '',
+        city: prefill.city || '',
+        phone: prefill.phone || '',
+        email: prefill.email || '',
+        address: prefill.address || '',
+        classes: prefill.classes || '',
+      };
+      let res = null;
+      try {
+        await apiStream('/website/ai/builder/stream-generate', payload, (ev) => {
+          if (ev.event === 'stage') {
+            setProgress((p) => Math.max(p, Math.min(96, Number(ev.pct) || p)));
+            if (ev.label) setLiveNote(ev.label);
+          } else if (ev.event === 'field') {
+            setProgress((p) => Math.min(96, p + 4));
+            if (ev.value) setLiveNote(ev.value);
+          } else if (ev.event === 'done') {
+            res = ev;
+          }
+        });
+      } catch {
+        res = await apiFetch('/website/ai/builder/quick-generate', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      }
+      if (!res?.state) throw new Error('The AI returned nothing. Please retry.');
       setState(res.state);
-      setDraft(res.state?.preview || null);
+      setDraft(res.state?.preview || res.data || null);
       setProgress(100);
+      setLiveNote('');
       await loadPreviewToken();
       setMessages((prev) => [
         ...prev,
@@ -337,14 +362,14 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
   if (school?.role === 'super_admin') {
     return (
       <div className="p-6 max-w-lg text-sm text-slate-600 space-y-2">
-        <p className="font-semibold text-slate-900">Same AI builder, per school</p>
+        <p className="font-semibold text-slate-900">Same AI builder, per client</p>
         <p>
-          Open a school in{' '}
+          Open a client in{' '}
           <Link className="text-brand-700 font-semibold" to="/admin/clients">
             Clients
           </Link>{' '}
           and use <span className="font-semibold">Build with AI</span> — it runs the exact same chat flow and API the
-          school sees.
+          client sees.
         </p>
       </div>
     );
@@ -584,6 +609,9 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
           )}
           <AiChatComposer
             schoolName={prefill.school_name || school?.school_name}
+            entity={siteCopy(siteCategory).entity.toLowerCase()}
+            category={siteCategory}
+            seed={String(school?.id || school?.slug || '')}
             known={knownDetails}
             messages={messages}
             busy={busy}
@@ -597,8 +625,9 @@ export default function AiWebsiteBuilderPage({ defaultTab = 'ai' }) {
                     ? 'AI builder is not available right now.'
                     : 'Daily AI limit reached. Try again tomorrow.'
             }
-            quickPrompts={askLogo ? [] : QUICK_PROMPTS}
+            quickPrompts={askLogo ? [] : quickPrompts}
             progress={progress}
+            liveNote={liveNote}
             buildSteps={BUILD_STEPS}
             askLogo={askLogo}
             showLogoCard={showLogoCard}

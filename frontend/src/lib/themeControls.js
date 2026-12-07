@@ -1,6 +1,304 @@
 import { sessionRange } from './session';
+import { categoryIconName } from './siteIcons';
 // Per-theme content controls (Super Admin → Client Control → Content).
 // Stored on the school website as `theme_controls` and merged into every theme view.
+
+// School wording is the baseline; `localize(category, text)` rewrites every
+// label and default for the client's industry so a gym never edits "Parents"
+// and a tax firm never edits "Campus Life". One engine, all categories.
+const VOCAB = {
+  gym: {
+    Parents: 'Members', Parent: 'Member', Students: 'Members', Student: 'Member',
+    Campus: 'Studio', Academics: 'Training', Academic: 'Training', Principal: 'Head Coach',
+    Admissions: 'Memberships', Admission: 'Membership', Achievers: 'Transformations',
+    Achiever: 'Member', School: 'Gym', Labs: 'Training Zones', Toppers: 'Top Performers',
+  },
+  hospital: {
+    Parents: 'Families', Parent: 'Family', Students: 'Patients', Student: 'Patient',
+    Campus: 'Hospital', Academics: 'Departments', Academic: 'Clinical', Principal: 'Medical Director',
+    Admissions: 'Appointments', Admission: 'Appointment', Achievers: 'Patient Stories',
+    Achiever: 'Patient', School: 'Hospital', Labs: 'Diagnostics', Toppers: 'Specialists',
+  },
+  pathology: {
+    Parents: 'Patients', Parent: 'Patient', Students: 'Patients', Student: 'Patient',
+    Campus: 'Lab', Academics: 'Tests', Academic: 'Diagnostic', Principal: 'Lab Director',
+    Admissions: 'Bookings', Admission: 'Booking', Achievers: 'Reports Delivered',
+    Achiever: 'Patient', School: 'Lab', Labs: 'Equipment', Toppers: 'Reports',
+  },
+  pharmacy: {
+    Parents: 'Customers', Parent: 'Customer', Students: 'Customers', Student: 'Customer',
+    Campus: 'Store', Academics: 'Products', Academic: 'Pharmacy', Principal: 'Pharmacist',
+    Admissions: 'Orders', Admission: 'Order', Achievers: 'Customer Care',
+    Achiever: 'Customer', School: 'Pharmacy', Labs: 'Counter', Toppers: 'Best Sellers',
+  },
+  tax: {
+    Parents: 'Clients', Parent: 'Client', Students: 'Clients', Student: 'Client',
+    Campus: 'Firm', Academics: 'Services', Academic: 'Tax', Principal: 'Managing Partner',
+    Admissions: 'Consultations', Admission: 'Consultation', Achievers: 'Case Results',
+    Achiever: 'Client', School: 'Firm', Labs: 'Expertise', Toppers: 'Results',
+  },
+  real_estate: {
+    Parents: 'Buyers', Parent: 'Buyer', Students: 'Buyers', Student: 'Buyer',
+    Campus: 'Project', Academics: 'Properties', Academic: 'Project', Principal: 'Founder',
+    Admissions: 'Site Visits', Admission: 'Site Visit', Achievers: 'Sold Projects',
+    Achiever: 'Owner', School: 'Realty', Labs: 'Amenities', Toppers: 'Highlights',
+  },
+  digital_marketing: {
+    Parents: 'Clients', Parent: 'Client', Students: 'Clients', Student: 'Client',
+    Campus: 'Studio', Academics: 'Services', Academic: 'Marketing', Principal: 'Founder',
+    Admissions: 'Proposals', Admission: 'Proposal', Achievers: 'Case Studies',
+    Achiever: 'Client', School: 'Agency', Labs: 'Playbook', Toppers: 'Results',
+  },
+  coaching: {
+    Parents: 'Parents', Parent: 'Parent', Students: 'Students', Student: 'Student',
+    Campus: 'Centre', Academics: 'Courses', Academic: 'Course', Principal: 'Director',
+    Admissions: 'Admissions', Admission: 'Admission', Achievers: 'Toppers',
+    Achiever: 'Topper', School: 'Academy', Labs: 'Labs', Toppers: 'Toppers',
+  },
+  university: {
+    Parents: 'Students', Parent: 'Student', Students: 'Students', Student: 'Student',
+    Campus: 'Campus', Academics: 'Programmes', Academic: 'Academic', Principal: 'Vice Chancellor',
+    Admissions: 'Admissions', Admission: 'Admission', Achievers: 'Alumni Wins',
+    Achiever: 'Alumnus', School: 'University', Labs: 'Research Labs', Toppers: 'Placements',
+  },
+};
+
+const KEY_RE = new RegExp(
+  `\\b(${Object.keys(VOCAB).reduce((acc, k) => acc.concat(Object.keys(VOCAB[k])), [])
+    .filter((v, i, a) => a.indexOf(v) === i)
+    .sort((a, b) => b.length - a.length)
+    .join('|')})\\b`,
+  'gi'
+);
+
+// Multi-word school phrases that a single word swap would leave awkward.
+const PHRASES = {
+  gym: {
+    'parent & student reviews': 'Member reviews',
+    'achievers / toppers grid': 'Member results grid',
+    'interactive learning labs': 'Training zones & equipment',
+    'latest campus updates': 'Latest studio updates',
+    'trusted by parents banner': 'Trusted by members banner',
+    'academics / programs': 'Training programmes',
+    'campus life cards': 'Studio life cards',
+    'parent login': 'Member Login',
+  },
+  hospital: {
+    'parent & student reviews': 'Patient reviews',
+    'achievers / toppers grid': 'Patient stories grid',
+    'interactive learning labs': 'Diagnostics & equipment',
+    'latest campus updates': 'Latest hospital updates',
+    'trusted by parents banner': 'Trusted by families banner',
+    'academics / programs': 'Departments & specialities',
+    'campus life cards': 'Hospital & care cards',
+    'parent login': 'Patient Portal',
+  },
+  tax: {
+    'parent & student reviews': 'Client reviews',
+    'achievers / toppers grid': 'Case results grid',
+    'interactive learning labs': 'Expertise & tools',
+    'latest campus updates': 'Latest firm updates',
+    'trusted by parents banner': 'Trusted by clients banner',
+    'academics / programs': 'Services & expertise',
+    'campus life cards': 'Firm & team cards',
+    'parent login': 'Client Login',
+  },
+  pathology: {
+    'parent & student reviews': 'Patient reviews',
+    'achievers / toppers grid': 'Reports delivered grid',
+    'interactive learning labs': 'Equipment & reports',
+    'latest campus updates': 'Latest lab updates',
+    'trusted by parents banner': 'Trusted by patients banner',
+    'academics / programs': 'Tests & packages',
+    'campus life cards': 'Lab & facility cards',
+    'parent login': 'Patient Login',
+  },
+  pharmacy: {
+    'parent & student reviews': 'Customer reviews',
+    'achievers / toppers grid': 'Customer care grid',
+    'interactive learning labs': 'Counter & products',
+    'latest campus updates': 'Latest store updates',
+    'trusted by parents banner': 'Trusted by customers banner',
+    'academics / programs': 'Products & services',
+    'campus life cards': 'Store & product cards',
+    'parent login': 'Customer Login',
+  },
+  real_estate: {
+    'parent & student reviews': 'Buyer reviews',
+    'achievers / toppers grid': 'Sold projects grid',
+    'interactive learning labs': 'Amenities & specifications',
+    'latest campus updates': 'Latest project updates',
+    'trusted by parents banner': 'Trusted by buyers banner',
+    'academics / programs': 'Properties & services',
+    'campus life cards': 'Project & site cards',
+    'parent login': 'Owner Login',
+  },
+  digital_marketing: {
+    'parent & student reviews': 'Client reviews',
+    'achievers / toppers grid': 'Case studies grid',
+    'interactive learning labs': 'Tools & process',
+    'latest campus updates': 'Latest studio updates',
+    'trusted by parents banner': 'Trusted by clients banner',
+    'academics / programs': 'Services & campaigns',
+    'campus life cards': 'Studio & team cards',
+    'parent login': 'Client Login',
+  },
+  coaching: {
+    'parent & student reviews': 'Parent reviews',
+    'achievers / toppers grid': 'Toppers grid',
+    'interactive learning labs': 'Labs & study material',
+    'latest campus updates': 'Latest centre updates',
+    'trusted by parents banner': 'Trusted by parents banner',
+    'academics / programs': 'Courses & batches',
+    'campus life cards': 'Centre life cards',
+    'parent login': 'Parent Login',
+  },
+  university: {
+    'parent & student reviews': 'Student reviews',
+    'achievers / toppers grid': 'Alumni wins grid',
+    'interactive learning labs': 'Research & labs',
+    'latest campus updates': 'Latest campus updates',
+    'trusted by parents banner': 'Trusted by students banner',
+    'academics / programs': 'Programmes & faculties',
+    'campus life cards': 'Campus life cards',
+    'parent login': 'Student Login',
+  },
+};
+
+/** Rewrite school-flavoured copy into this client's industry wording. */
+export function localize(category, text) {
+  const id = String(category || '').toLowerCase();
+  const map = VOCAB[id];
+  const str = String(text ?? '');
+  if (!map || !str) return str;
+  let out = str;
+  const phrases = {
+    'parent & student reviews': `${map.Parents} reviews`,
+    'achievers / toppers grid': `${map.Achievers} grid`,
+    'parent login': `${map.Parents} Login`,
+    'campus life cards': `${map.Campus} life cards`,
+    'trusted by parents banner': `Trusted by ${map.Parents.toLowerCase()} banner`,
+    ...(PHRASES[id] || {}),
+  };
+  Object.entries(phrases).forEach(([from, to]) => {
+    const re = new RegExp(from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    out = out.replace(re, (hit) => (hit === hit.toUpperCase() ? to.toUpperCase() : to));
+  });
+  return out.replace(KEY_RE, (token) => {
+    const next = map[Object.keys(map).find((k) => k.toLowerCase() === token.toLowerCase())];
+    if (!next) return token;
+    if (token === token.toUpperCase()) return next.toUpperCase();
+    if (token[0] === token[0].toUpperCase()) return next[0].toUpperCase() + next.slice(1);
+    return next;
+  });
+}
+
+// Highest-signal defaults that need real marketing copy, not word swaps.
+const CATEGORY_DEFAULTS = {
+  gym: {
+    hero_kicker: 'Train With Coaches Who Notice',
+    hero_cta_primary: 'Start Free Trial',
+    hero_cta_secondary: 'See Membership Plans',
+    enquiry_form_title: 'Book a Free Trial',
+    admission_form_kicker: 'Memberships open for',
+    btn_parent_login: 'Member Login',
+    btn_portal_login: 'Member Login',
+    trusted_title_1: 'TRUSTED BY MEMBERS',
+    trusted_title_2: 'ACROSS THE CITY',
+    campus_explore_title: 'Tour The Training Floor',
+    labs_title: 'Every Zone, Built For Progress',
+    achievers_title: 'Real Member Transformations',
+    sip_title: 'PERSONAL TRAINING & NUTRITION',
+    sip_sub: 'STRENGTH | FAT LOSS | MOBILITY | HIIT',
+    badge_label: 'Strength & Conditioning Studio',
+  },
+  hospital: {
+    hero_cta_primary: 'Book an Appointment',
+    hero_cta_secondary: 'Find a Doctor',
+    enquiry_form_title: 'Request a Callback',
+    admission_form_kicker: 'Appointments open for',
+    btn_parent_login: 'Patient Portal',
+    btn_portal_login: 'Patient Portal',
+    trusted_title_1: 'TRUSTED BY FAMILIES',
+    trusted_title_2: 'IN THE CITY',
+    academics_title: 'Departments & Specialities',
+    faq_title: 'Patient Questions',
+    programmes_title: 'Departments & Services',
+    principal_message_title: 'Message From The Medical Director',
+    badge_label: 'Multispeciality Hospital & Clinic',
+  },
+  tax: {
+    hero_cta_primary: 'Book a Consultation',
+    hero_cta_secondary: 'See Services',
+    enquiry_form_title: 'Request a Quote',
+    btn_parent_login: 'Client Login',
+    btn_portal_login: 'Client Login',
+    trusted_title_1: 'TRUSTED BY CLIENTS',
+    trusted_title_2: 'NATIONWIDE',
+    academics_title: 'Services & Expertise',
+    faq_title: 'Client Questions',
+    programmes_title: 'Services We Handle',
+    principal_message_title: "Managing Partner's Message",
+    badge_label: 'Tax, Bookkeeping & Advisory',
+  },
+};
+
+// Field labels that need a different name than the vocabulary swap gives.
+const CATEGORY_FIELD_LABELS = {
+  gym: {
+    sip_title: 'Signature programme heading',
+    sip_sub: 'Signature programme subtitle',
+    campus_life_heading_1: 'Studio life heading line 1',
+    btn_parent_login: 'Member login button',
+    btn_portal_login: 'Member login (mobile)',
+    admission_form_kicker: 'Membership form kicker',
+  },
+  hospital: {
+    sip_title: 'Speciality programme heading',
+    sip_sub: 'Speciality programme subtitle',
+    btn_parent_login: 'Patient portal button',
+    btn_portal_login: 'Patient portal (mobile)',
+  },
+  tax: {
+    sip_title: 'Flagship service heading',
+    sip_sub: 'Flagship service subtitle',
+    btn_parent_login: 'Client login button',
+    btn_portal_login: 'Client login (mobile)',
+  },
+};
+
+const BASE_CATEGORY = (category) => {
+  const id = String(category || '').toLowerCase();
+  if (['school', 'coaching', 'university'].includes(id)) return id;
+  return id || 'school';
+};
+
+/** Section toggles worded for the client's category. */
+export function sectionLabels(category) {
+  const id = BASE_CATEGORY(category);
+  return Object.fromEntries(Object.entries(SECTION_LABELS).map(([k, v]) => [k, localize(id, v)]));
+}
+
+/** Text catalogue with industry-aware labels and defaults. */
+export function textCatalog(category) {
+  const id = BASE_CATEGORY(category);
+  const overrides = CATEGORY_DEFAULTS[id] || {};
+  const labelOverrides = CATEGORY_FIELD_LABELS[id] || {};
+  return TEXT_CATALOG.map((group) => ({
+    group: localize(id, group.group),
+    fields: group.fields.map((f) => ({
+      ...f,
+      label: labelOverrides[f.key] || localize(id, f.label),
+      def: overrides[f.key] || localize(id, f.def || ''),
+    })),
+  }));
+}
+
+/** Navbar fallback labels for clients without an AI theme menu. */
+export function localNavDefaults(category) {
+  const id = BASE_CATEGORY(category);
+  return NAV_DEFAULTS.map((n) => ({ ...n, label: localize(id, n.label) }));
+}
 
 export const NAV_DEFAULTS = [
   { id: 'home', label: 'HOME' },
@@ -10,6 +308,226 @@ export const NAV_DEFAULTS = [
   { id: 'admissions', label: 'ADMISSIONS' },
   { id: 'contact', label: 'CONTACT' },
 ];
+
+/**
+ * Elementor-style section library for the visual editor. Every entry is a real,
+ * renderable layout — the copy is category-aware (a gym never gets "our school")
+ * and every text stays click-to-edit after it is added.
+ */
+export const BLOCK_KINDS = [
+  {
+    kind: 'text',
+    label: 'Text block',
+    hint: 'Heading + paragraph',
+    icon: '¶',
+    defaults: (c) => ({ kicker: '', title: c.title, body: c.body }),
+  },
+  {
+    kind: 'split',
+    label: 'Image + text',
+    hint: 'Two columns',
+    icon: '▤',
+    defaults: (c) => ({ kicker: c.kicker, title: c.title, body: c.body, image: '' }),
+  },
+  {
+    kind: 'list',
+    label: 'Bullet list',
+    hint: 'Point by point',
+    icon: '•',
+    defaults: (c) => ({ title: c.listTitle, items: [...c.bullets] }),
+  },
+  {
+    kind: 'cards',
+    label: '2 / 3 column cards',
+    hint: 'Same box, many cards',
+    icon: '▥',
+    defaults: (c) => ({ title: c.cardsTitle, items: [...c.cards], item_icons: [] }),
+  },
+  {
+    kind: 'carousel',
+    label: 'Carousel',
+    hint: 'Swipeable cards, one row',
+    icon: '⧉',
+    defaults: (c) => ({ title: c.cardsTitle, body: '', items: [...c.cards], item_icons: [] }),
+  },
+  {
+    kind: 'cta',
+    label: 'CTA banner',
+    hint: 'Headline + button',
+    icon: '➜',
+    defaults: (c) => ({ title: c.cta, body: c.ctaBody, cta_label: c.ctaBtn, cta_href: '/contact' }),
+  },
+  {
+    kind: 'stats',
+    label: 'Number strip',
+    hint: '4 stats in a row',
+    icon: '№',
+    defaults: (c) => ({ title: '', items: [...c.stats] }),
+  },
+  {
+    kind: 'banner',
+    label: 'Full-width notice',
+    hint: 'Thin highlighted strip',
+    icon: '▬',
+    defaults: (c) => ({ body: c.notice }),
+  },
+  {
+    kind: 'icons',
+    label: 'Icon row',
+    hint: 'Icons with short labels',
+    icon: '✦',
+    defaults: (c) => ({ title: '', items: [...c.iconItems], item_icons: [] }),
+  },
+  {
+    kind: 'slider',
+    label: 'Image slider',
+    hint: 'Big swipeable photos',
+    icon: '▣',
+    defaults: (c) => ({ title: c.sliderTitle, body: '', images: [], items: [], cta_label: '', cta_href: '' }),
+  },
+  {
+    kind: 'gallery',
+    label: 'Photo grid',
+    hint: 'A block of photos',
+    icon: '⊞',
+    defaults: (c) => ({ title: c.galleryTitle, body: '', images: [] }),
+  },
+  {
+    kind: 'video',
+    label: 'Video',
+    hint: 'YouTube or Vimeo link',
+    icon: '▶',
+    defaults: (c) => ({ title: c.videoTitle, body: '', video_url: '' }),
+  },
+  {
+    kind: 'table',
+    label: 'Table',
+    hint: 'Rows + columns',
+    icon: '▦',
+    defaults: (c) => ({
+      title: c.tableTitle,
+      body: c.tableBody,
+      headers: [...c.tableHeaders],
+      rows: c.tableRows.map((r) => [...r]),
+    }),
+  },
+];
+
+/** Category-native placeholder copy so a new section never reads like a school. */
+export function blockCopy(category) {
+  const id = String(category || 'school').toLowerCase();
+  const isEdu = ['school', 'coaching', 'university'].includes(id);
+  const base = {
+    school: {
+      title: 'A new section',
+      body: 'Replace this with what matters most — your curriculum, your facilities, your promise to parents.',
+      listTitle: 'Why families choose us',
+      bullets: ['Small class sizes', 'Experienced faculty', 'Safe, green campus'],
+      cardsTitle: 'What we offer',
+      cards: ['Strong academics', 'Sports & arts', 'Counselling support'],
+      cta: 'Admissions open — book a campus visit',
+      ctaBody: 'Meet the teachers and see the classrooms before you decide.',
+      ctaBtn: 'Book a visit',
+      stats: ['30+ years', '1:20 ratio', '98% results', '4 campuses'],
+      notice: 'Admissions for the new session are open — limited seats per class.',
+      kicker: 'SHAPING FUTURES',
+      tableTitle: 'At a glance',
+      tableBody: 'A quick comparison parents can scan in seconds.',
+      tableHeaders: ['Class', 'Board', 'Annual fee'],
+      tableRows: [
+        ['Nursery – KG', 'CBSE', '₹ 48,000'],
+        ['Class I – V', 'CBSE', '₹ 62,000'],
+        ['Class VI – X', 'CBSE', '₹ 78,000'],
+        ['Class XI – XII', 'CBSE', '₹ 92,000'],
+      ],
+    },
+    gym: {
+      title: 'A new section', body: 'Say what makes your coaching different — the plan, the coaches, the results.',
+      listTitle: 'Why members stay', bullets: ['Certified coaches', 'Small batches', 'Progress tracking'],
+      cardsTitle: 'Programmes', cards: ['Strength', 'Fat loss', 'Mobility'],
+      cta: 'Start with a free trial session', ctaBody: 'One session with a coach — no card needed.',
+      ctaBtn: 'Claim free trial', stats: ['12 coaches', '500+ members', '6am–11pm', '3 studios'],
+      notice: 'New batch starts Monday — 8 spots left.', kicker: 'TRAIN SMARTER',
+      tableTitle: 'Plans & timings',
+      tableBody: 'Pick a batch that fits your day.',
+      tableHeaders: ['Plan', 'Timings', 'Monthly fee'],
+      tableRows: [
+        ['Morning batch', '6:00 – 8:00 am', '₹ 2,500'],
+        ['Evening batch', '6:00 – 9:00 pm', '₹ 3,000'],
+        ['Personal training', 'By slot', '₹ 6,000'],
+      ],
+    },
+    hospital: {
+      title: 'A new section', body: 'Explain the speciality, the team and the care pathway in plain language.',
+      listTitle: 'Why patients choose us', bullets: ['24×7 emergency', 'Cashless insurance', 'Same-day diagnostics'],
+      cardsTitle: 'Specialities', cards: ['Cardiology', 'Orthopaedics', 'Paediatrics'],
+      cta: 'Book an appointment with a specialist', ctaBody: 'Pick a slot online — no waiting at the counter.',
+      ctaBtn: 'Book appointment', stats: ['24×7 care', '40+ doctors', '120 beds', '3 units'],
+      notice: 'Free health check-up camp this Sunday, 9am–1pm.', kicker: 'CARE YOU CAN TRUST',
+      tableTitle: 'Consultation & charges',
+      tableBody: 'Transparent pricing before you book.',
+      tableHeaders: ['Service', 'Availability', 'Fee'],
+      tableRows: [
+        ['General consultation', 'Mon – Sat, 9am – 6pm', '₹ 500'],
+        ['Specialist OPD', 'Mon – Fri, 10am – 2pm', '₹ 900'],
+        ['Health check-up', 'Daily, 7am – 10am', '₹ 1,500'],
+      ],
+    },
+  };
+  const copy = base[id] || {
+    title: 'A new section',
+    body: 'Add the details that turn a visitor into a customer — what you do, how it works, why you.',
+    listTitle: 'Why clients choose us', bullets: ['Transparent pricing', 'Fast turnaround', 'Dedicated expert'],
+    cardsTitle: 'What we do', cards: ['Service one', 'Service two', 'Service three'],
+    cta: 'Talk to an expert today', ctaBody: 'A short call is usually enough to know if we fit.',
+    ctaBtn: 'Get started', stats: ['10+ years', '500+ clients', '4.9★ rating', '3 offices'],
+    notice: 'Limited slots for this month — book early.', kicker: isEdu ? 'EXCELLENCE' : 'OUR WORK',
+    tableTitle: 'Packages & pricing',
+    tableBody: 'Compare what each plan includes.',
+    tableHeaders: ['Plan', 'What you get', 'From'],
+    tableRows: [
+      ['Starter', 'Audit + 1 channel', '₹ 25,000 / mo'],
+      ['Growth', '3 channels + reporting', '₹ 55,000 / mo'],
+      ['Scale', 'Full funnel + strategy', '₹ 1,10,000 / mo'],
+    ],
+  };
+  return {
+    ...copy,
+    isEdu,
+    // Icon-row defaults (label + a category-native icon each).
+    iconItems: copy.bullets.slice(0, 4),
+    sliderTitle: 'Highlights',
+    galleryTitle: 'Photo gallery',
+    videoTitle: 'Watch our story',
+    tableTitle: copy.tableTitle,
+    tableBody: copy.tableBody,
+    tableHeaders: [...copy.tableHeaders],
+    tableRows: copy.tableRows.map((r) => [...r]),
+  };
+}
+
+let blockSeq = 0;
+/** Sections whose rows can carry their own icon (picked by name, no upload). */
+export const ICON_BLOCK_KINDS = ['cards', 'carousel', 'icons'];
+
+/** New section payload — a real block the renderer can show immediately. */
+export function makeBlock(kind, category) {
+  const meta = BLOCK_KINDS.find((b) => b.kind === kind) || BLOCK_KINDS[0];
+  blockSeq += 1;
+  const block = {
+    id: `block_${Date.now().toString(36)}${blockSeq}`,
+    kind: meta.kind,
+    align: 'left',
+    font: 'inherit',
+    color: 'inherit',
+    ...meta.defaults(blockCopy(category)),
+  };
+  // Seed a *different* icon per row, so four cards never repeat one glyph.
+  if (ICON_BLOCK_KINDS.includes(block.kind) && Array.isArray(block.items)) {
+    block.item_icons = block.items.map((_v, i) => categoryIconName(category, i));
+  }
+  return block;
+}
 
 export const SECTION_LABELS = {
   header_bar: 'Top utility bar',
@@ -219,25 +737,75 @@ export const TEXT_CATALOG = [
   },
 ];
 
-const EMPTY = { sections: {}, labels: {}, texts: {}, nav: [], gallery_mode: 'grid', hidden_gallery: [] };
+const EMPTY = { sections: {}, labels: {}, texts: {}, nav: [], gallery_mode: 'grid', hidden_gallery: [], hidden_tiles: [], hidden_items: [], lists: {}, blocks: [] };
 
 export function getThemeControls(w) {
   const raw = w?.theme_controls && typeof w.theme_controls === 'object' ? w.theme_controls : EMPTY;
-  return {
+  const out = {
     sections: raw.sections && typeof raw.sections === 'object' ? raw.sections : {},
     labels: raw.labels && typeof raw.labels === 'object' ? raw.labels : {},
     texts: raw.texts && typeof raw.texts === 'object' ? raw.texts : {},
     nav: Array.isArray(raw.nav) ? raw.nav : [],
     gallery_mode: raw.gallery_mode === 'plain' ? 'plain' : 'grid',
     hidden_gallery: Array.isArray(raw.hidden_gallery) ? raw.hidden_gallery : [],
+    hidden_tiles: Array.isArray(raw.hidden_tiles) ? raw.hidden_tiles : [],
+    hidden_items: Array.isArray(raw.hidden_items) ? raw.hidden_items.map(String) : [],
+    lists: raw.lists && typeof raw.lists === 'object' ? raw.lists : {},
+    icons: raw.icons && typeof raw.icons === 'object' ? raw.icons : {},
+    section_style: raw.section_style && typeof raw.section_style === 'object' ? raw.section_style : {},
+    blocks: Array.isArray(raw.blocks) ? raw.blocks : [],
+    pages: Array.isArray(raw.pages) ? raw.pages : [],
   };
+  // Non-enumerable so it never leaks into the saved theme_controls JSON, but
+  // every text lookup can pick industry wording instead of school wording.
+  Object.defineProperty(out, 'category', {
+    value: String(w?.category || w?.business_category || w?.theme_category || 'school').toLowerCase(),
+    enumerable: false,
+  });
+  return out;
+}
+
+/**
+ * Elements the client removed from the page (Edit Theme → click → Remove).
+ * Stored as logical paths (`stats.1`, `hero_title`), so a removed element is
+ * hidden on the live site and can be brought back from Restore.
+ */
+export function hiddenPaths(controls) {
+  return getThemeControls({ theme_controls: controls }).hidden_items;
+}
+
+/** True when `path` (or a parent of it) was removed by the client. */
+export function isPathHidden(controls, path) {
+  const p = String(path || '').trim();
+  if (!p) return false;
+  return hiddenPaths(controls).some((h) => h === p || p.startsWith(`${h}.`));
+}
+
+/** Group path for a repeatable row: `stats.2.value` → `stats.2`. */
+export function groupPathFor(path) {
+  const parts = String(path || '').split('.').filter(Boolean);
+  if (parts.length >= 3 && /^\d+$/.test(parts[1])) return `${parts[0]}.${parts[1]}`;
+  if (parts.length === 2 && /^\d+$/.test(parts[1])) return `${parts[0]}.${parts[1]}`;
+  return parts.join('.');
+}
+
+/** One repeatable list: saved rows win, else the theme's own defaults. */
+export function getList(controls, key, defaults = []) {
+  const saved = controls?.lists?.[key];
+  if (Array.isArray(saved) && saved.length) return saved.map((v) => String(v));
+  return (Array.isArray(defaults) ? defaults : []).map((v) => String(v));
+}
+
+/** Custom menu links the client added from the visual editor. */
+export function customNavLinks(controls) {
+  return (controls?.nav || []).filter((row) => row && row.custom && row.visible !== false);
 }
 
 /** Any hardcoded theme text — override from Super Admin, else catalog default, else theme fallback. */
 export function txt(controls, key, fallback = '') {
   const val = controls?.texts?.[key];
   if (val && String(val).trim()) return val;
-  const def = textDefaults()[key];
+  const def = textDefaults(controls?.category || 'school')[key];
   return (def && String(def).trim()) || fallback;
 }
 
@@ -281,9 +849,9 @@ export function plainGallery(controls) {
 }
 
 /** Every known text key with its built-in default (editor seeds inputs from this). */
-export function textDefaults() {
+export function textDefaults(category = 'school') {
   const out = {};
-  TEXT_CATALOG.forEach((group) =>
+  textCatalog(category).forEach((group) =>
     group.fields.forEach((f) => {
       if (!f.labelField) out[f.key] = f.def || '';
     })
@@ -292,9 +860,9 @@ export function textDefaults() {
 }
 
 /** Section-heading defaults (stored in `labels`, not `texts`). */
-export function labelDefaults() {
+export function labelDefaults(category = 'school') {
   const out = {};
-  TEXT_CATALOG.forEach((group) =>
+  textCatalog(category).forEach((group) =>
     group.fields.forEach((f) => {
       if (f.labelField && f.def) out[f.key] = f.def;
     })
@@ -303,10 +871,10 @@ export function labelDefaults() {
 }
 
 /** Resolved text map: saved override first, else the built-in default — never blank. */
-export function resolveTexts(controls) {
+export function resolveTexts(controls, category = 'school') {
   const saved = controls?.texts || {};
   const out = {};
-  Object.entries(textDefaults()).forEach(([key, def]) => {
+  Object.entries(textDefaults(category)).forEach(([key, def]) => {
     const val = saved[key];
     out[key] = val && String(val).trim() ? val : def;
   });
@@ -317,6 +885,6 @@ export function resolveTexts(controls) {
 export function themeText(controls, key, fallback = '') {
   const val = controls?.texts?.[key];
   if (val && String(val).trim()) return val;
-  const def = textDefaults()[key];
+  const def = textDefaults(controls?.category || 'school')[key];
   return (def && String(def).trim()) || fallback;
 }

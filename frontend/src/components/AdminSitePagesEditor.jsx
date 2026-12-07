@@ -4,35 +4,52 @@ import {
   ArrowUp,
   BookOpen,
   Building2,
+  Check,
+  ChevronDown,
   ExternalLink,
   GraduationCap,
+  HelpCircle,
   ImagePlus,
   Loader2,
   Palette,
   Phone,
   Plus,
+  Redo2,
+  RotateCcw,
   Save,
   Sparkles,
   Trash2,
+  Undo2,
   Upload,
   Video,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch, resolveMediaUrl } from '../api/client';
 import { resizeGalleryImage } from '../lib/galleryPhotos';
-import { THEME_IMAGE_SLOTS } from '../lib/themeImages';
+import { getThemeStock, themeImageSlots } from '../lib/themeImages';
+import { SLOT_KEYS } from '../lib/themeStockImages';
+import { siteHref } from '../lib/siteRoutes';
+import { INLINE_MSG, getPath, setPath } from '../lib/inlineEditor';
+import { cleanSlug, makePage } from '../lib/sitePages';
+import { applyAiValues, aiFieldBatches, buildPageBlocks, suggestSections } from '../lib/pageBlueprint';
+import { editorTabs } from '../lib/siteEditorTabs';
+import { siteCopy } from '../lib/siteCategoryCopy';
 import AdminThemeContentPanel from './AdminThemeContentPanel';
 
-const TABS = [
-  { id: 'home', label: 'Home', icon: Building2 },
-  { id: 'about', label: 'About', icon: BookOpen },
-  { id: 'academics', label: 'Academics', icon: GraduationCap },
-  { id: 'admissions', label: 'Admissions', icon: Sparkles },
-  { id: 'gallery', label: 'Gallery', icon: ImagePlus },
-  { id: 'images', label: 'Theme Images', icon: ImagePlus },
-  { id: 'contact', label: 'Contact & Footer', icon: Phone },
-  { id: 'nav', label: 'Navbar · Sections · Texts', icon: Palette },
-];
+// Tab icons are logical — every tab id comes from the theme, not a fixed list.
+const TAB_ICONS = {
+  sparkles: Sparkles,
+  home: Building2,
+  about: BookOpen,
+  services: GraduationCap,
+  admissions: Sparkles,
+  gallery: ImagePlus,
+  faq: HelpCircle,
+  images: ImagePlus,
+  contact: Phone,
+  nav: Palette,
+};
 
 const SOCIAL_KEYS = ['facebook', 'instagram', 'youtube', 'twitter'];
 
@@ -82,15 +99,59 @@ function RowShell({ children, onUp, onDown, onDelete }) {
   );
 }
 
-export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope = 'admin' }) {
+export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope = 'admin', bare = false, onCloseEdit, previewToken = '' }) {
   const isClient = scope === 'client';
+  const copy = useMemo(
+    () => siteCopy(website?.business_category || website?.category),
+    [website?.business_category, website?.category]
+  );
   const base = isClient ? '/website/me' : `/website/admin/clients/${schoolId}`;
-  const [tab, setTab] = useState('home');
+  const [tab, setTab] = useState('inline');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savedAt, setSavedAt] = useState('');
+  const [bareMenu, setBareMenu] = useState(false);
+  const [barePanel, setBarePanel] = useState(false);
+  const [histCounts, setHistCounts] = useState({ undo: 0, redo: 0 });
   const [uploading, setUploading] = useState(false);
   const [data, setData] = useState(null);
   const fileRef = useRef(null);
+  const frameRef = useRef(null);
+  const dataRef = useRef(null);
+  // Live website meta (photo limits etc.) for handlers mounted once.
+  const websiteRef = useRef(null);
+  websiteRef.current = website;
+  // Whole-document undo / redo history, same model as the theme preview page.
+  const undoRef = useRef([]);
+  const redoRef = useRef([]);
+  const broadcastHistory = () => {
+    frameRef.current?.contentWindow?.postMessage(
+      { type: INLINE_MSG, action: 'history', undo: undoRef.current.length, redo: redoRef.current.length },
+      '*'
+    );
+    setHistCounts({ undo: undoRef.current.length, redo: redoRef.current.length });
+  };
+  const pushHistory = (snapshot) => {
+    if (!snapshot) return;
+    undoRef.current.push(JSON.parse(JSON.stringify(snapshot)));
+    if (undoRef.current.length > 60) undoRef.current.shift();
+    redoRef.current = [];
+    broadcastHistory();
+  };
+
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  // Pages mirror the theme: same labels/order as the client's live navbar.
+  const tabs = useMemo(() => {
+    const site = { ...(website || {}), programs: data?.programs || website?.programs || [] };
+    return editorTabs({ website: site, copy });
+  }, [website, data?.programs, copy]);
+
+  useEffect(() => {
+    if (tabs.length && !tabs.some((t) => t.id === tab)) setTab(tabs[0].id);
+  }, [tabs, tab]);
 
   useEffect(() => {
     let alive = true;
@@ -115,6 +176,13 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
           about_title: w.about_title || '',
           about_description: w.about_description || '',
           principal_message: w.principal_message || '',
+          leader_name: w.leader_name || '',
+          leader_designation: w.leader_designation || '',
+          leader_photo_url: w.leader_photo_url || '',
+          leader_experience: w.leader_experience || '',
+          leader_quote: w.leader_quote || '',
+          review_label: w.review_label || '',
+          team: Array.isArray(w.team) ? w.team : [],
           years_excellence: w.years_excellence || '',
           affiliation_no: w.affiliation_no || '',
           school_code: w.school_code || '',
@@ -129,6 +197,7 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
           google_maps_url: w.google_maps_url || '',
           social: w.social || {},
           theme_images: w.theme_images && typeof w.theme_images === 'object' ? w.theme_images : {},
+          theme_controls: res.theme_controls && typeof res.theme_controls === 'object' ? res.theme_controls : {},
           programs: Array.isArray(w.programs) ? w.programs : [],
           gallery: Array.isArray(w.gallery) ? w.gallery : [],
           photos: Array.isArray(w.photos) ? w.photos : [],
@@ -145,6 +214,356 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
 
   const set = (key, val) => setData((d) => ({ ...d, [key]: val }));
   const slug = website?.slug || '';
+  const siteCategory = website?.category || website?.business_category || '';
+  // The message handler below is mounted once, so it reads the latest category
+  // through a ref instead of a stale closure value.
+  const siteCategoryRef = useRef(siteCategory || 'school');
+  siteCategoryRef.current = siteCategory || 'school';
+  // Which page the frame is showing ('' = home) — kept in state so the iframe
+  // src prop never snaps back to the home page after an unrelated re-render.
+  const [framePath, setFramePath] = useState('');
+  const slugRef = useRef('');
+  slugRef.current = slug;
+  useEffect(() => {
+    setFramePath('');
+  }, [slug, siteCategory]);
+  // Visual Editor loads the real published site in an iframe. `?edit=1` turns on
+  // click-to-edit only inside an iframe, so a public visitor can never edit.
+  const editSrc = useMemo(() => {
+    if (!slug) return '';
+    const base = siteHref(siteCategory, slug);
+    // The frame follows the page the client is editing, so a newly created page
+    // opens straight away instead of bouncing back to the home page on re-render.
+    const path = framePath ? `${base}/${framePath}` : base;
+    // A draft (unpublished) site only renders with the admin preview token.
+    const token = previewToken ? `&preview_token=${encodeURIComponent(previewToken)}` : '';
+    return bare
+      ? `${path}?edit=1&chrome=host${token}`
+      : `${path}?edit=1${token}`;
+  }, [siteCategory, slug, framePath, bare, previewToken]);
+
+  // Same page without the edit flag — a real "view" URL that keeps the draft token.
+  const viewSrc = useMemo(() => {
+    if (!editSrc) return '';
+    const [path, q = ''] = editSrc.split('?');
+    const params = new URLSearchParams(q);
+    params.delete('edit');
+    const out = params.toString();
+    return out ? `${path}?${out}` : path;
+  }, [editSrc]);
+
+  const reloadFrame = () => {
+    try {
+      frameRef.current?.contentWindow?.location.reload();
+    } catch {
+      /* ignore */
+    }
+  };
+
+  // Save a patch from the live page, then refresh the frame so the client sees
+  // exactly what the world sees (server-normalised values included).
+  async function persist(next, okMsg) {
+    if (!next) return;
+    pushHistory(dataRef.current);
+    dataRef.current = next;
+    setData(next);
+    try {
+      const res = await apiFetch(`${base}/site-content`, { method: 'PUT', body: JSON.stringify(next) });
+      toast.success(okMsg || 'Saved — live on the site');
+      if (res.website) onSaved?.(res.website);
+      // Push the stored copy straight into the frame so it re-renders in place.
+      // A full reload used to reset the editor panel, which made every nav
+      // click look like it did nothing.
+      const live = res.website || next;
+      frameRef.current?.contentWindow?.postMessage(
+        { type: INLINE_MSG, action: 'site-updated', website: live, theme_controls: res.theme_controls },
+        '*'
+      );
+      frameRef.current?.contentWindow?.postMessage({ type: INLINE_MSG, action: 'saved' }, '*');
+    } catch (err) {
+      toast.error(err.message || 'Save failed');
+      reloadFrame();
+    }
+  }
+
+  useEffect(() => {
+    function onMsg(event) {
+      const msg = event.data;
+      if (!msg || msg.type !== INLINE_MSG) return;
+      if (frameRef.current && event.source && event.source !== frameRef.current.contentWindow) return;
+      if (msg.action === 'update') {
+        persist(setPath(dataRef.current || {}, msg.key, msg.value));
+      } else if (msg.action === 'hide-item') {
+        // Remove one element from the page (a stats card, a highlight, a single
+        // field). The theme row is untouched — Restore brings it back.
+        const path = String(msg.path || '').trim();
+        const cur = dataRef.current || {};
+        const rows = Array.isArray(cur.theme_controls?.hidden_items)
+          ? cur.theme_controls.hidden_items
+          : [];
+        if (!path || rows.includes(path)) return;
+        persist(setPath(cur, 'theme_controls.hidden_items', [...rows, path]), `${msg.label || 'Element'} removed — Restore to bring it back`);
+      } else if (msg.action === 'restore-item') {
+        // Put this one element back exactly as the shared theme shipped it.
+        (async () => {
+          const reply = (payload) =>
+            frameRef.current?.contentWindow?.postMessage({ type: INLINE_MSG, ...payload }, '*');
+          try {
+            const res = await apiFetch(`${base}/theme-restore`, {
+              method: 'POST',
+              body: JSON.stringify({
+                scope: 'item',
+                keys: [msg.key].filter(Boolean),
+                paths: [msg.path].filter(Boolean),
+              }),
+            });
+            const live = res.website || {};
+            setData((d) => ({
+              ...(d || {}),
+              theme_images: live.theme_images || {},
+              theme_controls: res.theme_controls || live.theme_controls || {},
+            }));
+            dataRef.current = {
+              ...(dataRef.current || {}),
+              theme_images: live.theme_images || {},
+              theme_controls: res.theme_controls || live.theme_controls || {},
+            };
+            if (live && Object.keys(live).length) onSaved?.(live);
+            frameRef.current?.contentWindow?.postMessage(
+              {
+                type: INLINE_MSG,
+                action: 'site-updated',
+                website: live,
+                theme_controls: res.theme_controls || live.theme_controls,
+              },
+              '*'
+            );
+            toast.success('Element restored from the theme');
+            reply({ action: 'saved' });
+          } catch (err) {
+            toast.error(err.message || 'Could not restore this element');
+            reloadFrame();
+          }
+        })();
+      } else if (msg.action === 'ready') {
+        broadcastHistory();
+      } else if (msg.action === 'undo' || msg.action === 'redo') {
+        const from = msg.action === 'undo' ? undoRef.current : redoRef.current;
+        const to = msg.action === 'undo' ? redoRef.current : undoRef.current;
+        if (!from.length) return;
+        const snapshot = from.pop();
+        to.push(JSON.parse(JSON.stringify(dataRef.current || {})));
+        dataRef.current = snapshot;
+        setData(snapshot);
+        (async () => {
+          try {
+            const res = await apiFetch(`${base}/site-content`, { method: 'PUT', body: JSON.stringify(snapshot) });
+            if (res.website) onSaved?.(res.website);
+            frameRef.current?.contentWindow?.postMessage(
+              { type: INLINE_MSG, action: 'site-updated', website: res.website || snapshot, theme_controls: res.theme_controls },
+              '*'
+            );
+          } catch (err) {
+            toast.error(err.message || 'Undo failed');
+            reloadFrame();
+          } finally {
+            broadcastHistory();
+          }
+        })();
+      } else if (msg.action === 'save-now') {
+        // Manual Save from the editor: write the whole document once and confirm it.
+        (async () => {
+          const reply = (payload) =>
+            frameRef.current?.contentWindow?.postMessage({ type: INLINE_MSG, ...payload }, '*');
+          try {
+            const res = await apiFetch(`${base}/site-content`, { method: 'PUT', body: JSON.stringify(dataRef.current || {}) });
+            const at = new Date().toLocaleTimeString();
+            toast.success('All changes saved');
+            if (res?.website) onSaved?.(res.website);
+            reply({ action: 'save-verified', at, ok: true });
+          } catch (err) {
+            reply({ action: 'error', message: err.message || 'Save failed' });
+          }
+        })();
+      } else if (msg.action === 'pages-get') {
+        const rows = dataRef.current?.theme_controls?.pages;
+        frameRef.current?.contentWindow?.postMessage(
+          { type: INLINE_MSG, action: 'pages-result', pages: Array.isArray(rows) ? rows : [] },
+          '*'
+        );
+      } else if (msg.action === 'open-page') {
+        const pageSlug = String(msg.slug || '').trim();
+        const siteSlug = slugRef.current;
+        if (pageSlug && siteSlug && frameRef.current) {
+          setFramePath(pageSlug);
+          frameRef.current.src = `${siteHref(siteCategoryRef.current, siteSlug)}/${pageSlug}?edit=1${
+            previewToken ? `&preview_token=${encodeURIComponent(previewToken)}` : ''
+          }`;
+        }
+      } else if (msg.action === 'page-add') {
+        (async () => {
+          const reply = (payload) =>
+            frameRef.current?.contentWindow?.postMessage({ type: INLINE_MSG, ...payload }, '*');
+          const rows = Array.isArray(dataRef.current?.theme_controls?.pages) ? dataRef.current.theme_controls.pages : [];
+          const label = String(msg.label || '').trim().slice(0, 60);
+          const slug = cleanSlug(msg.slug) || cleanSlug(label);
+          if (!label || !slug || rows.some((p) => cleanSlug(p?.slug) === slug)) {
+            toast.error('That page URL is already used.');
+            reply({ action: 'pages-result', pages: rows, note: `/${slug} is already used — pick another URL.` });
+            return;
+          }
+          let draft = makePage(label, slug, rows.length);
+          // A page is built from real sections — never a blank sheet. The client
+          // picks the sections in the editor; the AI fills those exact sections.
+          const kinds = Array.isArray(msg.sections) && msg.sections.length ? msg.sections : suggestSections(label);
+          const category = siteCategoryRef.current || 'school';
+          const blocks = buildPageBlocks(kinds, category);
+          draft = { ...draft, title: label, body: '', blocks };
+          let note = `Page /${slug} added with ${blocks.length} sections — click any text to edit it.`;
+          if (msg.ai) {
+            try {
+              let written = blocks;
+              for (const batch of aiFieldBatches(blocks, label)) {
+                const res = await apiFetch(isClient ? '/website/ai/site-text' : `/website/admin/clients/${schoolId}/ai-site-text`, {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    mode: 'generate',
+                    section: label,
+                    tone: msg.tone || 'professional',
+                    instruction: `Write the ${kinds.length} sections of the “${label}” page for this website. ${
+                      String(msg.brief || '').slice(0, 400) || ''
+                    } Keep every line short and specific to ${label}.`,
+                    category,
+                    fields: batch,
+                  }),
+                });
+                const values = res?.values && typeof res.values === 'object' ? res.values : {};
+                written = applyAiValues(written, values);
+              }
+              draft = { ...draft, blocks: written };
+              note = `Page /${slug} written with AI — ${written.length} sections ready to review.`;
+            } catch (err) {
+              note = `Page /${slug} added with ${blocks.length} empty sections — AI text failed: ${err.message || 'try again'}`;
+            }
+          }
+          await persist(
+            setPath(dataRef.current || {}, 'theme_controls.pages', [...rows, draft]),
+            note
+          );
+          reply({
+            action: 'pages-result',
+            pages: Array.isArray(dataRef.current?.theme_controls?.pages) ? dataRef.current.theme_controls.pages : [],
+            note,
+            // The freshly created page opens itself (client-side route, no reload)
+            created: slug,
+          });
+        })();
+      } else if (msg.action === 'page-remove') {
+        const rows = Array.isArray(dataRef.current?.theme_controls?.pages) ? dataRef.current.theme_controls.pages : [];
+        persist(setPath(dataRef.current || {}, 'theme_controls.pages', rows.filter((p) => p?.id !== msg.id)), 'Page removed');
+      } else if (msg.action === 'ai') {
+        (async () => {
+          const reply = (payload) =>
+            frameRef.current?.contentWindow?.postMessage({ type: INLINE_MSG, requestId: msg.requestId, ...payload }, '*');
+          try {
+            const res = await apiFetch(isClient ? '/website/ai/site-text' : `/website/admin/clients/${schoolId}/ai-site-text`, {
+              method: 'POST',
+              body: JSON.stringify({
+                fields: Array.isArray(msg.fields) ? msg.fields : [],
+                mode: msg.mode || 'rewrite',
+                section: msg.section || '',
+                tone: msg.tone || '',
+                instruction: msg.instruction || '',
+                category: siteCategoryRef.current || 'school',
+              }),
+            });
+            const values = res?.values && typeof res.values === 'object' ? res.values : {};
+            if (!Object.keys(values).length) throw new Error('AI returned no text. Try again.');
+            if (msg.mode === 'fill') {
+              let next = dataRef.current || {};
+              Object.entries(values).forEach(([k, v]) => {
+                next = setPath(next, k, v);
+              });
+              persist(next, `${Object.keys(values).length} elements written with AI`);
+              reply({ action: 'ai-result', values });
+            } else {
+              reply({ action: 'ai-result', values });
+            }
+          } catch (err) {
+            reply({ action: 'ai-error', message: err.message || 'AI request failed' });
+            toast.error(err.message || 'AI request failed');
+          }
+        })();
+      } else if (msg.action === 'photo-add' && Array.isArray(msg.files) && msg.files.length) {
+        (async () => {
+          const reply = (payload) =>
+            frameRef.current?.contentWindow?.postMessage({ type: INLINE_MSG, ...payload }, '*');
+          try {
+            const added = [];
+            for (const file of msg.files.slice(0, 15)) {
+              const fd = new FormData();
+              fd.append('file', file);
+              const up = await apiFetch('/media/gallery-photo', { method: 'POST', body: fd });
+              if (up?.url) added.push({ url: up.url, caption: '' });
+            }
+            if (!added.length) throw new Error('No photo could be uploaded.');
+            const cur = dataRef.current || {};
+            const path = msg.key || 'photos';
+            const rows = Array.isArray(getPath(cur, path)) ? getPath(cur, path) : [];
+            const cap = Math.max(1, Number(websiteRef.current?.gallery_photo_limit) || 50);
+            const room = Math.max(0, cap - rows.length);
+            if (!room) throw new Error(`Photo limit reached (${cap}). Delete one to add another.`);
+            await persist(
+              setPath(cur, path, [...rows, ...added.slice(0, room)]),
+              `${Math.min(added.length, room)} photo added`
+            );
+            reply({ action: 'photos-added', count: Math.min(added.length, room) });
+          } catch (err) {
+            toast.error(err.message || 'Photo upload failed');
+            reply({ action: 'error', message: err.message || 'Photo upload failed' });
+          }
+        })();
+      } else if (msg.action === 'image-file' && msg.file) {
+        (async () => {
+          try {
+            const fd = new FormData();
+            fd.append('file', msg.file);
+            const up = await apiFetch('/media/website-image', { method: 'POST', body: fd });
+            await persist(setPath(dataRef.current || {}, msg.key, up.url), 'Photo updated');
+          } catch (err) {
+            toast.error(err.message || 'Photo upload failed');
+            reloadFrame();
+          }
+        })();
+      }
+    }
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base]);
+  // Image slots are worded for this client's industry (gym ≠ smart classrooms)
+  // and preview the exact stock photo the live theme renders right now.
+  const imageSlots = useMemo(
+    () =>
+      themeImageSlots(
+        copy.id,
+        `${website?.theme_label || website?.theme_color || website?.brand_name || 'Your Institution'}#${
+          website?.theme_design?.image_variant || 0
+        }`
+      ),
+    [copy.id, website?.theme_label, website?.theme_color, website?.brand_name, website?.theme_design?.image_variant]
+  );
+  const themeStock = useMemo(() => getThemeStock(website), [website]);
+  // The live gallery falls back to these five category photos until the client uploads.
+  const stockGallery = useMemo(
+    () =>
+      SLOT_KEYS.slice(1).map((key) => ({
+        key,
+        url: themeStock[key],
+        label: imageSlots.find((s) => s.key === key)?.label || key,
+      })),
+    [themeStock, imageSlots]
+  );
 
   const listOps = (key) => ({
     add: (row) => setData((d) => ({ ...d, [key]: [...(d[key] || []), row] })),
@@ -167,6 +586,39 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
   });
 
   const programs = useMemo(() => listOps('programs'), []);
+  const [newCategory, setNewCategory] = useState('');
+
+  const programmeGroups = useMemo(() => {
+    const groups = new Map();
+    (data?.programs || []).forEach((p, idx) => {
+      const key = String(p.category || '').trim();
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push({ p, idx });
+    });
+    return [...groups.entries()].map(([name, rows]) => ({ name, rows }));
+  }, [data]);
+
+  function addCategory() {
+    const name = newCategory.trim();
+    if (!name) return;
+    const exists = (data.programs || []).some((p) => String(p.category || '').trim().toLowerCase() === name.toLowerCase());
+    if (!exists) programs.add({ title: '', description: '', category: name, meta: '' });
+    setNewCategory('');
+  }
+
+  function renameCategory(oldName, nextName) {
+    setData((d) => ({
+      ...d,
+      programs: (d.programs || []).map((p) => (String(p.category || '').trim() === oldName ? { ...p, category: nextName } : p)),
+    }));
+  }
+
+  function removeCategory(name) {
+    setData((d) => ({
+      ...d,
+      programs: (d.programs || []).map((p) => (String(p.category || '').trim() === name ? { ...p, category: '' } : p)),
+    }));
+  }
   const gallery = useMemo(() => listOps('gallery'), []);
   const photos = useMemo(() => listOps('photos'), []);
   const videos = useMemo(() => listOps('videos'), []);
@@ -183,6 +635,22 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
       toast.success('Logo uploaded — remember to Save');
     } catch (err) {
       toast.error(err.message || 'Logo upload failed');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function uploadLeader(file) {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await apiFetch('/media/website-image', { method: 'POST', body: fd });
+      set('leader_photo_url', res.url);
+      toast.success('Leader photo uploaded — remember to Save');
+    } catch (err) {
+      toast.error(err.message || 'Photo upload failed');
     } finally {
       setUploading(false);
     }
@@ -237,12 +705,85 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
       });
       toast.success(res.message || 'Website content saved');
       if (res.website) onSaved?.(res.website);
+      setSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      frameRef.current?.contentWindow?.postMessage({ type: INLINE_MSG, action: 'saved' }, '*');
     } catch (err) {
       toast.error(err.message || 'Save failed');
     } finally {
       setSaving(false);
     }
   }
+
+  // Undo a theme customisation back to the design as shipped. Overrides are only
+  // ever stored on this client's own row, so other clients sharing the same
+  // design keep their own look.
+  const RESTORE_SCOPES = [
+    { scope: 'images', label: 'Original images', hint: 'Hero, banners & photos' },
+    { scope: 'texts', label: 'Original wording', hint: 'All overridden copy & labels' },
+    { scope: 'sections', label: 'Show all sections', hint: 'Un-hide sections and cards' },
+    { scope: 'removed', label: 'Bring back removed elements', hint: 'Texts you deleted from the page' },
+    { scope: 'style', label: 'Original colours & font', hint: 'Brand colour, font, section skin' },
+    { scope: 'all', label: 'Restore the whole theme', hint: 'Everything above (contact details are kept)' },
+  ];
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoring, setRestoring] = useState('');
+
+  async function restoreTheme(scope, label) {
+    if (!window.confirm(`Restore ${label.toLowerCase()}? Your current customisations for this are removed.`)) return;
+    setRestoring(scope);
+    try {
+      const res = await apiFetch(`${base}/theme-restore`, {
+        method: 'POST',
+        body: JSON.stringify({ scope }),
+      });
+      toast.success(res.message || 'Theme restored');
+      if (res.website) {
+        // Only the presentation drafts change; contact details and galleries stay.
+        setData((d) => ({
+          ...d,
+          theme_images: res.website.theme_images || {},
+          theme_controls: res.website.theme_controls || {},
+        }));
+        onSaved?.(res.website);
+      }
+      reloadFrame();
+      setRestoreOpen(false);
+    } catch (err) {
+      toast.error(err.message || 'Could not restore the theme');
+    } finally {
+      setRestoring('');
+    }
+  }
+
+  // Command the frame's inline editor (same channel the theme page uses).
+  const postToFrame = (payload) => {
+    frameRef.current?.contentWindow?.postMessage({ type: INLINE_MSG, ...payload }, '*');
+  };
+
+  const faqsCard = (
+    <Card
+      title={`${copy.faqs} (${data?.faqs?.length || 0})`}
+      action={
+        <button
+          type="button"
+          onClick={() => faqs.add({ question: '', answer: '' })}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#EE6330] text-white text-[10px] font-bold"
+        >
+          <Plus className="w-3 h-3" /> Add FAQ
+        </button>
+      }
+    >
+      {(data?.faqs || []).length === 0 && <p className="text-[11px] text-gray-400">No FAQs yet.</p>}
+      <div className="space-y-1.5">
+        {(data?.faqs || []).map((f, idx) => (
+          <RowShell key={idx} onUp={() => faqs.move(idx, -1)} onDown={() => faqs.move(idx, 1)} onDelete={() => faqs.remove(idx)}>
+            <Text label={copy.faqQuestion} value={f.question} onChange={(v) => faqs.patch(idx, { question: v })} />
+            <Text label="Answer" value={f.answer} onChange={(v) => faqs.patch(idx, { answer: v })} rows={2} />
+          </RowShell>
+        ))}
+      </div>
+    </Card>
+  );
 
   if (loading) {
     return (
@@ -253,27 +794,160 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
   }
   if (!data) return <div className="py-8 text-center text-xs text-gray-400">No website data.</div>;
 
+  // ── Bare mode: exactly the Website Themes → View → Edit chrome ──────────────
+  // No toolbar and no side panels — the client's real site fills the tab and a
+  // single floating pill runs the editor, just like the theme preview page.
+  if (bare) {
+    const liveHref = slug ? siteHref(siteCategory, slug) : '';
+    return (
+      <div className="relative min-h-screen bg-white">
+        {editSrc ? (
+          <iframe
+            ref={frameRef}
+            src={editSrc}
+            title="Visual website editor"
+            className="block h-screen w-full border-0 bg-white"
+          />
+        ) : (
+          <div className="py-24 text-center text-xs text-gray-400">
+            Publish this client's website first — the visual editor edits the live page.
+          </div>
+        )}
+        <div
+          className="fixed right-3 top-3 z-[10002] flex items-center gap-1 rounded-full bg-[#0f172a]/95 p-1 shadow-xl"
+          onMouseLeave={() => setBareMenu(false)}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const next = !barePanel;
+              setBarePanel(next);
+              postToFrame({ action: 'toggle-panel' });
+            }}
+            title={barePanel ? 'Close the elements panel' : 'Open the elements panel'}
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-[10px] font-bold text-white ${
+              barePanel ? 'bg-[#EE6330]' : 'hover:bg-white/10'
+            }`}
+          >
+            {saving ? (
+              <Loader2 className="h-3 w-3 animate-spin text-amber-300" />
+            ) : (
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              </span>
+            )}
+            Editing
+          </button>
+          <button
+            type="button"
+            onClick={() => postToFrame({ action: 'undo' })}
+            disabled={!histCounts.undo}
+            title="Undo (Ctrl+Z)"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-white/85 hover:bg-white/10 disabled:opacity-30"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => postToFrame({ action: 'redo' })}
+            disabled={!histCounts.redo}
+            title="Redo (Ctrl+Shift+Z)"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-white/85 hover:bg-white/10 disabled:opacity-30"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={save}
+            disabled={saving}
+            title="Save and verify every change"
+            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[10px] font-bold transition ${
+              saving ? 'bg-[#EE6330] text-white' : 'bg-emerald-600/90 text-white hover:bg-emerald-600'
+            }`}
+          >
+            {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
+            {saving ? 'Saving' : 'Saved'}
+          </button>
+          {onCloseEdit && (
+            <button
+              type="button"
+              onClick={onCloseEdit}
+              title="Close editing and open the live site"
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-white/10"
+            >
+              <X className="h-3 w-3" /> Close editing
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setBareMenu((v) => !v)}
+            title="More actions"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-white/80 hover:bg-white/10"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+          {bareMenu && (
+            <>
+              <span className="h-4 w-px bg-white/20" />
+              {savedAt && !saving && (
+                <span className="inline-flex items-center gap-1 whitespace-nowrap px-1.5 text-[9px] font-semibold text-emerald-300">
+                  <Check className="h-3 w-3" /> {savedAt}
+                </span>
+              )}
+              {liveHref && (
+                <a
+                  href={liveHref}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-white/10"
+                >
+                  <ExternalLink className="h-3 w-3" /> View site
+                </a>
+              )}
+              <button
+                type="button"
+                disabled={!!restoring}
+                onClick={() => restoreTheme('all', 'The whole theme')}
+                title="Undo every theme customisation on this client"
+                className="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 text-[10px] font-bold text-amber-200 hover:bg-white/10 disabled:opacity-50"
+              >
+                {restoring === 'all' ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-3 w-3" />
+                )}{' '}
+                Restore original theme
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-100 bg-[#FFFDF9] px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold transition ${
-                tab === t.id ? 'bg-white text-[#1D2B4F] shadow-sm' : 'text-gray-500 hover:text-[#1D2B4F]'
-              }`}
-            >
-              <t.icon className="w-3 h-3" /> {t.label}
-            </button>
-          ))}
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="text-[9px] font-black uppercase tracking-widest text-gray-400">Editing</span>
+          <select
+            value={tab}
+            onChange={(e) => setTab(e.target.value)}
+            className="max-w-[220px] px-2 py-1 rounded-md border border-gray-200 bg-white text-[11px] font-bold text-[#1D2B4F] focus:outline-none focus:border-[#EE6330]"
+          >
+            {tabs.map((t) => (
+              <option key={t.id} value={t.id}>{t.label}</option>
+            ))}
+          </select>
+          <span className="hidden sm:inline text-[10px] text-gray-500 truncate">
+            Visual Editor edits the live page — click anything to change it.
+          </span>
         </div>
         <div className="flex items-center gap-1.5">
           {slug && (
             <a
-              href={`/school/${slug}`}
+              href={viewSrc || siteHref(website?.category || data?.category, slug)}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-gray-200 text-[10px] font-semibold text-gray-600"
@@ -281,6 +955,45 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
               <ExternalLink className="w-3 h-3" /> Preview
             </a>
           )}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setRestoreOpen((v) => !v)}
+              title="Undo theme customisations back to the original design"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-orange-200 bg-white text-[10px] font-bold text-[#B45309] hover:bg-orange-50"
+            >
+              <RotateCcw className="w-3 h-3" /> Restore original
+            </button>
+            {restoreOpen && (
+              <div className="absolute right-0 z-40 mt-1 w-60 rounded-xl border border-orange-200 bg-white p-1 shadow-xl">
+                <p className="px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-gray-400">
+                  Back to the shipped design
+                </p>
+                {RESTORE_SCOPES.map((row) => (
+                  <button
+                    key={row.scope}
+                    type="button"
+                    disabled={!!restoring}
+                    onClick={() => restoreTheme(row.scope, row.label)}
+                    className="flex w-full items-start gap-1.5 rounded-lg px-2 py-1.5 text-left hover:bg-[#FFF7ED] disabled:opacity-50"
+                  >
+                    {restoring === row.scope ? (
+                      <Loader2 className="mt-0.5 h-3 w-3 shrink-0 animate-spin" />
+                    ) : (
+                      <RotateCcw className="mt-0.5 h-3 w-3 shrink-0 text-[#EE6330]" />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block text-[11px] font-bold text-[#1D2B4F]">{row.label}</span>
+                      <span className="block text-[9px] text-gray-400">{row.hint}</span>
+                    </span>
+                  </button>
+                ))}
+                <p className="px-2 pb-1 pt-0.5 text-[9px] text-gray-400">
+                  Only this client changes — the shared theme stays as is.
+                </p>
+              </div>
+            )}
+          </div>
           <button
             type="button"
             onClick={save}
@@ -292,12 +1005,57 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
         </div>
       </div>
 
+      {tab === 'inline' && (
+        <div className="rounded-xl border border-orange-100 bg-white overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-orange-100 bg-[#FFFDF9]">
+            <p className="text-[10px] text-gray-600">
+              Every <b>heading, label, button, name, phone, email and photo</b> is editable — click it on the page,
+              type the new value and it goes live instantly. Use <b>Fields</b> in the toolbar to find an element.
+            </p>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={reloadFrame}
+                className="px-2 py-1 rounded-md border border-gray-200 text-[10px] font-semibold text-gray-600 hover:bg-gray-50"
+              >
+                Reload
+              </button>
+              {editSrc && (
+                <a
+                  href={viewSrc}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-gray-200 text-[10px] font-semibold text-gray-600 hover:bg-gray-50"
+                >
+                  <ExternalLink className="w-3 h-3" /> Open site
+                </a>
+              )}
+            </div>
+          </div>
+          {editSrc ? (
+            <iframe
+              ref={frameRef}
+              src={editSrc}
+              title="Visual website editor"
+              className="w-full bg-white block"
+              style={{ height: 'calc(100vh - 190px)', minHeight: 520 }}
+            />
+          ) : (
+            <div className="py-10 text-center text-xs text-gray-400">
+              Publish this client's website first — the visual editor edits the live page.
+            </div>
+          )}
+        </div>
+      )}
+
       {tab === 'home' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           <Card title="Brand">
-            <Text label="School / brand name" value={data.brand_name} onChange={(v) => set('brand_name', v)} />
+            <Text label={copy.entityField} value={data.brand_name} onChange={(v) => set('brand_name', v)} placeholder={copy.entityPlaceholder} />
             <Text label="Tagline" value={data.tagline} onChange={(v) => set('tagline', v)} />
-            <Text label="Board" value={data.board} onChange={(v) => set('board', v)} hint="CBSE, ICSE, IB…" />
+            {copy.edu && (
+              <Text label="Board" value={data.board} onChange={(v) => set('board', v)} hint="CBSE, ICSE, IB…" />
+            )}
             <div className="flex items-end gap-2">
               <div className="flex-1">
                 <Text label="Logo URL" value={data.logo_url} onChange={(v) => set('logo_url', v)} />
@@ -312,62 +1070,160 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
             )}
           </Card>
           <Card title="Home hero">
-            <Text label="Hero title" value={data.hero_title} onChange={(v) => set('hero_title', v)} placeholder={`Shaping Global Citizens at ${data.brand_name || 'your school'}`} />
+            <Text label="Hero title" value={data.hero_title} onChange={(v) => set('hero_title', v)} placeholder={copy.heroPlaceholder} />
             <Text label="Hero subtitle" value={data.hero_subtitle} onChange={(v) => set('hero_subtitle', v)} rows={3} placeholder={data.about_description || 'Shown under the hero headline'} />
-            <Text label="Years of excellence" value={data.years_excellence} onChange={(v) => set('years_excellence', v)} />
+            <Text label={copy.edu ? 'Years of excellence' : 'Years in business'} value={data.years_excellence} onChange={(v) => set('years_excellence', v)} />
           </Card>
         </div>
       )}
 
       {tab === 'about' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <Card title="About page">
+          <Card title={copy.aboutTitle}>
             <Text label="About title" value={data.about_title} onChange={(v) => set('about_title', v)} />
             <Text label="About description" value={data.about_description} onChange={(v) => set('about_description', v)} rows={6} />
           </Card>
-          <Card title="Principal & affiliation">
-            <Text label="Principal's message" value={data.principal_message} onChange={(v) => set('principal_message', v)} rows={5} />
+          <Card title={copy.edu ? `${copy.leader} & affiliation` : `${copy.leader} & credibility`}>
+            <Text label="Leader name" value={data.leader_name} onChange={(v) => set('leader_name', v)} placeholder={copy.leaderRole} />
             <div className="grid grid-cols-2 gap-2">
-              <Text label="Affiliation no." value={data.affiliation_no} onChange={(v) => set('affiliation_no', v)} />
-              <Text label="School code" value={data.school_code} onChange={(v) => set('school_code', v)} />
+              <Text label="Designation" value={data.leader_designation} onChange={(v) => set('leader_designation', v)} placeholder={copy.leaderRole} />
+              <Text label="Experience" value={data.leader_experience} onChange={(v) => set('leader_experience', v)} placeholder={copy.leaderExpPlaceholder} />
             </div>
+            <Text label={copy.messageLabel} value={data.principal_message} onChange={(v) => set('principal_message', v)} rows={5} />
+            <Text label="Short leadership quote" value={data.leader_quote} onChange={(v) => set('leader_quote', v)} placeholder="One inspirational line" />
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <Text label="Leader photo URL" value={data.leader_photo_url} onChange={(v) => set('leader_photo_url', v)} />
+              </div>
+              <label className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-orange-200 text-[10px] font-semibold text-[#EE6330] cursor-pointer">
+                {uploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />} Upload
+                <input type="file" accept="image/*" className="hidden" onChange={(e) => uploadLeader(e.target.files?.[0])} />
+              </label>
+            </div>
+            {data.leader_photo_url && (
+              <img src={resolveMediaUrl(data.leader_photo_url)} alt="leader" className="w-16 h-16 rounded-full object-cover" />
+            )}
+            <Text
+              label="Review section label"
+              value={data.review_label}
+              onChange={(v) => set('review_label', v)}
+              placeholder={copy.reviewsAudience}
+            />
+            {copy.edu && (
+              <div className="grid grid-cols-2 gap-2">
+                <Text label="Affiliation no." value={data.affiliation_no} onChange={(v) => set('affiliation_no', v)} />
+                <Text label="School code" value={data.school_code} onChange={(v) => set('school_code', v)} />
+              </div>
+            )}
+            {!copy.edu && (
+              <Text
+                label="Certifications / licences"
+                value={data.affiliation_no}
+                onChange={(v) => set('affiliation_no', v)}
+                placeholder="e.g. CPA, ISO 9001, RERA, NABL"
+              />
+            )}
           </Card>
         </div>
       )}
 
-      {tab === 'academics' && (
+      {(tab === 'academics' || tab.startsWith('cat:')) && (
         <Card
-          title={`Programs / academics (${data.programs.length})`}
-          action={
+          title={`${tab.startsWith('cat:') ? tab.slice(4) : copy.servicesPlural} (${
+            (data.programs || []).filter(
+              (p) => String(p.title || '').trim() && (!tab.startsWith('cat:') || String(p.category || '').trim() === tab.slice(4))
+            ).length
+          })`}
+        >
+          {!tab.startsWith('cat:') && (
+          <div className="flex flex-wrap items-center gap-2 p-2 rounded-lg border border-dashed border-[#EE6330]/40 bg-[#EE6330]/5">
+            <input
+              value={newCategory}
+              onChange={(e) => setNewCategory(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  addCategory();
+                }
+              }}
+              placeholder={`New category — ${copy.categoryPlaceholder}`}
+              maxLength={60}
+              className="flex-1 min-w-[200px] px-2 py-1.5 text-xs border border-gray-300 rounded-md bg-white"
+            />
             <button
               type="button"
-              onClick={() => programs.add({ title: '', description: '' })}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#EE6330] text-white text-[10px] font-bold"
+              onClick={addCategory}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#EE6330] text-white text-[10px] font-bold"
             >
-              <Plus className="w-3 h-3" /> Add
+              <Plus className="w-3 h-3" /> {copy.addCategory}
             </button>
-          }
-        >
-          {data.programs.length === 0 && <p className="text-[11px] text-gray-400">No programs yet.</p>}
-          <div className="space-y-1.5">
-            {data.programs.map((p, idx) => (
-              <RowShell
-                key={idx}
-                onUp={() => programs.move(idx, -1)}
-                onDown={() => programs.move(idx, 1)}
-                onDelete={() => programs.remove(idx)}
-              >
-                <Text label="Title" value={p.title} onChange={(v) => programs.patch(idx, { title: v })} />
-                <Text label="Description" value={p.description} onChange={(v) => programs.patch(idx, { description: v })} rows={2} />
-              </RowShell>
+          </div>
+          )}
+
+          {programmeGroups.length === 0 && <p className="text-[11px] text-gray-400">{copy.emptyCategories}</p>}
+
+          <div className="space-y-3">
+            {programmeGroups
+              .filter((group) => !tab.startsWith('cat:') || group.name === tab.slice(4))
+              .map((group) => (
+              <div key={group.name || '__general'} className="rounded-lg border border-gray-200 overflow-hidden">
+                <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5 bg-gray-50 border-b border-gray-200">
+                  <span className="w-1 h-4 rounded-full bg-[#EE6330]" />
+                  <input
+                    value={group.name}
+                    onChange={(e) => renameCategory(group.name, e.target.value)}
+                    placeholder={copy.categoryFallback}
+                    maxLength={60}
+                    className="flex-1 min-w-[140px] px-1.5 py-1 text-[10px] font-bold uppercase tracking-wide text-gray-700 bg-transparent border border-transparent hover:border-gray-200 focus:border-gray-300 rounded"
+                  />
+                  <span className="text-[10px] text-gray-400">{group.rows.filter(({ p }) => String(p.title || '').trim()).length}</span>
+                  <button
+                    type="button"
+                    onClick={() => programs.add({ title: '', description: '', category: group.name, meta: '' })}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-gray-300 bg-white text-[10px] font-bold text-gray-700 hover:bg-gray-50"
+                  >
+                    <Plus className="w-3 h-3" /> {copy.addItem}
+                  </button>
+                  {group.name && (
+                    <button
+                      type="button"
+                      onClick={() => removeCategory(group.name)}
+                      title="Remove category (services move to General)"
+                      className="p-1 rounded-md text-gray-400 hover:text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="p-2 space-y-1.5">
+                  {group.rows.length === 0 && <p className="text-[10px] text-gray-400 px-1">{copy.emptyItems}</p>}
+                  {group.rows.map(({ p, idx }) => (
+                    <RowShell
+                      key={idx}
+                      onUp={() => programs.move(idx, -1)}
+                      onDown={() => programs.move(idx, 1)}
+                      onDelete={() => programs.remove(idx)}
+                    >
+                      <div className="grid grid-cols-2 gap-2">
+                        <Text label={copy.serviceName} value={p.title} onChange={(v) => programs.patch(idx, { title: v })} />
+                        <Text label="Price / duration" value={p.meta} onChange={(v) => programs.patch(idx, { meta: v })} placeholder={copy.serviceMetaPlaceholder} />
+                      </div>
+                      <Text label="Description" value={p.description} onChange={(v) => programs.patch(idx, { description: v })} rows={2} />
+                    </RowShell>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
+
+          <p className="text-[10px] text-gray-400">{copy.catalogueHint}</p>
         </Card>
       )}
 
       {tab === 'admissions' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <Card title="Admissions">
+          <Card title={copy.admissionsField}>
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
@@ -376,26 +1232,44 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
                   data.admissions_open ? 'bg-emerald-600 text-white' : 'border border-gray-300 text-gray-500'
                 }`}
               >
-                {data.admissions_open ? 'Admissions OPEN' : 'Admissions CLOSED'}
+                {data.admissions_open ? copy.admissionsOpen : copy.admissionsClosed}
               </button>
-              <label className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-gray-500">
-                <input
-                  type="checkbox"
-                  checked={data.transport_available}
-                  onChange={(e) => set('transport_available', e.target.checked)}
-                  className="accent-[#EE6330]"
-                />
-                Transport available
-              </label>
+              {copy.edu && (
+                <label className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-gray-500">
+                  <input
+                    type="checkbox"
+                    checked={data.transport_available}
+                    onChange={(e) => set('transport_available', e.target.checked)}
+                    className="accent-[#EE6330]"
+                  />
+                  Transport available
+                </label>
+              )}
             </div>
-            <Text label="Session" value={data.admission_session} onChange={(v) => set('admission_session', v)} />
-            <Text label="Classes offered" value={data.classes_offered} onChange={(v) => set('classes_offered', v)} />
-            <Text label="Admission fee note" value={data.admission_fee_note} onChange={(v) => set('admission_fee_note', v)} />
-            <Text label="Admission notice" value={data.admission_notice} onChange={(v) => set('admission_notice', v)} rows={3} />
+            <Text label={copy.sessionLabel} value={data.admission_session} onChange={(v) => set('admission_session', v)} />
+            {copy.edu && (
+              <Text
+                label={copy.id === 'school' ? 'Classes offered' : 'Programmes offered'}
+                value={data.classes_offered}
+                onChange={(v) => set('classes_offered', v)}
+              />
+            )}
+            <Text label={copy.edu ? 'Admission fee note' : 'Pricing / fee note'} value={data.admission_fee_note} onChange={(v) => set('admission_fee_note', v)} />
+            <Text label={copy.admissionsNotice} value={data.admission_notice} onChange={(v) => set('admission_notice', v)} rows={3} />
           </Card>
-          <Card title="Transport note">
-            <Text label="Transport note" value={data.transport_note} onChange={(v) => set('transport_note', v)} rows={3} />
-          </Card>
+          {copy.edu && (
+            <Card title="Transport note">
+              <Text label="Transport note" value={data.transport_note} onChange={(v) => set('transport_note', v)} rows={3} />
+            </Card>
+          )}
+          {!copy.edu && (
+            <Card title="Lead form">
+              <p className="text-[10px] text-gray-400">
+                The enquiry form asks for name, phone, email and a short message, and drops every lead into this
+                client's enquiries list. Edit the form heading in “Navbar &amp; Texts”.
+              </p>
+            </Card>
+          )}
         </div>
       )}
 
@@ -410,7 +1284,27 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
               </label>
             }
           >
-            {data.photos.length === 0 && <p className="text-[11px] text-gray-400">No photos yet.</p>}
+            {data.photos.length === 0 && (
+              <div className="space-y-1.5">
+                <p className="text-[10px] text-gray-500">
+                  No uploads yet — this client's {copy.galleryItemPlural.toLowerCase()} section shows these
+                  category photos until you upload your own.
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {stockGallery.map((s) => (
+                    <div key={s.key} className="rounded-lg border border-dashed border-gray-200 overflow-hidden">
+                      <div className="relative">
+                        <img src={s.url} alt={s.label} className="w-full h-16 object-cover" />
+                        <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-white/90 text-[7px] font-bold uppercase text-gray-600">
+                          Stock
+                        </span>
+                      </div>
+                      <p className="px-1.5 py-1 text-[8px] text-gray-500 truncate" title={s.label}>{s.label}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {data.photos.map((p, idx) => (
                 <div key={idx} className="rounded-lg border border-gray-200 overflow-hidden">
@@ -440,7 +1334,7 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
           </Card>
 
           <Card
-            title={`Achievers & reviews (${data.gallery.length})`}
+            title={`${copy.galleryItemPlural} (${data.gallery.length})`}
             action={
               <button
                 type="button"
@@ -451,7 +1345,7 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
               </button>
             }
           >
-            {data.gallery.length === 0 && <p className="text-[11px] text-gray-400">No achiever cards.</p>}
+            {data.gallery.length === 0 && <p className="text-[11px] text-gray-400">No {copy.galleryItem.toLowerCase()} cards.</p>}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-1.5">
               {data.gallery.map((g, idx) => (
                 <RowShell
@@ -461,15 +1355,50 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
                   onDelete={() => gallery.remove(idx)}
                 >
                   <div className="grid grid-cols-2 gap-1.5">
-                    <Text label="Name" value={g.student_name} onChange={(v) => gallery.patch(idx, { student_name: v })} />
-                    <Text label="Category" value={g.category} onChange={(v) => gallery.patch(idx, { category: v })} hint="Board Topper, Sports…" />
+                    <Text label={copy.galleryName} value={g.student_name} onChange={(v) => gallery.patch(idx, { student_name: v })} />
+                    <Text label={copy.galleryCategory} value={g.category} onChange={(v) => gallery.patch(idx, { category: v })} hint={copy.galleryCategoryHint} />
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    <Text label="Class / batch" value={g.class_or_batch} onChange={(v) => gallery.patch(idx, { class_or_batch: v })} />
-                    <Text label="Achievement" value={g.achievement} onChange={(v) => gallery.patch(idx, { achievement: v })} />
+                    <Text label={copy.galleryBatch} value={g.class_or_batch} onChange={(v) => gallery.patch(idx, { class_or_batch: v })} />
+                    <Text label={copy.galleryAchievement} value={g.achievement} onChange={(v) => gallery.patch(idx, { achievement: v })} />
                   </div>
-                  <Text label="Quote / review" value={g.quote} onChange={(v) => gallery.patch(idx, { quote: v })} rows={2} />
-                  <Text label="Photo URL" value={g.photo_url} onChange={(v) => gallery.patch(idx, { photo_url: v })} />
+                  <Text label={copy.achieverQuote} value={g.quote} onChange={(v) => gallery.patch(idx, { quote: v })} rows={2} />
+                  <div className="flex items-end gap-2">
+                    <div className="flex-1 min-w-0">
+                      <Text label="Photo URL" value={g.photo_url} onChange={(v) => gallery.patch(idx, { photo_url: v })} />
+                    </div>
+                    <label className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-md border border-orange-200 text-[10px] font-semibold text-[#EE6330] cursor-pointer">
+                      {uploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />} Photo
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setUploading(true);
+                          try {
+                            const fd = new FormData();
+                            fd.append('file', file);
+                            const res = await apiFetch('/media/website-image', { method: 'POST', body: fd });
+                            gallery.patch(idx, { photo_url: res.url });
+                            toast.success('Photo attached — remember to Save');
+                          } catch (err) {
+                            toast.error(err.message || 'Photo upload failed');
+                          } finally {
+                            setUploading(false);
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {g.photo_url ? (
+                    <img src={resolveMediaUrl(g.photo_url)} alt={g.student_name || 'card'} className="w-full h-20 object-cover rounded" />
+                  ) : (
+                    <div className="w-full h-20 rounded bg-gray-100 flex items-center justify-center text-[9px] text-gray-400">
+                      No photo — the site shows a category stock photo
+                    </div>
+                  )}
                 </RowShell>
               ))}
             </div>
@@ -500,30 +1429,11 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
             </div>
           </Card>
 
-          <Card
-            title={`FAQs (${data.faqs.length})`}
-            action={
-              <button
-                type="button"
-                onClick={() => faqs.add({ question: '', answer: '' })}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#EE6330] text-white text-[10px] font-bold"
-              >
-                <Plus className="w-3 h-3" /> Add FAQ
-              </button>
-            }
-          >
-            {data.faqs.length === 0 && <p className="text-[11px] text-gray-400">No FAQs.</p>}
-            <div className="space-y-1.5">
-              {data.faqs.map((f, idx) => (
-                <RowShell key={idx} onUp={() => faqs.move(idx, -1)} onDown={() => faqs.move(idx, 1)} onDelete={() => faqs.remove(idx)}>
-                  <Text label="Question" value={f.question} onChange={(v) => faqs.patch(idx, { question: v })} />
-                  <Text label="Answer" value={f.answer} onChange={(v) => faqs.patch(idx, { answer: v })} rows={2} />
-                </RowShell>
-              ))}
-            </div>
-          </Card>
+          {/* FAQs are edited in their own tab, labelled from the theme. */}
         </div>
       )}
+
+      {tab === 'faq' && faqsCard}
 
       {tab === 'contact' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -536,7 +1446,7 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
             <Text label="Address" value={data.address} onChange={(v) => set('address', v)} rows={2} />
             <div className="grid grid-cols-2 gap-2">
               <Text label="City" value={data.city} onChange={(v) => set('city', v)} />
-              <Text label="School hours" value={data.school_hours} onChange={(v) => set('school_hours', v)} />
+              <Text label={copy.hoursLabel} value={data.school_hours} onChange={(v) => set('school_hours', v)} />
             </div>
             <Text label="Google Maps URL" value={data.google_maps_url} onChange={(v) => set('google_maps_url', v)} />
           </Card>
@@ -559,18 +1469,39 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
       )}
 
       {tab === 'images' && (
-        <Card title="Theme images (hero, classrooms, campus, banners)">
-          <p className="text-[9px] text-gray-400">
-            These photos replace the stock images on every theme. Leave empty to use the theme default.
-          </p>
+        <Card title={`${copy.imageHint ? 'Images & banners' : 'Images'} — ${copy.label || copy.entity}`}>
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[9px] text-gray-400">
+              {copy.imageHint} Every slot below shows the photo this client's site renders today.
+            </p>
+            {Object.keys(data.theme_images || {}).length > 0 && (
+              <button
+                type="button"
+                disabled={!!restoring}
+                onClick={() => restoreTheme('images', 'Original images')}
+                className="inline-flex items-center gap-1 rounded-md border border-orange-200 px-2 py-1 text-[10px] font-bold text-[#B45309] hover:bg-orange-50 disabled:opacity-50"
+              >
+                {restoring === 'images' ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-3 w-3" />
+                )}
+                Restore all original images
+              </button>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {THEME_IMAGE_SLOTS.map((slot) => {
+            {imageSlots.map((slot) => {
               const url = data.theme_images?.[slot.key] || '';
+              const shown = url ? resolveMediaUrl(url) : themeStock[slot.key] || slot.defaultUrl;
               return (
                 <div key={slot.key} className="rounded-lg border border-gray-200 p-2 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold text-gray-700">{slot.label}</span>
-                    <label className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md border border-orange-200 text-[9px] font-semibold text-[#EE6330] cursor-pointer">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="block text-[10px] font-bold text-gray-700 truncate">{slot.label}</span>
+                      <span className="block text-[9px] text-gray-400 truncate">{slot.usedIn}</span>
+                    </div>
+                    <label className="shrink-0 inline-flex items-center gap-1 px-1.5 py-1 rounded-md border border-orange-200 text-[9px] font-semibold text-[#EE6330] cursor-pointer">
                       {uploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />} Upload
                       <input
                         type="file"
@@ -580,17 +1511,20 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
                       />
                     </label>
                   </div>
-                  {url ? (
-                    <img src={resolveMediaUrl(url)} alt={slot.label} className="w-full h-24 object-cover rounded" />
-                  ) : (
-                    <div className="w-full h-24 rounded bg-gray-100 flex items-center justify-center text-[9px] text-gray-400">
-                      Theme default
-                    </div>
-                  )}
+                  <div className="relative">
+                    <img src={shown} alt={slot.label} className="w-full h-24 object-cover rounded" />
+                    <span
+                      className={`absolute top-1 left-1 px-1.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wide ${
+                        url ? 'bg-emerald-600 text-white' : 'bg-white/90 text-gray-600'
+                      }`}
+                    >
+                      {url ? 'Custom' : 'Stock photo'}
+                    </span>
+                  </div>
                   <div className="flex items-center gap-1">
                     <input
                       value={url}
-                      placeholder="Image URL"
+                      placeholder="Image URL (optional)"
                       onChange={(e) => set('theme_images', { ...(data.theme_images || {}), [slot.key]: e.target.value })}
                       className="flex-1 px-2 py-1 text-[10px] border border-gray-200 rounded-md"
                     />
@@ -601,12 +1535,14 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
                         delete next[slot.key];
                         set('theme_images', next);
                       }}
-                      className="p-1 text-red-400 hover:text-red-600"
-                      title="Reset to theme default"
+                      disabled={!url}
+                      className="p-1 text-red-400 hover:text-red-600 disabled:opacity-30"
+                      title="Reset to stock photo"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
                   </div>
+                  <span className="block text-[9px] text-gray-400">{slot.recommended}</span>
                 </div>
               );
             })}
