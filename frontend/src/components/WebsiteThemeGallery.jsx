@@ -6,7 +6,7 @@ import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import ThemeLivePreview from './ThemeLivePreview';
 import { SkeletonCards } from './ui/Loading';
-import { siteHref } from '../lib/siteRoutes';
+import { canPreviewOwnSite, resolvePreviewUrl } from '../lib/sitePreview';
 import {
   defaultThemeForCategory,
   mergeLiveSamples,
@@ -38,6 +38,9 @@ export default function WebsiteThemeGallery({ onSelected, compact = false }) {
   const [term, setTerm] = useState('');
   const [cat, setCat] = useState('');
   const [show, setShow] = useState(compact ? 6 : 12);
+  // Draft tenants need a signed owner token or every card 404s.
+  const [previewAuth, setPreviewAuth] = useState(null);
+  const [demoSlug, setDemoSlug] = useState('');
 
   useEffect(() => {
     let alive = true;
@@ -45,10 +48,13 @@ export default function WebsiteThemeGallery({ onSelected, compact = false }) {
       apiFetch('/website/me').catch(() => null),
       apiFetch('/public/website-samples').catch(() => null),
       apiFetch('/billing/me/entitlements').catch(() => null),
+      apiFetch('/website/me/preview').catch(() => null),
     ])
-      .then(([mine, sampleRes, ent]) => {
+      .then(([mine, sampleRes, ent, auth]) => {
         if (!alive) return;
         if (ent) setEntitlements(ent);
+        setPreviewAuth(auth || null);
+        if (sampleRes?.preview_slug) setDemoSlug(sampleRes.preview_slug);
         setSite(mine || null);
         const cat =
           mine?.category || account?.business_category || 'school';
@@ -117,12 +123,21 @@ export default function WebsiteThemeGallery({ onSelected, compact = false }) {
     });
   }, [samples, activeCat, term, myCategory]);
 
-  const shown = visible.slice(0, show);  const slug = site?.slug || '';
-  const siteBase = slug
-    ? site?.public_path || siteHref(site?.category || myCategory, slug)
-    : '';
+  const shown = visible.slice(0, show);
+
+  // Never build an iframe src straight from `public_path`: a draft site 404s on
+  // the public route and a tenant with no site row has no slug at all. The
+  // resolver sends drafts a signed owner token and no-site tenants a published
+  // demo site instead.
   const previewUrl = (themeId) =>
-    siteBase ? `${siteBase}?preview_theme=${encodeURIComponent(themeId)}&own=1` : '';
+    resolvePreviewUrl({
+      site,
+      owner: previewAuth,
+      demoSlug,
+      category: myCategory,
+      themeId,
+      own: canPreviewOwnSite(site, previewAuth),
+    });
 
   async function chooseTheme(themeId) {
     if (themeId === current) return;
@@ -301,7 +316,7 @@ export default function WebsiteThemeGallery({ onSelected, compact = false }) {
                     <ThemeLivePreview src={href} title={`${tpl.label} live preview`} height={640} />
                   ) : (
                     <div className="aspect-[16/9] flex items-center justify-center text-[11px] text-slate-400">
-                      Publish your site to preview designs
+                      Preview unavailable right now
                     </div>
                   )}
                   <div className="absolute top-2 left-2 flex items-center gap-1.5 z-10">
