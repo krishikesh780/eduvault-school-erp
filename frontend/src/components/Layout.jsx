@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
+  Blocks,
   Building2,
   ExternalLink,
   HelpCircle,
+  Inbox,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -20,6 +22,7 @@ import {
 import { fetchMyFeatures, readCachedFeatures } from '../lib/featureAccess';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import PreviewBanner from './preview/PreviewBanner';
 import {
   applyDashboardTheme,
   getCachedPlatformTheme,
@@ -27,61 +30,52 @@ import {
   syncPlatformTheme,
 } from '../lib/brandTheme';
 import { resolveFeatureIcon } from '../lib/featureIcons';
+import { byKey, useCatalog } from '../lib/catalog';
+import { dashboardCopy } from '../lib/dashboardCopy';
 import { siteHref } from '../lib/siteRoutes';
 import { useBrandName } from '../lib/brandName';
 import OnboardingTour from './OnboardingTour';
+import UpgradeDialog from './UpgradeDialog';
 import { BrandMark } from './BrandLogo';
 
-// ── Client sidebar contract (identical for every tenant & every theme) ──────
-// One canonical order + group + label so no school's sidebar can drift:
-// Campus (Overview → Admissions → Students → Attendance → AI Website Builder)
-// · Finance (Fees → Automation) · Communication (Notice Board → Inquiries).
-const CLIENT_NAV_ORDER = [
-  'overview', 'admissions', 'students', 'attendance', 'website',
-  'fees', 'automation', 'notices', 'inquiries',
-];
-
-const CLIENT_NAV_GROUPS = {
-  overview: 'Campus',
-  admissions: 'Campus',
-  students: 'Campus',
-  attendance: 'Campus',
-  website: 'Campus',
-  fees: 'Finance',
-  automation: 'Finance',
-  notices: 'Communication',
-  inquiries: 'Communication',
-};
-
-const CLIENT_NAV_LABELS = {
-  overview: 'Overview',
-  admissions: 'Admissions',
-  students: 'Students',
-  attendance: 'Attendance',
-  website: 'AI Website Builder',
-  fees: 'Fee Management',
-  automation: 'Fee Automation',
-  notices: 'Notice Board',
-  inquiries: 'Inquiries',
+// ── Client sidebar contract ───────────────────────────────────────────────
+// The sidebar is driven by the Super Admin module registry (/features/my):
+// label, group and sort_order all come from that row, so an edit in
+// `/admin/features` is the source of truth for every tenant. A business
+// category may still supply its own wording (catalog `module_labels` /
+// `module_groups`), but only for modules the Super Admin has not customised.
+const OVERVIEW_FALLBACK = {
+  to: '/dashboard',
+  label: 'Overview',
+  icon: LayoutDashboard,
+  perm: null,
+  tour: 'nav-overview',
+  group: '',
+  sortOrder: 0,
 };
 
 function navRank(item) {
-  const idx = CLIENT_NAV_ORDER.indexOf(item.key || '');
-  return idx === -1 ? 1000 + (item.sortOrder || 100) : idx * 10;
+  return Number.isFinite(item.sortOrder) ? item.sortOrder : 1000;
 }
 
 export default function Layout({ children }) {
-  const { school, logout } = useAuth();
+  const { school, logout, preview } = useAuth();
   const brandName = useBrandName();
+  const { items: catalogItems } = useCatalog();
   const navigate = useNavigate();
   const isAdmin = school?.role === 'super_admin';
   // Self-registered schools waiting for approval — badge on the Clients nav.
   const [pendingCount, setPendingCount] = useState(0);
   // New (unread) admission enquiries — badge on the Inquiries nav item.
   const [newInquiries, setNewInquiries] = useState(0);
+  // Client website-design requests waiting on the team — badge on the queue nav.
+  const [designRequests, setDesignRequests] = useState(0);
 
   const [platformTheme, setPlatformTheme] = useState(() => getCachedPlatformTheme());
   const [navOpen, setNavOpen] = useState(false);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  // Free tenants get an upgrade prompt in the sidebar footer; paid tiers do not.
+  const isFreePlan = !isAdmin && (school?.plan_code || '') === 'free';
 
   // Freeze the page behind the mobile drawer so the backdrop cannot scroll.
   useEffect(() => {
@@ -165,18 +159,27 @@ export default function Layout({ children }) {
     };
   }, [school?.id, isAdmin]);
 
-  // School's own public website (sidebar "View Your Site" shortcut).
+  // School's own public website: powers the "View Your Site" shortcut and the
+  // Draft / Live chip on the single "My Website" door.
   const [siteUrl, setSiteUrl] = useState('');
+  const [siteStatus, setSiteStatus] = useState('');
   useEffect(() => {
     if (!school?.id || isAdmin) {
       setSiteUrl('');
+      setSiteStatus('');
       return undefined;
     }
     let alive = true;
     apiFetch('/website/me')
       .then((w) => {
-        if (!alive || !w?.exists || !w?.slug) return;
-        setSiteUrl(w?.public_path || siteHref(w?.category, w?.slug));
+        if (!alive) return;
+        if (w?.exists && w?.slug) {
+          setSiteUrl(w?.public_path || siteHref(w?.category, w?.slug));
+        }
+        if (!w?.exists) setSiteStatus('Draft');
+        else if (w?.is_published) setSiteStatus('Live');
+        else if (['requested', 'in_progress'].includes(w?.request_status)) setSiteStatus('In review');
+        else setSiteStatus('Draft');
       })
       .catch(() => {});
     return () => {
@@ -219,31 +222,69 @@ export default function Layout({ children }) {
   }, [school?.id, isAdmin]);
 
   // Error-state escape hatch only (features unreachable AND nothing cached).
-  const fallbackSchoolNav = [
-    { to: '/dashboard', label: 'Overview', icon: LayoutDashboard, perm: null, tour: 'nav-overview' },
-  ];
+  const fallbackSchoolNav = [OVERVIEW_FALLBACK];
+
+  // Registry row (label/group/sort_order) is the authority. `label_custom` /
+  // `group_custom` tell us the Super Admin renamed it; until then a business
+  // category may supply its own wording from the catalog.
+  const catRow = byKey(catalogItems, school?.business_category || school?.category || 'school');
+  const catLabels = catRow?.module_labels || {};
+  const catGroups = catRow?.module_groups || {};
+  // Tenant shell name follows the vertical — "School Workspace" only for schools.
+  const { workspace: workspaceName, entity: tenantEntity } = dashboardCopy(
+    school?.business_category || school?.category || 'school',
+  );
+  const portalName = `${tenantEntity} Portal`;
 
   const schoolNav = (
     !isAdmin && !navReady
       ? []
       : [
           ...(featureModules
-            ? featureModules.map((m) => ({
-                key: m.module_key,
-                sortOrder: m.sort_order,
-                to: m.path || `/module/${m.module_key}`,
-                label: CLIENT_NAV_LABELS[m.module_key] || m.label,
-                icon: resolveFeatureIcon(m.icon),
-                perm: m.permission || null,
-                tour: `nav-${m.module_key}`,
-                group: CLIENT_NAV_GROUPS[m.module_key] || m.group_label,
-              }))
+            ? featureModules.flatMap((m) => {
+                const group =
+                  (!m.group_custom && catGroups[m.module_key]) || m.group_label;
+                const label =
+                  (!m.label_custom && catLabels[m.module_key]) || m.label;
+                // ONE door for the website. The AI builder, the design gallery and
+                // the per-page editor are steps INSIDE "My Website" — never separate
+                // menu items, so a first-time client has exactly one place to go.
+                if (m.module_key === 'website') {
+                  return [
+                    {
+                      key: 'website',
+                      sortOrder: m.sort_order,
+                      to: m.path || '/website-setup',
+                      // Super Admin can rename the module; until then the client sees
+                      // a plain "My Website", never "AI Website Builder" jargon.
+                      label: m.label_custom ? label : 'My Website',
+                      icon: resolveFeatureIcon(m.icon),
+                      perm: m.permission || null,
+                      tour: 'nav-website',
+                      group,
+                      status: siteStatus,
+                    },
+                  ];
+                }
+                return [
+                  {
+                    key: m.module_key,
+                    sortOrder: m.sort_order,
+                    to: m.path || `/module/${m.module_key}`,
+                    label,
+                    icon: resolveFeatureIcon(m.icon),
+                    perm: m.permission || null,
+                    tour: `nav-${m.module_key}`,
+                    group,
+                  },
+                ];
+              })
             : fallbackSchoolNav),
           // Staff is not a feature module: it is an Administration surface gated
           // by the `manage_staff` permission, so the sidebar follows the codes.
           {
             key: 'staff',
-            sortOrder: 95,
+            sortOrder: 9990,
             to: '/staff',
             label: 'Staff & Roles',
             icon: UserCog,
@@ -286,8 +327,32 @@ export default function Layout({ children }) {
     };
   }, [isAdmin]);
 
+  // Open design requests (Super Admin only) — the queue badge.
+  useEffect(() => {
+    if (!isAdmin) {
+      setDesignRequests(0);
+      return undefined;
+    }
+    let alive = true;
+    const sync = () => {
+      apiFetch('/website/admin/requests/summary')
+        .then((res) => {
+          if (alive) setDesignRequests(Number(res?.open) || 0);
+        })
+        .catch(() => {});
+    };
+    sync();
+    window.addEventListener('focus', sync);
+    return () => {
+      alive = false;
+      window.removeEventListener('focus', sync);
+    };
+  }, [isAdmin]);
+
   const ADMIN_ICONS = {
+    Blocks,
     Monitor,
+    Inbox,
     Building2,
     ReceiptIndianRupee,
     Sparkles,
@@ -304,7 +369,12 @@ export default function Layout({ children }) {
     icon: ADMIN_ICONS[p.icon] || LayoutDashboard,
     key: p.key,
     external: Boolean(p.external),
-    badge: p.key === 'clients' ? pendingCount : undefined,
+    badge:
+      p.key === 'clients'
+        ? pendingCount
+        : p.key === 'website_requests'
+          ? designRequests
+          : undefined,
     tour: p.key === 'clients' ? 'nav-clients' : undefined,
   }));
 
@@ -313,9 +383,11 @@ export default function Layout({ children }) {
       ? adminNavFromRegistry
       : [
           { to: '/admin/clients', label: 'Clients & Schools', icon: Building2, tour: 'nav-clients', badge: pendingCount },
+          { to: '/admin/website-requests', label: 'Website Requests', icon: Inbox, badge: designRequests },
           { to: '/admin/saas-website', label: 'Platform Website', icon: Monitor },
           { to: '/admin/billing', label: 'Billing & Subscriptions', icon: ReceiptIndianRupee },
           { to: '/admin/themes', label: 'Themes & Templates', icon: Palette },
+          { to: '/admin/plugins', label: 'Plugins & Modules', icon: Blocks },
           { to: '/admin/ai-studio', label: 'AI Studio', icon: Sparkles },
           { to: '/admin/automation', label: 'Automation & Emails', icon: Workflow },
           { to: '/admin/security', label: 'Security & Audit', icon: ShieldCheck },
@@ -327,6 +399,14 @@ export default function Layout({ children }) {
   const showAiPill = isAdmin || Boolean(websiteItem) || !featureModules;
 
   function handleLogout() {
+    // Leaving a sandbox preview must return to the console, not sign the
+    // platform owner out of their own session.
+    if (preview?.token) {
+      const key = preview.module_key;
+      logout();
+      window.location.replace(key ? `/admin/plugins/${key}` : '/admin/plugins');
+      return;
+    }
     logout();
     // One common login page for every client and the platform team.
     navigate('/login', { replace: true });
@@ -371,7 +451,7 @@ export default function Layout({ children }) {
                   : 'Super Admin'
                 : school?.account_type === 'staff'
                   ? `${(school?.team_role || 'staff').replace(/_/g, ' ').toUpperCase()}`
-                  : 'School Portal'}
+                  : portalName}
             </div>
           </div>
           <button
@@ -404,7 +484,7 @@ export default function Layout({ children }) {
               ))}
             </div>
           )}
-          {navItems.map(({ to, label, icon: Icon, tour, badge, external }, idx) => {
+          {navItems.map(({ to, label, icon: Icon, tour, badge, external, status }, idx) => {
             const prevGroup = idx > 0 ? navItems[idx - 1].group : null;
             const showGroup = !isAdmin && navItems[idx].group && navItems[idx].group !== prevGroup;
             const itemClass = (isActive) =>
@@ -419,11 +499,23 @@ export default function Layout({ children }) {
               <>
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{label}</span>
-                {badge > 0 && (
+                {badge > 0 ? (
                   <span className="ml-auto rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#1D2B4F]">
                     {badge}
                   </span>
-                )}
+                ) : status ? (
+                  <span
+                    className={`ml-auto rounded-full px-1.5 py-0.5 text-[9px] font-black uppercase leading-none tracking-wide ${
+                      status === 'Live'
+                        ? 'bg-emerald-400 text-[#08251A]'
+                        : status === 'In review'
+                          ? 'bg-amber-400 text-[#1D2B4F]'
+                          : 'bg-slate-600 text-white'
+                    }`}
+                  >
+                    {status}
+                  </span>
+                ) : null}
               </>
             );
             return (
@@ -448,6 +540,16 @@ export default function Layout({ children }) {
         </nav>
 
         <div className={`p-3 border-t ${isAdmin ? 'border-white/10' : 'border-slate-800'} space-y-1.5`}>
+          {isFreePlan && (
+            <button
+              type="button"
+              onClick={() => setUpgradeOpen(true)}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/15 text-emerald-200 text-xs font-semibold hover:bg-emerald-500/25 transition"
+            >
+              <Sparkles className="w-4 h-4" />
+              Free plan · Upgrade
+            </button>
+          )}
           {siteUrl && (
             <a
               href={siteUrl}
@@ -510,7 +612,7 @@ export default function Layout({ children }) {
           </button>
           <div className="min-w-0">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 truncate">
-              {isAdmin ? 'Platform Console' : 'School Workspace'}
+              {isAdmin ? 'Platform Console' : workspaceName}
             </div>
             <div className="text-xs font-semibold text-slate-600 truncate">
               {isAdmin ? `${brandName} · Super Admin` : school?.school_name || brandName}
@@ -519,9 +621,9 @@ export default function Layout({ children }) {
 
           {showAiPill && (
           <NavLink
-            to={isAdmin ? '/admin/ai-studio' : '/ai-website-builder'}
+            to={isAdmin ? '/admin/ai-studio' : '/website-setup'}
             data-tour="nav-website"
-            title={isAdmin ? 'AI website builder control' : 'Pick a theme, build your school website in 1 click'}
+            title={isAdmin ? 'AI website builder control' : 'Your website: design, photos, pages — then go live'}
             className={({ isActive }) =>
               `group relative inline-flex items-center gap-2 pl-3 pr-3.5 py-2 rounded-full text-[11px] sm:text-xs font-black text-white shadow-md transition-all hover:-translate-y-0.5 shrink-0 ${
                 isActive
@@ -531,17 +633,27 @@ export default function Layout({ children }) {
             }
           >
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span className="whitespace-nowrap">AI Website Builder</span>
-            <span className="hidden sm:inline-flex items-center rounded-full bg-white/25 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide">
-              1 Click
-            </span>
+            <span className="whitespace-nowrap">{isAdmin ? 'AI Website Builder' : 'My Website'}</span>
+            {isAdmin ? (
+              <span className="hidden sm:inline-flex items-center rounded-full bg-white/25 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide">
+                1 Click
+              </span>
+            ) : siteStatus ? (
+              <span className="inline-flex items-center rounded-full bg-white/25 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide">
+                {siteStatus}
+              </span>
+            ) : null}
           </NavLink>
           )}
         </div>
+        <PreviewBanner preview={preview} />
         {children}
       </main>
 
       <OnboardingTour schoolId={school?.id} isAdmin={isAdmin} enabled={Boolean(isAdmin)} />
+      {isFreePlan && (
+        <UpgradeDialog open={upgradeOpen} onClose={() => setUpgradeOpen(false)} defaultPlan="growth" />
+      )}
     </div>
   );
 }

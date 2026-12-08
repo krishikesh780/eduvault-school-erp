@@ -10,6 +10,7 @@ export const SITE_CATEGORIES = [
   { id: 'tax', label: 'Tax & Accounting', hint: 'US tax · ITR · bookkeeping' },
   { id: 'gym', label: 'Gym & Fitness', hint: 'Gyms · PT · studios' },
   { id: 'hospital', label: 'Hospital & Clinic', hint: 'Departments · doctors · appointments' },
+  { id: 'local', label: 'Local & Professional', hint: 'Restaurants · salons · retail · travel' },
 ];
 
 export const CATEGORY_LABEL = SITE_CATEGORIES.reduce((acc, c) => {

@@ -1,5 +1,6 @@
 import { sessionRange } from './session';
 import { categoryIconName } from './siteIcons';
+import { noticeCopy } from './noticeCopy';
 // Per-theme content controls (Super Admin → Client Control → Content).
 // Stored on the school website as `theme_controls` and merged into every theme view.
 
@@ -60,6 +61,12 @@ const VOCAB = {
     Campus: 'Campus', Academics: 'Programmes', Academic: 'Academic', Principal: 'Vice Chancellor',
     Admissions: 'Admissions', Admission: 'Admission', Achievers: 'Alumni Wins',
     Achiever: 'Alumnus', School: 'University', Labs: 'Research Labs', Toppers: 'Placements',
+  },
+  local: {
+    Parents: 'Customers', Parent: 'Customer', Students: 'Customers', Student: 'Customer',
+    Campus: 'Store', Academics: 'Services', Academic: 'Service', Principal: 'Owner',
+    Admissions: 'Bookings', Admission: 'Booking', Achievers: 'Happy Customers',
+    Achiever: 'Customer', School: 'Business', Labs: 'Specialities', Toppers: 'Customer Favourites',
   },
 };
 
@@ -163,6 +170,16 @@ const PHRASES = {
     'campus life cards': 'Campus life cards',
     'parent login': 'Student Login',
   },
+  local: {
+    'parent & student reviews': 'Customer reviews',
+    'achievers / toppers grid': 'Customer favourites grid',
+    'interactive learning labs': 'Services & specialities',
+    'latest campus updates': 'Latest business updates',
+    'trusted by parents banner': 'Trusted by customers banner',
+    'academics / programs': 'Services & packages',
+    'campus life cards': 'Store & team cards',
+    'parent login': 'Customer Login',
+  },
 };
 
 /** Rewrite school-flavoured copy into this client's industry wording. */
@@ -241,6 +258,23 @@ const CATEGORY_DEFAULTS = {
     principal_message_title: "Managing Partner's Message",
     badge_label: 'Tax, Bookkeeping & Advisory',
   },
+  local: {
+    hero_kicker: 'Your Neighbourhood, Done Right',
+    hero_cta_primary: 'Book a Visit',
+    hero_cta_secondary: 'See Services',
+    enquiry_form_title: 'Book or Enquire',
+    admission_form_kicker: 'Bookings open for',
+    btn_parent_login: 'Customer Login',
+    btn_portal_login: 'Customer Login',
+    trusted_title_1: 'TRUSTED BY CUSTOMERS',
+    trusted_title_2: 'IN THE NEIGHBOURHOOD',
+    campus_explore_title: 'Take a Look Inside',
+    labs_title: 'What We Do Best',
+    achievers_title: 'Customer Favourites',
+    sip_title: 'SERVICES & PACKAGES',
+    sip_sub: 'WALK-IN | BOOKING | HOME SERVICE',
+    badge_label: 'Local Business & Services',
+  },
 };
 
 // Field labels that need a different name than the vocabulary swap gives.
@@ -265,6 +299,13 @@ const CATEGORY_FIELD_LABELS = {
     btn_parent_login: 'Client login button',
     btn_portal_login: 'Client login (mobile)',
   },
+  local: {
+    sip_title: 'Services heading',
+    sip_sub: 'Services subtitle',
+    btn_parent_login: 'Customer login button',
+    btn_portal_login: 'Customer login (mobile)',
+    admission_form_kicker: 'Booking form kicker',
+  },
 };
 
 const BASE_CATEGORY = (category) => {
@@ -284,12 +325,22 @@ export function textCatalog(category) {
   const id = BASE_CATEGORY(category);
   const overrides = CATEGORY_DEFAULTS[id] || {};
   const labelOverrides = CATEGORY_FIELD_LABELS[id] || {};
+  // Notice board wording is single-sourced with the backend vocabulary, so a
+  // firm never inherits "Examination schedules… campus activities".
+  const notice = noticeCopy(id);
+  const noticeDefs = {
+    notices_kicker: notice.board_label,
+    notices_title: notice.heading,
+    notices_intro: notice.intro,
+    notices_search_placeholder: notice.search_placeholder,
+    notices_empty: notice.empty,
+  };
   return TEXT_CATALOG.map((group) => ({
     group: localize(id, group.group),
     fields: group.fields.map((f) => ({
       ...f,
       label: labelOverrides[f.key] || localize(id, f.label),
-      def: overrides[f.key] || localize(id, f.def || ''),
+      def: noticeDefs[f.key] || overrides[f.key] || localize(id, f.def || ''),
     })),
   }));
 }
@@ -536,7 +587,7 @@ export const SECTION_LABELS = {
   principal_message: "Principal's message block",
   campus_life: 'Campus Life cards',
   academics: 'Academics / Programs',
-  notices: 'Latest campus updates',
+  notices: 'Notices / updates panel',
   trusted_banner: 'Trusted by parents banner',
   campus_explore: 'Explore our campus block',
   labs: 'Interactive learning labs',
@@ -612,7 +663,6 @@ export const TEXT_CATALOG = [
       { key: 'academics_title', label: 'Academics heading', def: 'Academic Wings & Facilities', labelField: true },
       { key: 'reviews_title', label: 'Reviews heading', def: 'What Parents Say', labelField: true },
       { key: 'site_gallery_title', label: 'Gallery heading', def: 'Campus Life & Student Achievers', labelField: true },
-      { key: 'notices_title', label: 'Updates heading', def: 'Latest Campus Updates', labelField: true },
       { key: 'academics_kicker', label: 'Academics kicker', def: 'Academics' },
       { key: 'academics_heading', label: 'Academics heading (alt)', def: 'Academic Wings & Facilities' },
       { key: 'academics_cta', label: 'Academics link', def: 'Explore Academics →' },
@@ -621,6 +671,16 @@ export const TEXT_CATALOG = [
       { key: 'faq_title', label: 'FAQ heading', def: 'Frequently Asked Questions' },
       { key: 'programmes_title', label: 'Programmes heading (AI theme)', def: 'Programmes' },
       { key: 'principal_message_title', label: 'Principal message heading', def: "Principal's Message" },
+    ],
+  },
+  {
+    group: 'Notice board (all themes)',
+    fields: [
+      { key: 'notices_kicker', label: 'Board label', def: 'Notices' },
+      { key: 'notices_title', label: 'Board heading', def: 'Notices & Updates', labelField: true },
+      { key: 'notices_intro', label: 'Intro line', def: 'Examination schedules, result announcements, holidays and campus activities — published directly by the school office.' },
+      { key: 'notices_search_placeholder', label: 'Search placeholder', def: 'Search notices…' },
+      { key: 'notices_empty', label: 'Empty state text', def: 'No notices in this category yet.' },
     ],
   },
   {
@@ -737,7 +797,7 @@ export const TEXT_CATALOG = [
   },
 ];
 
-const EMPTY = { sections: {}, labels: {}, texts: {}, nav: [], gallery_mode: 'grid', hidden_gallery: [], hidden_tiles: [], hidden_items: [], lists: {}, blocks: [] };
+const EMPTY = { sections: {}, labels: {}, texts: {}, nav: [], gallery_mode: 'grid', hidden_gallery: [], hidden_tiles: [], hidden_items: [], removed_items: [], lists: {}, blocks: [] };
 
 export function getThemeControls(w) {
   const raw = w?.theme_controls && typeof w.theme_controls === 'object' ? w.theme_controls : EMPTY;
@@ -750,10 +810,14 @@ export function getThemeControls(w) {
     hidden_gallery: Array.isArray(raw.hidden_gallery) ? raw.hidden_gallery : [],
     hidden_tiles: Array.isArray(raw.hidden_tiles) ? raw.hidden_tiles : [],
     hidden_items: Array.isArray(raw.hidden_items) ? raw.hidden_items.map(String) : [],
+    // Removal ledger: the last 30 elements, photos, sections and pages this
+    // client deleted, each with enough data to put it back after a refresh.
+    removed_items: Array.isArray(raw.removed_items) ? raw.removed_items : [],
     lists: raw.lists && typeof raw.lists === 'object' ? raw.lists : {},
     icons: raw.icons && typeof raw.icons === 'object' ? raw.icons : {},
     section_style: raw.section_style && typeof raw.section_style === 'object' ? raw.section_style : {},
     blocks: Array.isArray(raw.blocks) ? raw.blocks : [],
+    page_blocks: raw.page_blocks && typeof raw.page_blocks === 'object' ? raw.page_blocks : {},
     pages: Array.isArray(raw.pages) ? raw.pages : [],
   };
   // Non-enumerable so it never leaks into the saved theme_controls JSON, but

@@ -16,6 +16,10 @@ export default function AiChatComposer({
   busy = false,
   disabled = false,
   disabledNote = '',
+  // Chips under the input. A string is treated as a plain message; an object
+  // carries the intent it should perform ({label, text, action}) so the studio
+  // never has to re-guess what the click meant.
+  suggestions = [],
   quickPrompts = [],
   onSend,
   progress = null,
@@ -30,6 +34,9 @@ export default function AiChatComposer({
   onUseExistingLogo,
   onSkipLogo,
   onStop,
+  // The studio packs the composer into a fixed-width column instead of a page,
+  // so the shell owns the height and the frame becomes a flex child.
+  heightClass = 'h-[74vh] min-h-[440px]',
 }) {
   const [text, setText] = useState('');
   const [doneKeys, setDoneKeys] = useState({});
@@ -85,17 +92,25 @@ export default function AiChatComposer({
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [text]);
 
-  function submit(value) {
-    const message = (value ?? text).trim();
+  function submit(value, action) {
+    const message = String(value ?? text).trim();
     if (!message || busy || disabled) return;
-    onSend?.(message);
+    onSend?.(message, action || null);
     setText('');
   }
 
   const hasThread = messages.length > 0;
+  // `suggestions` wins when given; `quickPrompts` stays supported for the
+  // operator builder's pre-build brief chips.
+  const chips = useMemo(() => {
+    const source = suggestions?.length ? suggestions : quickPrompts;
+    return (source || []).map((s) =>
+      typeof s === 'string' ? { key: s, label: s, text: s, action: null } : { key: s.key || s.label, ...s }
+    );
+  }, [suggestions, quickPrompts]);
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden flex flex-col h-[74vh] min-h-[440px]">
+    <div className={`rounded-2xl border border-slate-200 bg-white overflow-hidden flex flex-col ${heightClass}`}>
       <div className="flex-1 overflow-y-auto">
         {!hasThread ? (
           <div className="mx-auto w-full max-w-2xl px-4 sm:px-5 py-6 space-y-5">
@@ -227,17 +242,18 @@ export default function AiChatComposer({
 
       <div className="bg-gradient-to-t from-white via-white to-white/0 pt-1">
         <div className="mx-auto w-full max-w-2xl px-4 sm:px-5 pb-3">
-          {!busy && quickPrompts.length > 0 && (
+          {!busy && chips.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5 justify-center">
-              {quickPrompts.map((q) => (
+              {chips.map((q) => (
                 <button
-                  key={q}
+                  key={q.key}
                   type="button"
-                  onClick={() => submit(q)}
+                  onClick={() => submit(q.text, q.action)}
                   disabled={disabled}
+                  title={q.action ? 'Runs on your draft — free' : q.text}
                   className="text-[11px] text-slate-600 border border-slate-200 rounded-full px-3 py-1.5 hover:bg-slate-50 hover:text-slate-900 transition disabled:opacity-50"
                 >
-                  {q}
+                  {q.label}
                 </button>
               ))}
             </div>
@@ -262,7 +278,7 @@ export default function AiChatComposer({
                     }
                   }}
                   disabled={busy}
-                  placeholder="Message AI Website Builder"
+                  placeholder="Describe your business or ask for a change"
                   className="flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none max-h-40"
                 />
                 {busy ? (

@@ -8,6 +8,7 @@ import { findPage, cleanSlug, makePage } from '../lib/sitePages';
 import { applyAiValues, aiFieldBatches, buildPageBlocks, suggestSections } from '../lib/pageBlueprint';
 import { brandColorOverride, resolveFontChoice } from '../lib/siteFonts';
 import { buildThemePalette } from '../lib/brandTheme';
+import { PageSkeleton } from '../components/ui/Loading';
 import { scanCoverage, computeScore, clearHighlight, SECTION_SCHEMA, familyOf } from '../lib/themeSchema';
 import SchemaCheckPanel from '../components/SchemaCheckPanel';
 import WebsiteFontScope from '../components/WebsiteFontScope';
@@ -17,6 +18,12 @@ import OrchidsThemeView from '../components/themes/OrchidsThemeView';
 import DisEdgeThemeView from '../components/themes/DisEdgeThemeView';
 import GoenkaThemeView from '../components/themes/GoenkaThemeView';
 import { themeNavItems } from '../lib/siteNav';
+
+// Built-in pages every theme family can render (used to open one directly).
+const BUILTIN_PAGE_IDS = [
+  'home', 'about', 'academics', 'programmes', 'gallery', 'campus',
+  'admissions', 'contact', 'notices', 'faq',
+];
 
 // Public, login-free preview of a single theme (used by the Design Portfolio).
 // Opened from Website Themes → View: a Super Admin gets an "Edit" button here,
@@ -748,6 +755,12 @@ export default function ThemePreviewPage() {
   const themeControls = view?.theme_controls || w?.theme_controls;
   const matchedPage = section ? findPage(themeControls, section) : null;
   const customPage = matchedPage || null;
+  // A built-in page can be previewed too (`/theme-preview/<key>/about`), so the
+  // Super Admin reviews and edits every page a client can edit — not just Home.
+  const previewPage =
+    !customPage && section && BUILTIN_PAGE_IDS.includes(String(section).toLowerCase())
+      ? String(section).toLowerCase()
+      : 'home';
 
   const [admInquiry, setAdmInquiry] = useState({ name: '', phone: '', message: '' });
   const [contact, setContact] = useState({ name: '', phone: '', email: '', message: '' });
@@ -765,11 +778,7 @@ export default function ThemePreviewPage() {
   }
 
   if (!w || !authKnown) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-white text-sm text-slate-400">
-        Loading theme preview…
-      </div>
-    );
+    return <PageSkeleton variant="site" />;
   }
 
   // Render the exact same view a live client gets for this theme family, so the
@@ -985,7 +994,7 @@ export default function ThemePreviewPage() {
         qs=""
         siteBase={viewBase}
         sitePrefixKey="school"
-        activePage={customPage ? customPage.id : 'home'}
+        activePage={customPage ? customPage.id : previewPage}
         customPage={customPage}
         w={{
           ...(view || w),

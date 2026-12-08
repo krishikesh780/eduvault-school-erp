@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Loader2, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { apiFetch } from '../../api/client';
+import { SkeletonPanel } from '../ui/Loading';
 
 const inputClass =
   'w-full rounded-lg border border-orange-200/80 px-2.5 py-1.5 text-xs text-[#1D2B4F] focus:outline-none focus:border-[#EE6330]';
@@ -130,8 +131,9 @@ export default function RolesEditor({ platformOnly = false }) {
 
   if (loading) {
     return (
-      <div className="flex items-center gap-2 rounded-2xl border border-orange-100 bg-white p-5 text-xs text-gray-500">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading roles…
+      <div className="grid gap-3 md:grid-cols-2">
+        <SkeletonPanel lines={3} />
+        <SkeletonPanel lines={3} />
       </div>
     );
   }

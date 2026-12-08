@@ -1,9 +1,23 @@
+import { clearPreview, patchPreview, readPreview } from '../lib/previewSession';
+
 const TOKEN_KEY = 'eduvault_token';
 const REFRESH_KEY = 'eduvault_refresh';
 
 let refreshPromise = null;
 
+/**
+ * Preview sessions win: while the Plugins console is running a module against a
+ * sandbox tenant in THIS tab, every tenant call must use that tenant's token.
+ * The admin token in localStorage is left untouched.
+ */
 export function getToken() {
+  const preview = readPreview();
+  if (preview?.token) return preview.token;
+  return localStorage.getItem(TOKEN_KEY) || '';
+}
+
+/** The platform owner's own token — the only credential allowed to mint a preview. */
+export function getAdminToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
 }
 
@@ -36,7 +50,39 @@ export function clearSession() {
   }
 }
 
+async function mintPreviewToken() {
+  const preview = readPreview();
+  if (!preview?.module_key) return null;
+  // The preview token is minted with the ADMIN token, never the (possibly
+  // expired) preview token, and the result stays in sessionStorage.
+  const admin = getAdminToken();
+  if (!admin) return null;
+  const res = await fetch(
+    `/api/v1/plugins/admin/registry/${encodeURIComponent(preview.module_key)}/sandbox/token`,
+    { method: 'POST', headers: { Authorization: `Bearer ${admin}` } },
+  );
+  if (!res.ok) return null;
+  const data = await res.json();
+  if (!data?.access_token) return null;
+  patchPreview({
+    token: data.access_token,
+    school_id: data.school_id || preview.school_id,
+    expires_at: Date.now() + Math.max(60, Number(data.expires_in) || 1800) * 1000,
+  });
+  return data.access_token;
+}
+
 async function refreshAccessToken() {
+  // A sandbox tenant has no refresh session: re-mint instead of hitting
+  // `/auth/refresh` (which would 401 and log the platform owner out).
+  if (readPreview()?.token) {
+    if (!refreshPromise) {
+      refreshPromise = mintPreviewToken().finally(() => {
+        refreshPromise = null;
+      });
+    }
+    return refreshPromise;
+  }
   const rt = getRefreshToken();
   if (!rt) return null;
   if (!refreshPromise) {
@@ -64,6 +110,10 @@ function notifySessionExpired() {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event('eduvault:session-expired'));
 }
 
+function notifyPreviewExpired() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('eduvault:preview-expired'));
+}
+
 export async function apiFetch(path, options = {}, allowRetry = true) {
   const build = (tok) => {
     const headers = { ...(options.headers || {}) };
@@ -81,6 +131,11 @@ export async function apiFetch(path, options = {}, allowRetry = true) {
     const newToken = await refreshAccessToken();
     if (newToken) {
       res = await build(newToken);
+    } else if (readPreview()?.token) {
+      // NEVER clearSession() in a preview tab: it purges every eduvault_* key
+      // in localStorage and would sign the platform owner out of the console.
+      clearPreview();
+      notifyPreviewExpired();
     } else {
       clearSession();
       notifySessionExpired();
@@ -91,7 +146,10 @@ export async function apiFetch(path, options = {}, allowRetry = true) {
     let msg = `Request failed (${res.status})`;
     try {
       const err = await res.json();
-      msg = err.detail || err.message || msg;
+      const detail = err.detail;
+      // Plan/entitlement errors arrive as `{message, code, missing}` — surface the
+      // human sentence, never "[object Object]" in a toast or chat bubble.
+      msg = (detail && typeof detail === 'object' ? detail.message : detail) || err.message || msg;
     } catch {}
     const error = new Error(msg);
     error.status = res.status;
@@ -116,12 +174,20 @@ export async function apiStream(path, body, onEvent, signal) {
     signal,
   });
   if (!res.ok) {
+    // `detail` is an OBJECT for plan gates ({message, code, limit}), so reading it
+    // as a string produced `Error("[object Object]")` with no `.status` — which
+    // made callers miss the 402 and retry a call that was never allowed.
     let msg = `Request failed (${res.status})`;
+    let detail = null;
     try {
       const err = await res.json();
-      msg = err.detail || err.message || msg;
+      detail = err?.detail ?? null;
+      msg = (detail && typeof detail === 'object' ? detail.message : detail) || err?.message || msg;
     } catch {}
-    throw new Error(msg);
+    const error = new Error(msg);
+    error.status = res.status;
+    error.detail = detail;
+    throw error;
   }
   if (!res.body) throw new Error('Streaming is not supported by this browser.');
 
@@ -150,6 +216,12 @@ export async function apiStream(path, body, onEvent, signal) {
 }
 
 export async function logoutSession() {
+  // Exiting a preview tab must only drop the sandbox session. Clearing the
+  // admin session here would log the platform owner out of the console.
+  if (readPreview()?.token) {
+    clearPreview();
+    return;
+  }
   const rt = getRefreshToken();
   clearSession();
   if (!rt) return;

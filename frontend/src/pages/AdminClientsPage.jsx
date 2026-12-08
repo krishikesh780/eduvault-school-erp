@@ -37,6 +37,7 @@ import { useAuth } from '../context/AuthContext';
 import WebsiteVideoManager from '../components/WebsiteVideoManager';
 import AdminAiWebsiteBuilder from '../components/AdminAiWebsiteBuilder';
 import { PRESET_THEME_HEX, resolveThemeHex } from '../lib/brandTheme';
+import { SkeletonLine, SkeletonList } from '../components/ui/Loading';
 import { siteHref, sitePrefix } from '../lib/siteRoutes';
 import { siteCopy } from '../lib/siteCategoryCopy';
 import { categoryModules, categoryRecommendedKeys } from '../lib/categoryModules';
@@ -49,13 +50,39 @@ import ClientDocumentsPanel from '../components/client-control/ClientDocumentsPa
 import ClientActivityPanel from '../components/client-control/ClientActivityPanel';
 
 const BOARDS = ['CBSE', 'ICSE', 'IB', 'IB / Cambridge', 'Cambridge', 'State Board'];
-const ROLE_OPTIONS = [
-  { id: 'school_admin', label: 'School Admin' },
-  { id: 'coordinator', label: 'Coordinator' },
-  { id: 'teacher', label: 'Teacher' },
-  { id: 'accountant', label: 'Accountant' },
-  { id: 'viewer', label: 'Viewer' },
-];
+
+/** Grouped permission checkboxes — wording comes from the client's category. */
+function StaffPermissionPicker({ rows = [], value = [], onChange }) {
+  const grouped = rows.reduce((acc, row) => {
+    const group = row.group || 'General';
+    acc[group] = acc[group] || [];
+    acc[group].push(row);
+    return acc;
+  }, {});
+  const toggle = (code) =>
+    onChange(value.includes(code) ? value.filter((c) => c !== code) : [...value, code]);
+  return (
+    <div className="max-h-52 overflow-y-auto rounded-lg border border-orange-100 bg-orange-50/30 p-2 space-y-2">
+      {rows.length === 0 ? (
+        <p className="text-[10px] text-gray-500">No permissions available for this category.</p>
+      ) : (
+        Object.entries(grouped).map(([group, items]) => (
+          <div key={group}>
+            <div className="text-[9px] font-bold uppercase tracking-wide text-gray-400">{group}</div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-2 gap-y-0.5">
+              {items.map((row) => (
+                <label key={row.code} className="flex items-center gap-1.5 text-[11px] text-[#1D2B4F]">
+                  <input type="checkbox" checked={value.includes(row.code)} onChange={() => toggle(row.code)} />
+                  {row.label}
+                </label>
+              ))}
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
 const EMPTY_NEW = {
   school_name: '',
   owner_name: '',
@@ -285,6 +312,75 @@ function DebouncedThemePreview({ src, title, height }) {
   return <ThemeLivePreview src={delayed} title={title} height={height} />;
 }
 
+/**
+ * Compact "this client asked for #37, #3, #10" strip for the Website pane.
+ *
+ * The full workflow lives in /admin/website-requests; here it is only the
+ * context an operator needs while looking at one client's site, plus a shortcut
+ * to apply an approved design without leaving the pane.
+ */
+function RequestBanner({ row, onApply }) {
+  const [request, setRequest] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    setRequest(null);
+    if (!row?.id) return undefined;
+    apiFetch('/website/admin/requests?per_page=1&school_id=' + encodeURIComponent(row.id))
+      .then((res) => {
+        if (!alive) return;
+        const first = (res?.items || [])[0] || null;
+        setRequest(first && first.is_open ? first : null);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [row?.id]);
+
+  if (!request) return null;
+  const chosen = request.admin_theme_key || request.designs?.[0]?.key || '';
+  return (
+    <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[9px] font-black uppercase text-white">
+          Design request #{request.id}
+        </span>
+        <span className="text-[11px] font-bold text-indigo-900">
+          {(request.designs || []).map((d) => `#${d.theme_no || '—'}`).join(' · ') || 'no design recorded'}
+        </span>
+        <a
+          href="/admin/website-requests"
+          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-indigo-700"
+        >
+          Open queue <ExternalLink className="w-3 h-3" />
+        </a>
+      </div>
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+        {(request.designs || []).map((d) => (
+          <button
+            key={`${d.rank}-${d.key}`}
+            type="button"
+            onClick={() => onApply?.(d.key)}
+            disabled={!d.is_active}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold disabled:opacity-40 ${
+              d.key === chosen
+                ? 'border-indigo-500 bg-white text-indigo-800'
+                : 'border-indigo-200 bg-white/70 text-indigo-700 hover:bg-white'
+            }`}
+          >
+            Apply #{d.theme_no || '—'}
+            <span className="font-black uppercase text-indigo-400">{['1st', '2nd', '3rd'][d.rank - 1]}</span>
+          </button>
+        ))}
+        {request.note && (
+          <span className="truncate text-[10px] text-indigo-800/80">“{request.note}”</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function AdminClientsPage() {
   const { school } = useAuth();
   useCatalog();
@@ -320,6 +416,8 @@ export default function AdminClientsPage() {
 
   const [userForm, setUserForm] = useState(null);
   const [editUser, setEditUser] = useState(null);
+  // Category-driven role/permission catalog for the selected client.
+  const [staffMeta, setStaffMeta] = useState(null);
   const [themes, setThemes] = useState([]);
   const [showInactiveThemes, setShowInactiveThemes] = useState(false);
   // '' = the client's own business category, 'all' = every portfolio design.
@@ -403,6 +501,73 @@ export default function AdminClientsPage() {
   }, [isAdmin]);
 
   const selected = useMemo(() => rows.find((r) => r.id === selectedId) || null, [rows, selectedId]);
+
+  // Staff role/permission vocabulary follows the client's business category.
+  useEffect(() => {
+    if (!isAdmin) return;
+    if (!selected?.id || pane !== 'users') return;
+    let alive = true;
+    apiFetch(`/admin/school-staff?school_id=${selected.id}`)
+      .then((res) => {
+        if (alive) setStaffMeta(res || null);
+      })
+      .catch(() => {
+        if (alive) setStaffMeta(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [isAdmin, selected?.id, pane]);
+
+  const staffRoleOptions = useMemo(() => {
+    const defs = staffMeta?.role_defs || [];
+    const presets = staffMeta?.presets || {};
+    const tierByKey = Object.fromEntries(
+      (staffMeta?.minimum_roles || []).map((r) => [r.key, 'essential']),
+    );
+    const presetRows = defs.map((d) => ({
+      value: `preset:${d.key}`,
+      label: d.label,
+      codes: presets[d.key] || d.permissions || [],
+      roleId: null,
+      roleKey: d.key,
+      tier: d.tier || tierByKey[d.key] || 'extra',
+    }));
+    // Minimum roles first: the four job cards a client sees by default.
+    const order = (row) => (row.tier === 'essential' ? 0 : 1);
+    presetRows.sort((a, b) => order(a) - order(b));
+    const custom = (staffMeta?.roles || [])
+      .filter((r) => !r.is_system)
+      .map((r) => ({
+        value: `role:${r.id}`,
+        label: `${r.name} (custom)`,
+        codes: r.permissions || [],
+        roleId: r.id,
+        roleKey: '',
+        tier: 'custom',
+      }));
+    return [...presetRows, ...custom];
+  }, [staffMeta]);
+
+  const staffRoleGroups = useMemo(() => {
+    const essential = staffRoleOptions.filter((o) => o.tier === 'essential');
+    const rest = staffRoleOptions.filter((o) => o.tier !== 'essential');
+    return [
+      { label: 'Minimum roles', options: essential },
+      { label: 'More roles', options: rest },
+    ].filter((g) => g.options.length);
+  }, [staffRoleOptions]);
+
+  // Deep links from the Website Requests queue:
+  // /admin/clients?client=12&pane=website opens that client on the right pane.
+  useEffect(() => {
+    const cid = Number(params.get('client'));
+    const wantPane = params.get('pane');
+    if (!cid || !rows.length || !rows.some((r) => r.id === cid)) return;
+    setSelectedId(cid);
+    if (wantPane) setPane(wantPane);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, params]);
 
   // Category chip = show only that category's clients (and select the first one).
   useEffect(() => {
@@ -1070,17 +1235,22 @@ export default function AdminClientsPage() {
     }
   }
 
-  async function changeUserRole(user, role) {
+  async function changeUserRole(user, value) {
     if (!user.user_id) return;
+    const opt = staffRoleOptions.find((o) => o.value === value);
     try {
       await apiFetch(`/website/admin/clients-users/${user.user_id}`, {
         method: 'PUT',
-        body: JSON.stringify({ role_label: role }),
+        body: JSON.stringify(
+          opt?.roleId
+            ? { role_id: opt.roleId, role_label: '', permission_codes: opt.codes }
+            : { role_id: null, role_label: opt?.roleKey || value, permission_codes: opt?.codes || [] }
+        ),
       });
-      toast.success('Designation updated');
+      toast.success('Role updated');
       await load();
     } catch (err) {
-      toast.error(err.message || 'Designation update failed');
+      toast.error(err.message || 'Role update failed');
     }
   }
 
@@ -1108,7 +1278,9 @@ export default function AdminClientsPage() {
         name: editUser.name,
         phone: editUser.phone || '',
         subject: editUser.subject || '',
-        role_label: editUser.designation,
+        role_label: editUser.role_label || '',
+        role_id: editUser.role_id ?? null,
+        permission_codes: editUser.permission_codes || [],
       };
       if ((editUser.password || '').trim()) payload.password = editUser.password.trim();
       await apiFetch(`/website/admin/clients-users/${editUser.user_id}`, {
@@ -1565,9 +1737,7 @@ export default function AdminClientsPage() {
 
             <div className="max-h-[calc(100vh-150px)] overflow-y-auto divide-y divide-orange-50">
               {loading ? (
-                <div className="p-6 text-center text-xs text-gray-500 flex items-center justify-center gap-2">
-                  <Loader2 className="w-4 h-4 animate-spin" /> Loading…
-                </div>
+                <SkeletonList rows={7} />
               ) : filtered.length === 0 ? (
                 <div className="p-6 text-center text-xs text-gray-500">
                   No clients found.
@@ -1946,6 +2116,7 @@ export default function AdminClientsPage() {
 
                 {pane === 'website' && (
                   <div className="space-y-3">
+                    <RequestBanner row={selected} onApply={(key) => applyTheme(key)} />
                     {/* Mode toggle: AI builder (same as client dashboard) or manual controls */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex rounded-lg bg-[#FFF7ED] p-0.5">
@@ -2771,7 +2942,10 @@ export default function AdminClientsPage() {
                             password: '',
                             phone: '',
                             subject: '',
-                            role_label: 'teacher',
+                            role_label: staffMeta?.default_role || '',
+                            role_id: null,
+                            permission_codes:
+                              (staffMeta?.presets || {})[staffMeta?.default_role] || [],
                           })
                         }
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1D2B4F] text-white text-[11px] font-semibold"
@@ -2802,14 +2976,25 @@ export default function AdminClientsPage() {
                           ) : (
                             <>
                               <select
-                                value={u.designation}
+                                value={
+                                  u.role_id
+                                    ? `role:${u.role_id}`
+                                    : `preset:${u.designation || staffMeta?.default_role || ''}`
+                                }
                                 onChange={(e) => changeUserRole(u, e.target.value)}
                                 className="px-2 py-1 text-[10px] border border-orange-200/80 rounded-lg bg-white"
                               >
-                                {ROLE_OPTIONS.map((r) => (
-                                  <option key={r.id} value={r.id}>
-                                    {r.label}
-                                  </option>
+                                {staffRoleOptions.length === 0 && (
+                                  <option value="">{u.designation_label || 'Role'}</option>
+                                )}
+                                {staffRoleGroups.map((group) => (
+                                  <optgroup key={group.label} label={group.label}>
+                                    {group.options.map((r) => (
+                                      <option key={r.value} value={r.value}>
+                                        {r.label}
+                                      </option>
+                                    ))}
+                                  </optgroup>
                                 ))}
                               </select>
                               <button
@@ -3128,7 +3313,7 @@ export default function AdminClientsPage() {
                     </label>
                   </div>
                   {newThemeOptions.length === 0 ? (
-                    <p className="mt-1.5 text-[10px] text-gray-400">Loading portfolio designs…</p>
+                    <SkeletonLine w="w-40" h="h-3" className="mt-2" />
                   ) : (
                     <div className="mt-1.5 grid grid-cols-2 gap-2 max-h-[300px] overflow-y-auto pr-1">
                       {newThemeOptions.map((t) => {
@@ -3227,7 +3412,7 @@ export default function AdminClientsPage() {
                 ['email', 'Login Email *', 'neha@school.in'],
                 ['password', 'Password *', 'min 6 chars'],
                 ['phone', 'Phone', '9811004402'],
-                ['subject', 'Subject / Dept', 'Mathematics'],
+                ['subject', staffMeta?.role_field_label || 'Subject / Dept', 'Mathematics'],
               ].map(([key, label, ph]) => (
                 <label key={key} className="block">
                   <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">{label}</span>
@@ -3239,21 +3424,42 @@ export default function AdminClientsPage() {
                   />
                 </label>
               ))}
-              <label className="block">
-                <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Designation</span>
+              <label className="block sm:col-span-2">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Role</span>
                 <select
-                  value={userForm.role_label}
-                  onChange={(e) => setUserForm((f) => ({ ...f, role_label: e.target.value }))}
+                  value={
+                    userForm.role_id
+                      ? `role:${userForm.role_id}`
+                      : `preset:${userForm.role_label || staffMeta?.default_role || ''}`
+                  }
+                  onChange={(e) => {
+                    const opt = staffRoleOptions.find((o) => o.value === e.target.value);
+                    setUserForm((f) => ({
+                      ...f,
+                      role_id: opt?.roleId ?? null,
+                      role_label: opt?.roleKey || '',
+                      permission_codes: [...(opt?.codes || [])],
+                    }));
+                  }}
                   className="mt-1 w-full px-3 py-2 text-xs border border-orange-200/80 rounded-lg bg-white"
                 >
-                  {ROLE_OPTIONS.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.label}
-                    </option>
+                  {staffRoleGroups.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.options.map((r) => (
+                        <option key={r.value} value={r.value}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </label>
             </div>
+            <StaffPermissionPicker
+              rows={staffMeta?.permissions || []}
+              value={userForm.permission_codes || []}
+              onChange={(codes) => setUserForm((f) => ({ ...f, permission_codes: codes }))}
+            />
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
@@ -3295,7 +3501,7 @@ export default function AdminClientsPage() {
               {[
                 ['name', 'Full Name *', 'Neha Gupta'],
                 ['phone', 'Phone', '9811004402'],
-                ['subject', 'Subject / Dept', 'Mathematics'],
+                ['subject', staffMeta?.role_field_label || 'Subject / Dept', 'Mathematics'],
                 ['password', 'New Password (optional)', 'leave blank to keep'],
               ].map(([key, label, ph]) => (
                 <label key={key} className="block">
@@ -3309,20 +3515,41 @@ export default function AdminClientsPage() {
                 </label>
               ))}
               <label className="block sm:col-span-2">
-                <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Designation</span>
+                <span className="text-[10px] font-bold uppercase tracking-wide text-gray-500">Role</span>
                 <select
-                  value={editUser.designation}
-                  onChange={(e) => setEditUser((f) => ({ ...f, designation: e.target.value }))}
+                  value={
+                    editUser.role_id
+                      ? `role:${editUser.role_id}`
+                      : `preset:${editUser.role_label || editUser.designation || staffMeta?.default_role || ''}`
+                  }
+                  onChange={(e) => {
+                    const opt = staffRoleOptions.find((o) => o.value === e.target.value);
+                    setEditUser((f) => ({
+                      ...f,
+                      role_id: opt?.roleId ?? null,
+                      role_label: opt?.roleKey || '',
+                      permission_codes: [...(opt?.codes || [])],
+                    }));
+                  }}
                   className="mt-1 w-full px-3 py-2 text-xs border border-orange-200/80 rounded-lg bg-white"
                 >
-                  {ROLE_OPTIONS.filter((r) => r.id !== 'owner').map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.label}
-                    </option>
+                  {staffRoleGroups.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.options.map((r) => (
+                        <option key={r.value} value={r.value}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </label>
             </div>
+            <StaffPermissionPicker
+              rows={staffMeta?.permissions || []}
+              value={editUser.permission_codes || []}
+              onChange={(codes) => setEditUser((f) => ({ ...f, permission_codes: codes }))}
+            />
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"

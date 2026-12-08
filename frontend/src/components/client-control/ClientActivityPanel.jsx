@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, AlertCircle, Loader2, RefreshCw, Search } from 'lucide-react';
 import { apiFetch } from '../../api/client';
+import { SkeletonList } from '../ui/Loading';
 
 const AREA_TONE = {
   billing: 'bg-emerald-50 text-emerald-700',
@@ -91,11 +92,7 @@ export default function ClientActivityPanel({ schoolId }) {
     );
   }
   if (!data && busy) {
-    return (
-      <div className="flex items-center gap-2 text-xs text-gray-500 py-8 justify-center">
-        <Loader2 className="w-4 h-4 animate-spin" /> Loading activity…
-      </div>
-    );
+    return <SkeletonList rows={5} />;
   }
 
   return (

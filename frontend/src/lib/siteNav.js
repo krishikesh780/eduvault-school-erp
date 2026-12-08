@@ -45,10 +45,19 @@ export function siteNav(controls, slug, qs = '', prefix = 'school', base = '') {
   return withCustomLinks(rows, controls, root);
 }
 
+/** Super Admin turned the notice section off for this site. */
+export function noticesHidden(controls) {
+  return Boolean(controls && controls.sections && controls.sections.notices === false);
+}
+
 /** Client-added menu links (Edit Theme → Add → Menu link) sit after the pages. */
 export function withCustomLinks(rows, controls, base = '') {
   const saved = Array.isArray(controls?.nav) ? controls.nav : [];
   const root = String(base || deriveBase(rows)).replace(/\/+$/, '');
+  // The notice section is off → its link leaves the bar too (no dead page).
+  const liveRows = (Array.isArray(rows) ? rows : []).filter(
+    (row) => !(row && row.id === 'notices' && noticesHidden(controls)),
+  );
   const custom = saved
     .filter(
       (row) =>
@@ -76,7 +85,7 @@ export function withCustomLinks(rows, controls, base = '') {
       page: true,
       custom: true,
     }));
-  return applyNavOrder([...rows, ...pages, ...custom], controls);
+  return applyNavOrder([...liveRows, ...pages, ...custom], controls);
 }
 
 /**

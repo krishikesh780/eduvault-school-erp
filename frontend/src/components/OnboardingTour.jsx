@@ -34,8 +34,8 @@ const SCHOOL_STEPS = [
   {
     selector: '[data-tour="nav-website"]',
     route: '/dashboard',
-    title: '5. Managed School Website & Theme Sync',
-    body: 'Edit your school website pages, pick an institutional theme or custom crest color, and submit — your dashboard theme updates live.',
+    title: '5. My Website',
+    body: 'One place for your website: pick a design, add photos, edit your pages — then press Make it live. Everything is already written for your business.',
     prefer: 'right',
   },
 ];

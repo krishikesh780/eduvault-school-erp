@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, EyeOff, GalleryHorizontal, Loader2, LayoutGrid, Save, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
@@ -13,6 +13,7 @@ import {
 import { FONT_CATALOG, FONT_SCOPES, FONT_WEIGHTS, resolveFontChoice } from '../lib/siteFonts';
 import { siteCopy } from '../lib/siteCategoryCopy';
 import { themeNavTargets } from '../lib/siteNav';
+import { SkeletonPanel } from './ui/Loading';
 
 const NAV_IDS = NAV_DEFAULTS.map((n) => n.id);
 
@@ -37,6 +38,12 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
   }, [isEdu, website?.theme_content, category]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  // Everything the server stores, untouched. This panel only edits the navbar,
+  // section toggles, labels, texts and lists — but the API replaces the whole
+  // JSON, so a save must send the untouched keys back too (page blocks, added
+  // sections, pages, per-field styles…). Without this, saving the navbar wipes
+  // them.
+  const savedRef = useRef({});
   const [draft, setDraft] = useState({
     sections: {},
     labels: {},
@@ -45,18 +52,23 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
     gallery_mode: 'grid',
     hidden_gallery: [],
     font: { family: '', scope: 'all', weight: 'regular' },
+    lists: {},
   });
 
   const gallery = useMemo(() => (Array.isArray(website?.gallery) ? website.gallery : []), [website]);
 
   useEffect(() => {
     let alive = true;
-    if (!isClient && !schoolId) return undefined;
+    if (!isClient && !schoolId) {
+      setLoading(false);
+      return undefined;
+    }
     setLoading(true);
     apiFetch(`${base}/theme-controls`)
       .then((res) => {
         if (!alive) return;
         const c = res.theme_controls || {};
+        savedRef.current = c;
         const navMap = new Map((c.nav || []).map((r) => [r.id, r]));
         setDraft({
           sections: c.sections || {},
@@ -71,6 +83,7 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
           gallery_mode: c.gallery_mode === 'plain' ? 'plain' : 'grid',
           hidden_gallery: Array.isArray(c.hidden_gallery) ? c.hidden_gallery : [],
           font: c.font && typeof c.font === 'object' ? c.font : { family: '', scope: 'all', weight: 'regular' },
+          lists: c.lists && typeof c.lists === 'object' ? c.lists : {},
         });
       })
       .catch((err) => toast.error(err.message || 'Could not load content controls'))
@@ -109,11 +122,15 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
   const setFont = (key, val) => setDraft((d) => ({ ...d, font: { ...d.font, [key]: val } }));
 
   async function save() {
-    if (!schoolId) return;
+    if (!isClient && !schoolId) return;
     setSaving(true);
     try {
       const payload = {
         theme_controls: {
+          // Start from what the server stored, so keys this panel does not edit
+          // (added sections, per-page sections, custom pages, field styles,
+          // icons, brand colour, section skins) are preserved on save.
+          ...savedRef.current,
           sections: draft.sections,
           labels: draft.labels,
           texts: draft.texts,
@@ -121,12 +138,33 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
           gallery_mode: draft.gallery_mode,
           hidden_gallery: draft.hidden_gallery,
           font: draft.font,
+          lists: draft.lists,
         },
       };
       const res = await apiFetch(`${base}/theme-controls`, {
         method: 'PUT',
         body: JSON.stringify(payload),
       });
+      // Push the saved state straight into the open panel (and its parent), so
+      // a client sees the result without a reload.
+      const saved = res?.theme_controls || payload.theme_controls;
+      savedRef.current = saved;
+      const navMap = new Map((saved.nav || []).map((r) => [r.id, r]));
+      setDraft((d) => ({
+        sections: saved.sections || {},
+        labels: { ...labelDefaults(category), ...(saved.labels || {}) },
+        texts: resolveTexts(saved, category),
+        nav: navDefaults.map((n) => ({
+          id: n.id,
+          label: navMap.get(n.id)?.label || n.label,
+          visible: navMap.get(n.id)?.visible !== false,
+        })),
+        gallery_mode: saved.gallery_mode === 'plain' ? 'plain' : 'grid',
+        hidden_gallery: Array.isArray(saved.hidden_gallery) ? saved.hidden_gallery : [],
+        font: saved.font && typeof saved.font === 'object' ? saved.font : d.font,
+        lists: saved.lists && typeof saved.lists === 'object' ? saved.lists : {},
+      }));
+      if (res?.website) onSaved?.(res.website);
       toast.success(res.message || 'Theme content saved');
     } catch (err) {
       toast.error(err.message || 'Save failed');
@@ -137,8 +175,9 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
 
   if (loading) {
     return (
-      <div className="py-10 text-center text-xs text-gray-400">
-        <Loader2 className="w-4 h-4 mx-auto animate-spin mb-2" /> Loading theme content…
+      <div className="space-y-3">
+        <SkeletonPanel lines={3} />
+        <SkeletonPanel lines={4} />
       </div>
     );
   }
@@ -226,8 +265,7 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
           </div>
 
           <div className="pt-1 border-t border-gray-100">
-            <h3 className="text-[11px] font-bold uppercase tracking-wide text-gray-500 mb-1.5">Gallery style</h3>
-            <div className="flex gap-1.5">
+            <h3 className="text-[11px] font-bold uppercase tracking-wide text-gray-500 mb-1.5">Gallery style</h3>            <div className="flex gap-1.5">
               {[
                 { id: 'grid', label: 'Theme grid', icon: LayoutGrid },
                 { id: 'plain', label: 'Plain gallery', icon: GalleryHorizontal },
@@ -245,6 +283,32 @@ export default function AdminThemeContentPanel({ schoolId, website, onSaved, sco
               ))}
             </div>
           </div>
+
+          {/* Super Admin defines the notice types this client can pick from.
+              Clients only choose; they never invent their own taxonomy. */}
+          {!isClient && (
+            <div className="pt-1 border-t border-gray-100">
+              <h3 className="text-[11px] font-bold uppercase tracking-wide text-gray-500 mb-1.5">
+                Notice types
+              </h3>
+              <input
+                value={(draft.lists.notice_types || []).join(', ')}
+                onChange={(e) => {
+                  const types = e.target.value
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+                    .slice(0, 20);
+                  setDraft((d) => ({ ...d, lists: { ...d.lists, notice_types: types } }));
+                }}
+                placeholder="e.g. Deadline, Compliance, Service Update, Circular"
+                className="w-full px-2 py-1.5 text-[11px] rounded-lg border border-gray-200 focus:outline-none focus:border-[#1D2B4F]"
+              />
+              <p className="mt-1 text-[10px] text-gray-400">
+                Comma separated. Leave blank to use the types of this client's business category.
+              </p>
+            </div>
+          )}
         </section>
 
         {/* Typography — one chooser for every theme / category */}

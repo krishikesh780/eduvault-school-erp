@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
+import { SkeletonPanel } from './ui/Loading';
 
 const CLASSES = [
   'Nursery', 'LKG', 'UKG',
@@ -188,7 +189,12 @@ export default function FeeConfigPanel({ initialClass = '' }) {
   const labelCls = 'block text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1';
 
   if (loading) {
-    return <div className="p-10 text-center text-xs text-slate-500">Loading fee configuration...</div>;
+    return (
+      <div className="grid gap-5 lg:grid-cols-12">
+        <SkeletonPanel lines={6} className="lg:col-span-7" />
+        <SkeletonPanel lines={8} className="lg:col-span-5" />
+      </div>
+    );
   }
 
   return (

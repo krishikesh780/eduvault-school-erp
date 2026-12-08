@@ -12,6 +12,7 @@ import {
   Tablet,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { PageSkeleton } from './ui/Loading';
 import { apiFetch, apiStream } from '../api/client';
 import AiWebsitePreviewFrame from './AiWebsitePreviewFrame';
 import AiChatComposer from './AiChatComposer';
@@ -19,6 +20,7 @@ import { SITE_SAMPLE_THEMES, siteThemeById } from '../lib/siteThemes';
 import { siteHref } from '../lib/siteRoutes';
 import { categoryLabelFor, useCatalog } from '../lib/catalog';
 import { sitePrompts } from '../lib/sitePrompts';
+import { refineActions } from '../lib/siteActions';
 import { siteCopy } from '../lib/siteCategoryCopy';
 
 // Same 3-stage conversational build the client sees — theme + photos are AI-picked.
@@ -138,7 +140,21 @@ export default function AdminAiWebsiteBuilder({ schoolId, website, themes = [], 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state?.themes, themes, category, draft?.theme]);
   const copy = useMemo(() => siteCopy(category), [category]);
-  const quickPrompts = useMemo(() => sitePrompts(category), [category]);
+  const quickPrompts = useMemo(
+    () =>
+      sitePrompts(category, {
+        brand: prefill.school_name || '',
+        city: prefill.city || '',
+        board: prefill.board || '',
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [category, prefill.school_name, prefill.city, prefill.board]
+  );
+  // Pre-build the chips start a build; once a draft exists they must refine it,
+  // otherwise a click spends a whole generation and discards the operator's edits.
+  const composerChips = draft
+    ? refineActions(category, { themeKeys: themeChoices.map((t) => t.key), copy })
+    : quickPrompts;
   // The logo comes first: its colour picks the theme, exactly like the client flow.
   const askLogo = !logoSkipped && !logo.theme && step === 'chat';
 
@@ -273,8 +289,37 @@ export default function AdminAiWebsiteBuilder({ schoolId, website, themes = [], 
     toast.success('Draft ready — review and publish.');
   }
 
-  async function handleSend(message) {
+  async function handleSend(message, action = null) {
     if (busy) return;
+    // Post-build a chip refines the existing draft instead of paying for a full
+    // rebuild — the operator's own edits survive the click.
+    if (draft && action?.kind === 'section') {
+      const current = {
+        tagline: draft.tagline,
+        hero_title: draft.hero_title,
+        about_description: draft.about?.description,
+        principal_message: draft.about?.principal_message,
+      }[action.section];
+      setMessages((prev) => [...prev, { from: 'user', text: message }]);
+      await rewriteField(action.section, current, (v) => {
+        if (action.section === 'tagline') setHero('tagline', v);
+        else if (action.section === 'hero_title') setHero('hero_title', v);
+        else if (action.section === 'about_description') setNested('about', 'description', v);
+        else if (action.section === 'principal_message') setNested('about', 'principal_message', v);
+      }, action.tone);
+      return;
+    }
+    if (draft && action?.kind === 'theme') {
+      const pool = themeChoices.map((t) => t.key).filter(Boolean);
+      const next = pool.find((k) => k !== String(draft.theme || '')) || pool[0];
+      if (!next) {
+        toast.error('No other design is available for this client.');
+        return;
+      }
+      setMessages((prev) => [...prev, { from: 'user', text: message }, { from: 'ai', text: `Switched to the ${themeLabel(next) || next} design.` }]);
+      setHero('theme', next);
+      return;
+    }
     const next = [...messages, { from: 'user', text: message }];
     setMessages(next);
     setBusy(true);
@@ -324,7 +369,7 @@ export default function AdminAiWebsiteBuilder({ schoolId, website, themes = [], 
   }
 
   // Rewrite one section with AI, keeping every other edit intact.
-  async function rewriteField(section, value, apply) {
+  async function rewriteField(section, value, apply, tone = 'warm') {
     if (rewriting) return;
     const text = String(value || '').trim();
     if (!text) {
@@ -335,7 +380,7 @@ export default function AdminAiWebsiteBuilder({ schoolId, website, themes = [], 
     try {
       const res = await apiFetch(`${base}/rewrite-section`, {
         method: 'POST',
-        body: JSON.stringify({ section, text, tone: 'warm' }),
+        body: JSON.stringify({ section, text, tone: tone || 'warm' }),
       });
       if (res?.value) {
         apply(res.value);
@@ -408,11 +453,7 @@ export default function AdminAiWebsiteBuilder({ schoolId, website, themes = [], 
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center gap-2 text-[11px] text-gray-500 py-6 justify-center">
-        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading AI builder…
-      </div>
-    );
+    return <PageSkeleton variant="panel" />;
   }
 
   if (!state?.configured) {
@@ -488,7 +529,7 @@ export default function AdminAiWebsiteBuilder({ schoolId, website, themes = [], 
             busy={busy}
             disabled={askLogo}
             disabledNote={askLogo ? 'Upload the logo above (or tap Skip) to continue.' : ''}
-            quickPrompts={askLogo ? [] : quickPrompts}
+            suggestions={askLogo ? [] : composerChips}
             progress={progress}
             liveNote={liveNote}
             buildSteps={BUILD_STEPS}

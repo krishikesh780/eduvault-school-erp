@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ExternalLink, Loader2 } from 'lucide-react';
+import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { apiFetch } from '../api/client';
+import { PageSkeleton } from '../components/ui/Loading';
 
 export default function PreviewPage() {
   const [info, setInfo] = useState(null);
@@ -43,8 +44,8 @@ export default function PreviewPage() {
       {error ? (
         <div className="flex-1 flex items-center justify-center text-sm text-rose-600">{error}</div>
       ) : !info?.preview_url ? (
-        <div className="flex-1 flex items-center justify-center gap-2 text-sm text-slate-500">
-          <Loader2 className="w-4 h-4 animate-spin" /> Preparing your preview...
+        <div className="flex-1 overflow-auto bg-slate-50 p-4">
+          <PageSkeleton variant="site" />
         </div>
       ) : (
         <iframe

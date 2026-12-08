@@ -20,6 +20,7 @@ import {
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { Skeleton } from '../components/ui/Loading';
 
 const GRACE_OPTIONS = [
   { value: 1, label: '1 hour (strict)' },
@@ -288,8 +289,10 @@ export default function AdminSecurityPage() {
         </p>
         <div className="space-y-2">
           {loading && !data && (
-            <div className="flex items-center gap-2 text-xs text-gray-500 py-6 justify-center">
-              <Loader2 className="w-4 h-4 animate-spin" /> Checking…
+            <div className="space-y-2">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <Skeleton key={i} className="h-11 w-full rounded-xl" />
+              ))}
             </div>
           )}
           {checks.map((c) => {

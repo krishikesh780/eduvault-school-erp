@@ -75,6 +75,14 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_TTL: int = 60 * 60 * 24 * 30  # 30 days
     LOGIN_RATE_LIMIT_PER_MIN: int = 5
 
+    # ── Payments (scaffold): off until a provider is configured ──
+    # "none" keeps every checkout call disabled and the pricing CTA falls back to
+    # the sales enquiry form. Set to "razorpay" once the keys below exist.
+    PAYMENT_PROVIDER: str = "none"
+    RAZORPAY_KEY_ID: str = ""
+    RAZORPAY_KEY_SECRET: str = ""
+    RAZORPAY_WEBHOOK_SECRET: str = ""
+
     model_config = SettingsConfigDict(
         env_file=str(Path(__file__).resolve().parents[2] / ".env"),
         env_file_encoding="utf-8",

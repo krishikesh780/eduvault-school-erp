@@ -22,6 +22,7 @@ import {
 import { toast } from 'sonner';
 import { apiFetch, getToken, resolveMediaUrl } from '../api/client';
 import OfficialAdmissionForm from '../components/OfficialAdmissionForm';
+import { SkeletonTableRows } from '../components/ui/Loading';
 
 const STATUS_META = {
   new: { label: 'New', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
@@ -414,7 +415,7 @@ export default function AdmissionsPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {loading ? (
-                    <tr><td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">Loading admission records...</td></tr>
+                    <SkeletonTableRows rows={6} cols={7} />
                   ) : data.items.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-12 text-center">

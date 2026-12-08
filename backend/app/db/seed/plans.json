@@ -1,25 +1,74 @@
 {
   "plans": [
     {
+      "code": "free",
+      "name": "Free Trial",
+      "description": "A free website for your business: one theme, AI build and the theme editor. Free forever.",
+      "price": 0,
+      "billing_cycle": "monthly",
+      "sort_order": 5,
+      "is_featured": false,
+      "is_public": true,
+      "modules": {
+        "all": ["overview", "website", "notices"],
+        "by_category": {}
+      },
+      "features": [
+        "1 website theme",
+        "AI website build",
+        "Theme edit & branding",
+        "Dashboard & notice board"
+      ],
+      "not_included": [
+        "No online enquiry form",
+        "No email sent on enquiry"
+      ],
+      "limits": {
+        "theme_edits_per_month": 0,
+        "themes_available": 1,
+        "ai_generations_per_month": 1,
+        "staff_seats": 1,
+        "custom_domains": 0,
+        "email_automation": false,
+        "appointment_booking": false,
+        "inquiry_dashboard": false,
+        "plugins": false,
+        "ai_studio": false,
+        "api_access": false,
+        "priority_support": false,
+        "white_label": false,
+        "theme_editor": true,
+        "site_editor": false,
+        "email_scheduler": false,
+        "setup_support": true,
+        "email_send": false,
+        "team_roles": false,
+        "theme_reports": false
+      }
+    },
+    {
       "code": "starter",
       "name": "Starter",
-      "description": "Website, admissions pipeline and core ERP for one campus.",
-      "price": 999,
+      "description": "More designs, an online enquiry form, your own domain and email alerts. One user.",
+      "price": 499,
       "billing_cycle": "monthly",
+      "sort_order": 10,
       "is_featured": false,
+      "is_public": true,
+      "modules": {},
       "features": [
-        "Managed website (5 themes)",
-        "5 theme edits per month",
-        "Admissions & enquiry dashboard",
-        "Student directory + fee register",
-        "Email support"
+        "5 website themes",
+        "Online enquiry form",
+        "Email on every enquiry",
+        "1 custom domain",
+        "Single user"
       ],
       "limits": {
         "theme_edits_per_month": 5,
         "themes_available": 5,
         "ai_generations_per_month": 3,
-        "staff_seats": 3,
-        "custom_domains": 0,
+        "staff_seats": 1,
+        "custom_domains": 1,
         "email_automation": false,
         "appointment_booking": false,
         "inquiry_dashboard": true,
@@ -27,26 +76,36 @@
         "ai_studio": false,
         "api_access": false,
         "priority_support": false,
-        "white_label": false
+        "white_label": false,
+        "theme_editor": true,
+        "site_editor": false,
+        "email_scheduler": false,
+        "setup_support": true,
+        "email_send": true,
+        "team_roles": false,
+        "theme_reports": false
       }
     },
     {
       "code": "growth",
       "name": "Growth",
-      "description": "Everything in Starter plus 10 themes, email automation and booking.",
-      "price": 1999,
+      "description": "Every theme, enquiry analytics, email marketing and a team with custom roles.",
+      "price": 999,
       "billing_cycle": "monthly",
+      "sort_order": 20,
       "is_featured": true,
+      "is_public": true,
+      "modules": {},
       "features": [
-        "Everything in Starter",
-        "10 themes · 10 theme edits per month",
-        "Email automation (drips & reminders)",
-        "Appointment booking + inquiry dashboard",
-        "AI studio & priority support"
+        "Every theme, unlimited edits",
+        "Theme performance report",
+        "Email marketing & automation",
+        "Team roles & permissions",
+        "10 users, 2 domains"
       ],
       "limits": {
-        "theme_edits_per_month": 10,
-        "themes_available": 10,
+        "theme_edits_per_month": 0,
+        "themes_available": 0,
         "ai_generations_per_month": 25,
         "staff_seats": 10,
         "custom_domains": 2,
@@ -57,23 +116,31 @@
         "ai_studio": true,
         "api_access": false,
         "priority_support": true,
-        "white_label": false
+        "white_label": false,
+        "theme_editor": true,
+        "site_editor": true,
+        "email_scheduler": true,
+        "setup_support": true,
+        "email_send": true,
+        "team_roles": true,
+        "theme_reports": true
       }
     },
     {
       "code": "custom",
-      "name": "Custom",
-      "description": "Unlimited themes, every plugin and a dedicated onboarding team.",
+      "name": "Enterprise",
+      "description": "Custom pricing and custom modules built around your business.",
       "price": 0,
       "billing_cycle": "monthly",
       "custom_price": true,
+      "sort_order": 30,
       "is_featured": false,
+      "is_public": true,
+      "modules": {},
       "features": [
-        "Everything in Growth",
-        "Unlimited themes & edits",
-        "All plugins + backend add-ons",
+        "Custom modules for your workflow",
         "API access & white label",
-        "Dedicated account manager"
+        "Dedicated onboarding"
       ],
       "limits": {
         "theme_edits_per_month": 0,
@@ -88,7 +155,14 @@
         "ai_studio": true,
         "api_access": true,
         "priority_support": true,
-        "white_label": true
+        "white_label": true,
+        "theme_editor": true,
+        "site_editor": true,
+        "email_scheduler": true,
+        "setup_support": true,
+        "email_send": true,
+        "team_roles": true,
+        "theme_reports": true
       }
     }
   ]

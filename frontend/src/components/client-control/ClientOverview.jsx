@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Gauge, Loader2, RefreshCw } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Gauge, RefreshCw } from 'lucide-react';
 import { apiFetch } from '../../api/client';
+import { SkeletonPanel } from '../ui/Loading';
 
 const meter = (used, limit, label) => {
   const num = Number(limit) || 0;
@@ -32,8 +33,11 @@ export default function ClientOverview({ schoolId, onJump }) {
 
   if (busy && !data) {
     return (
-      <div className="flex items-center gap-2 text-xs text-gray-500 py-8 justify-center">
-        <Loader2 className="w-4 h-4 animate-spin" /> Loading client health…
+      <div className="grid gap-3 sm:grid-cols-2">
+        <SkeletonPanel lines={3} />
+        <SkeletonPanel lines={3} />
+        <SkeletonPanel lines={2} />
+        <SkeletonPanel lines={2} />
       </div>
     );
   }

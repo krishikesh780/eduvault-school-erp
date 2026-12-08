@@ -32,6 +32,7 @@ import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 import { money as fmtMoney, setCurrency, currencySymbol } from '../lib/currency';
 import { useAuth } from '../context/AuthContext';
+import { SkeletonPanel } from '../components/ui/Loading';
 
 const ACCENT = '#EE6330';
 
@@ -847,6 +848,21 @@ export default function AdminBillingPage() {
     setPlanEditor((prev) => (prev ? { ...prev, moduleTab: tab, modules: tab === 'all' ? keys : prev.modules, modules_by_category: tab === 'all' ? prev.modules_by_category : { ...(prev.modules_by_category || {}), [tab]: keys } } : prev));
   }
 
+  // The free-tier floor: overview, website and notices. Inquiries are sold
+  // with the paid plans, so they are deliberately not part of this bundle.
+  function presetBaseModules(tab) {
+    const base = ['overview', 'website', 'notices'];
+    setPlanEditor((prev) => {
+      if (!prev) return prev;
+      if (tab === 'all') return { ...prev, moduleTab: tab, modules: base, modules_by_category: {} };
+      return {
+        ...prev,
+        moduleTab: tab,
+        modules_by_category: { ...(prev.modules_by_category || {}), [tab]: base },
+      };
+    });
+  }
+
   function newPlan() {
     setPlanEditor({
       id: null,
@@ -856,6 +872,7 @@ export default function AdminBillingPage() {
       price: '',
       billing_cycle: 'monthly',
       features_text: '',
+      not_included_text: '',
       limits: defaultLimits(),
       modules: [],
       modules_by_category: {},
@@ -871,6 +888,7 @@ export default function AdminBillingPage() {
     setPlanEditor({
       ...plan,
       features_text: (plan.features || []).join('\n'),
+      not_included_text: (plan.not_included || []).join('\n'),
       limits: { ...defaultLimits(), ...(plan.limits || {}) },
       modules: [...(plan.modules || [])],
       modules_by_category: { ...(plan.modules_by_category || {}) },
@@ -898,6 +916,10 @@ export default function AdminBillingPage() {
         price: Number(planEditor.price || 0),
         billing_cycle: planEditor.billing_cycle,
         features: planEditor.features_text.split('\n').map((line) => line.trim()).filter(Boolean),
+        not_included: (planEditor.not_included_text || '')
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean),
         limits: planEditor.limits || {},
         modules: planEditor.modules || [],
         modules_by_category: planEditor.modules_by_category || {},
@@ -1078,11 +1100,7 @@ export default function AdminBillingPage() {
         </div>
       )}
 
-      {loading && (
-        <div className="flex items-center gap-2 text-sm text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading billing desk…
-        </div>
-      )}
+      {loading && <SkeletonPanel lines={4} />}
 
       {/* ── OVERVIEW ─────────────────────────────────────────────────────── */}
       {tab === 'overview' && overview && (
@@ -1880,14 +1898,10 @@ export default function AdminBillingPage() {
         open={Boolean(clientDetail)}
         onClose={() => setClientDetail(null)}
         title={clientDetail?.client?.school_name || 'Client billing'}
-        subtitle={clientDetail?.client ? `${clientDetail.client.email} · ${clientDetail.client.city || '—'}` : 'Loading…'}
+        subtitle={clientDetail?.client ? `${clientDetail.client.email} · ${clientDetail.client.city || '—'}` : ''}
         wide
       >
-        {clientDetailLoading && (
-          <div className="flex items-center gap-2 py-6 text-sm text-slate-500">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading client billing…
-          </div>
-        )}
+        {clientDetailLoading && <SkeletonPanel lines={5} className="my-2" />}
 
         {!clientDetailLoading && clientDetail?.subscription && (
           <div className="space-y-5">
@@ -2541,6 +2555,9 @@ export default function AdminBillingPage() {
             <Field label="Features (one per line)" className="sm:col-span-2">
               <textarea rows={5} value={planEditor.features_text} onChange={(event) => setPlanEditor((prev) => ({ ...prev, features_text: event.target.value }))} className={inputClass} />
             </Field>
+            <Field label="Not included (one per line — shown struck through on the card)" className="sm:col-span-2">
+              <textarea rows={3} value={planEditor.not_included_text || ''} onChange={(event) => setPlanEditor((prev) => ({ ...prev, not_included_text: event.target.value }))} className={inputClass} />
+            </Field>
             <div className="sm:col-span-2 rounded-xl border border-orange-100 bg-[#FFF9F5] p-3">
               <div className="flex items-center gap-2">
                 <Settings2 className="h-3.5 w-3.5 text-[#EE6330]" />
@@ -2605,13 +2622,21 @@ export default function AdminBillingPage() {
                   );
                 })}
               </div>
-              <div className="mt-2 flex items-center gap-2">
+              <div className="mt-2 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => presetCategoryModules(planEditor.moduleTab || 'all')}
                   className="rounded-full border border-orange-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-[#1D2B4F]"
                 >
                   Use MVP modules for {(catalog?.categories || []).find((c) => c.key === planEditor.moduleTab)?.label || 'all categories'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => presetBaseModules(planEditor.moduleTab || 'all')}
+                  className="rounded-full border border-orange-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-[#1D2B4F]"
+                  title="Overview, Website and Notices — the free-tier bundle."
+                >
+                  Use the free-tier modules
                 </button>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">

@@ -107,6 +107,8 @@ ALL_SCHOOL_PERMS = (
     "manage_attendance",
     "manage_staff",
     "manage_website",
+    "manage_notices",
+    "manage_inquiries",
 )
 
 SCHOOL_ROLE_PRESETS = {
@@ -361,7 +363,9 @@ LEGACY_PERM_TO_CODES = {
     "manage_diary": ("diary.read", "diary.write"),
     "manage_attendance": ("attendance.read", "attendance.write"),
     "manage_staff": ("staff.read", "staff.write"),
-    "manage_website": ("website.read", "website.request", "website.reviews"),
+    "manage_website": ("website.read", "website.request", "website.manage", "website.reviews"),
+    "manage_notices": ("notices.read", "notices.write"),
+    "manage_inquiries": ("inquiries.read", "inquiries.write"),
     "manage_saas_website": ("platform.websites.manage",),
     "manage_schools": ("platform.tenants.manage",),
     "manage_domains": ("platform.domains.manage",),
@@ -435,6 +439,84 @@ def role_permission_codes(db: Session, role_id: Optional[int]) -> set[str]:
     return {r[0] for r in rows}
 
 
+def _json_code_list(raw: Optional[str]) -> set[str]:
+    try:
+        data = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return set()
+    if isinstance(data, list):
+        return {str(c).strip() for c in data if str(c).strip()}
+    return set()
+
+
+def legacy_from_codes(codes) -> dict:
+    """Inverse of LEGACY_PERM_TO_CODES: granted codes -> the flags nav reads."""
+    granted = set(codes or ())
+    return {key: bool(set(mapped) & granted) for key, mapped in LEGACY_PERM_TO_CODES.items()}
+
+
+def _role_grantable(db: Session, role_id: Optional[int], school_id: Optional[int]) -> set[str]:
+    """Codes of a role the tenant may actually hold (never platform / other tenants)."""
+    if not role_id:
+        return set()
+    role = db.query(Role).filter(Role.id == role_id).first()
+    if not role:
+        return set()
+    if role.is_system and role.school_id is None:
+        if (role.slug or "").startswith("platform_"):
+            return set()
+    elif role.school_id != school_id:
+        return set()
+    return role_permission_codes(db, role_id)
+
+
+def school_staff_access(db: Session, staff) -> dict:
+    """One resolver for a tenant staff member's real access.
+
+    Grant = codes of the bound Role (`role_id`) ∪ explicitly ticked codes.
+    A row with no role and no explicit codes keeps working from the flags it
+    already saved, so nothing needs a data migration. `permissions` is the
+    derived legacy view the sidebar and nav gating read.
+    """
+    raw = {}
+    try:
+        parsed = json.loads(getattr(staff, "permissions_json", "{}") or "{}")
+        if isinstance(parsed, dict):
+            raw = parsed
+    except (TypeError, ValueError):
+        raw = {}
+    legacy_saved = parse_school_permissions(
+        getattr(staff, "permissions_json", None), getattr(staff, "role_label", "teacher")
+    )
+    role_id = getattr(staff, "role_id", None)
+    explicit = _json_code_list(getattr(staff, "permission_codes_json", "[]"))
+    if role_id or explicit:
+        # Modern row: the granted codes are the whole truth (no widening).
+        codes = _role_grantable(db, role_id, getattr(staff, "school_id", None)) | explicit
+    else:
+        # Legacy row (created before role binding): derive from saved flags.
+        codes = codes_from_legacy(legacy_saved)
+    # TODO(compat): notices + enquiries used to share the `manage_website` flag.
+    # Rows saved before the split have no `manage_notices` / `manage_inquiries`
+    # key at all, so keep them working until they are re-saved (a re-save now
+    # writes both keys explicitly, which stops this widening).
+    if "manage_notices" not in raw and "manage_inquiries" not in raw and legacy_saved.get("manage_website"):
+        codes |= set(LEGACY_PERM_TO_CODES["manage_notices"])
+        codes |= set(LEGACY_PERM_TO_CODES["manage_inquiries"])
+    legacy = legacy_from_codes(codes)
+    # An explicit False in the saved flags is a deliberate revocation and wins.
+    for key, value in raw.items():
+        if key in legacy and value is False:
+            legacy[key] = False
+    return {
+        "perms": codes,
+        "permissions": legacy,
+        "role_id": role_id,
+        "codes": sorted(codes),
+        "role_bound": bool(role_id) or bool(explicit),
+    }
+
+
 # ── Actor resolution ───────────────────────────────────────────────────────
 def _actor_from_auth_user(db: Session, user: AuthUser) -> dict:
     if not user.team_member_id and not user.staff_member_id and not user.school_id and user.email:
@@ -481,22 +563,43 @@ def _actor_from_auth_user(db: Session, user: AuthUser) -> dict:
         if staff and staff.is_active:
             school = db.query(School).filter(School.id == staff.school_id).first()
             if school and school.is_active:
-                perms = parse_school_permissions(staff.permissions_json, staff.role_label)
+                access = school_staff_access(db, staff)
                 actor = {
                     "kind": "staff",
                     "staff": staff,
                     "member": None,
                     "school": school,
-                    "permissions": perms,
+                    "permissions": access["permissions"],
                 }
                 actor["user"] = user
-                actor["perms"] = actor_permission_codes(db, user, perms)
+                actor["perms"] = access["perms"]
                 actor["roles"] = role_slugs(db, user.id)
+                actor["role_bound"] = access["role_bound"]
                 return actor
 
     school = db.query(School).filter(School.id == user.school_id).first() if user.school_id else None
     if not school or not school.is_active:
-        raise HTTPException(status_code=401, detail="School account is inactive or not found.")
+        # The identity authenticated fine; the *data* is wrong. A 401 here made a
+        # broken tenant link look like a wrong password, and left no trace because
+        # the login handler never reached its success audit.
+        try:
+            from app.core.audit import write_audit
+
+            write_audit(
+                db,
+                "auth.login.actor_failed",
+                actor_user_id=user.id,
+                school_id=user.school_id,
+                target=(user.email or "")[:180],
+                meta={
+                    "reason": "no_active_school",
+                    "school_id": user.school_id,
+                    "active": bool(school and school.is_active),
+                },
+            )
+        except Exception:  # noqa: BLE001 - diagnostics must never mask the error
+            pass
+        raise HTTPException(status_code=403, detail="Account is not linked to an active school.")
     perms = full_admin_perms() if school.role == "super_admin" or user.team_member_id else {}
     actor = {
         "kind": "school",
@@ -552,15 +655,16 @@ def get_current_actor(
         school = db.query(School).filter(School.id == staff.school_id).first()
         if not school or not school.is_active:
             raise HTTPException(status_code=401, detail="School account is inactive.")
-        perms = parse_school_permissions(staff.permissions_json, staff.role_label)
+        access = school_staff_access(db, staff)
         return {
             "kind": "staff",
             "staff": staff,
             "member": None,
             "school": school,
-            "permissions": perms,
-            "perms": codes_from_legacy(perms),
+            "permissions": access["permissions"],
+            "perms": access["perms"],
             "roles": [],
+            "role_bound": access["role_bound"],
             "user": None,
         }
     school = db.query(School).filter(School.id == int(payload["sub"])).first()
@@ -633,12 +737,28 @@ def require_active_school(actor: dict = Depends(get_school_actor)) -> School:
     return school
 
 
+def _staff_may(actor: dict, perm: str) -> bool:
+    """Legacy flag OR any permission code mapped to it (custom-role staff)."""
+    if actor.get("kind") == "school":
+        # The account owner holds every tenant permission.
+        return True
+    if (actor.get("permissions") or {}).get(perm):
+        return True
+    return bool(set(LEGACY_PERM_TO_CODES.get(perm, ())) & set(actor.get("perms") or ()))
+
+
+# Public alias: pages that need a *map* of capabilities (e.g. the dashboard
+# overview, which must not leak fees to a Notice Board user) resolve through
+# the same rule the API guards use — never a second implementation.
+staff_may = _staff_may
+
+
 def require_school_perm(perm: str):
     def _dep(actor: dict = Depends(get_school_actor)) -> dict:
         ensure_school_approved(actor.get("school"))
         if actor["kind"] == "school":
             return actor
-        if (actor.get("permissions") or {}).get(perm):
+        if _staff_may(actor, perm):
             return actor
         raise HTTPException(status_code=403, detail=f"Permission '{perm}' required.")
 
@@ -651,7 +771,7 @@ def require_school_perm_school(perm: str):
         ensure_school_approved(actor.get("school"))
         if actor["kind"] == "school":
             return actor["school"]
-        if (actor.get("permissions") or {}).get(perm):
+        if _staff_may(actor, perm):
             return actor["school"]
         raise HTTPException(status_code=403, detail=f"Permission '{perm}' required.")
 

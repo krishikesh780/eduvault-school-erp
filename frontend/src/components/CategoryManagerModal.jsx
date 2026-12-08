@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Layers, Loader2, Plus, Save, Trash2, X } from 'lucide-react';
 import { apiFetch } from '../api/client';
+import { SkeletonList } from './ui/Loading';
 
 const BLANK = {
   key: '',
@@ -29,6 +30,22 @@ function toList(text) {
     .filter(Boolean);
 }
 
+const NOTICE_WORDING_FIELDS = [
+  ['board_label', 'Board label', 'Announcements'],
+  ['heading', 'Heading', 'News & Updates'],
+  ['intro', 'Intro line', ''],
+  ['search_placeholder', 'Search placeholder', 'Search announcements…'],
+  ['empty', 'Empty state', 'No announcements yet.'],
+];
+
+/** Keep only the five editable wording keys (types/default_notice are derived). */
+function wordingOf(copy) {
+  const src = copy && typeof copy === 'object' ? copy : {};
+  return Object.fromEntries(
+    NOTICE_WORDING_FIELDS.map(([key]) => [key, src[key] ? String(src[key]) : '']),
+  );
+}
+
 export default function CategoryManagerModal({ open, onClose, onSaved }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -36,6 +53,17 @@ export default function CategoryManagerModal({ open, onClose, onSaved }) {
   const [error, setError] = useState('');
   const [form, setForm] = useState(null);
   const [modulesText, setModulesText] = useState('');
+  // Per-category sidebar wording: { module_key: 'Members' } — the client
+  // dashboard falls back to the Super Admin registry label once that is custom.
+  const [labels, setLabels] = useState({});
+  const [groups, setGroups] = useState({});
+  // Notice Board vocabulary for this vertical (types + board wording).
+  const [noticeTypesText, setNoticeTypesText] = useState('');
+  const [noticeWording, setNoticeWording] = useState({});
+  // Staff & Roles vocabulary for this vertical (role presets + permission wording).
+  const [staffFieldLabel, setStaffFieldLabel] = useState('');
+  const [staffRoles, setStaffRoles] = useState([]);
+  const [staffPerms, setStaffPerms] = useState({});
 
   const reload = async () => {
     setLoading(true);
@@ -63,16 +91,55 @@ export default function CategoryManagerModal({ open, onClose, onSaved }) {
   const startEdit = (row) => {
     setForm({ ...row });
     setModulesText(toText(row.module_keys));
+    setLabels(row.module_labels || {});
+    setGroups(row.module_groups || {});
+    setNoticeTypesText(toText(row.notice_types));
+    setNoticeWording(wordingOf(row.notice_copy));
+    setStaffFieldLabel(row.staff_role_field_label || '');
+    setStaffRoles(
+      (row.staff_roles || []).map((r) => ({
+        key: r.key || '',
+        label: r.label || '',
+        permissions: (r.permissions || []).join(', '),
+        // Minimum role model metadata — round-trip it so a save never demotes
+        // the four job cards to "more roles".
+        tier: r.tier || '',
+        job_title: r.job_title || '',
+        caps: (r.caps || []).join(', '),
+      })),
+    );
+    setStaffPerms(
+      Object.fromEntries(
+        Object.entries(row.staff_permissions || {}).map(([code, meta]) => [
+          code,
+          `${meta?.label || ''}${meta?.group ? ` | ${meta.group}` : ''}`,
+        ]),
+      ),
+    );
     setError('');
   };
 
   const startCreate = () => {
     setForm({ ...BLANK, sort_order: (items.length + 1) * 10 });
     setModulesText('');
+    setLabels({});
+    setGroups({});
+    setNoticeTypesText('');
+    setNoticeWording({});
+    setStaffFieldLabel('');
+    setStaffRoles([]);
+    setStaffPerms({});
     setError('');
   };
 
   const patch = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+
+  const cleanMap = (map) =>
+    Object.fromEntries(
+      Object.entries(map || {})
+        .map(([k, v]) => [k, String(v || '').trim()])
+        .filter(([, v]) => v)
+    );
 
   const save = async () => {
     if (!form) return;
@@ -91,6 +158,30 @@ export default function CategoryManagerModal({ open, onClose, onSaved }) {
       sort_order: Number(form.sort_order) || 100,
       is_active: Boolean(form.is_active),
       module_keys: toList(modulesText),
+      module_labels: cleanMap(labels),
+      module_groups: cleanMap(groups),
+      notice_types: toList(noticeTypesText),
+      notice_copy: cleanMap(noticeWording),
+      staff_role_field_label: String(staffFieldLabel || '').trim(),
+      staff_roles: staffRoles
+        .filter((r) => String(r.label || '').trim())
+        .map((r) => ({
+          key: String(r.key || '').trim(),
+          label: String(r.label || '').trim(),
+          is_system: true,
+          permissions: toList(r.permissions),
+          tier: r.tier === 'essential' ? 'essential' : 'extra',
+          job_title: String(r.job_title || '').trim(),
+          caps: toList(r.caps),
+        })),
+      staff_permissions: Object.fromEntries(
+        Object.entries(staffPerms)
+          .map(([code, value]) => {
+            const [label, group] = String(value || '').split('|');
+            return [code, { label: String(label || '').trim(), group: String(group || '').trim() }];
+          })
+          .filter(([, meta]) => meta.label),
+      ),
     };
     setSaving(key);
     setError('');
@@ -165,9 +256,7 @@ export default function CategoryManagerModal({ open, onClose, onSaved }) {
             </div>
             <div className="max-h-[420px] space-y-1.5 overflow-y-auto pr-1">
               {loading && (
-                <div className="flex items-center gap-2 py-6 text-xs text-gray-400">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading…
-                </div>
+                <SkeletonList rows={5} className="-mx-4" />
               )}
               {!loading && !items.length && <p className="py-6 text-xs text-gray-400">No categories yet.</p>}
               {items.map((row) => (
@@ -293,6 +382,144 @@ export default function CategoryManagerModal({ open, onClose, onSaved }) {
                     ))}
                   </div>
                 )}
+
+                {toList(modulesText).length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] font-bold text-gray-500">
+                      Wording per module
+                      <span className="ml-1 font-normal text-gray-400">
+                        (sidebar + dashboard label/group for this vertical)
+                      </span>
+                    </p>
+                    <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
+                      {toList(modulesText).map((m) => (
+                        <div key={m} className="grid grid-cols-[64px_1fr_1fr] items-center gap-1.5">
+                          <code className="truncate rounded bg-gray-100 px-1 py-0.5 font-mono text-[9px] font-bold text-gray-500">
+                            {m}
+                          </code>
+                          <input
+                            value={labels[m] || ''}
+                            onChange={(e) => setLabels((prev) => ({ ...prev, [m]: e.target.value }))}
+                            placeholder="Label (Members)"
+                            className="w-full rounded-lg border border-gray-200 px-2 py-1 text-[11px] font-semibold text-[#1D2B4F]"
+                          />
+                          <input
+                            value={groups[m] || ''}
+                            onChange={(e) => setGroups((prev) => ({ ...prev, [m]: e.target.value }))}
+                            placeholder="Group (Campus)"
+                            className="w-full rounded-lg border border-gray-200 px-2 py-1 text-[11px] text-[#1D2B4F]"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5 rounded-xl border border-orange-100 bg-orange-50/40 p-2.5">
+                  <p className="text-[10px] font-bold text-gray-600">
+                    Notice Board
+                    <span className="ml-1 font-normal text-gray-400">
+                      (types + wording this vertical sees in Communication → notices)
+                    </span>
+                  </p>
+                  <input
+                    value={noticeTypesText}
+                    onChange={(e) => setNoticeTypesText(e.target.value)}
+                    placeholder="Deadline, Compliance, Service Update, Circular"
+                    className="w-full rounded-lg border border-gray-200 px-2 py-1.5 text-[11px] font-semibold text-[#1D2B4F]"
+                  />
+                  <p className="text-[9px] font-semibold uppercase tracking-wide text-gray-400">Board wording</p>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {NOTICE_WORDING_FIELDS.map(([key, label, hint]) => (
+                      <input
+                        key={key}
+                        value={noticeWording[key] || ''}
+                        onChange={(e) => setNoticeWording((prev) => ({ ...prev, [key]: e.target.value }))}
+                        placeholder={`${label} — ${hint || 'built-in'}`}
+                        className="w-full rounded-lg border border-gray-200 px-2 py-1 text-[11px] text-[#1D2B4F]"
+                      />
+                    ))}
+                  </div>
+                  <p className="text-[9px] text-gray-400">Blank = built-in wording for this vertical.</p>
+                </div>
+
+                <div className="space-y-1.5 rounded-xl border border-blue-100 bg-blue-50/40 p-2.5">
+                  <p className="text-[10px] font-bold text-gray-600">
+                    Staff roles &amp; permissions
+                    <span className="ml-1 font-normal text-gray-400">
+                      (roles offered in Administration → Staff &amp; Roles, and the wording of each permission)
+                    </span>
+                  </p>
+                  <input
+                    value={staffFieldLabel}
+                    onChange={(e) => setStaffFieldLabel(e.target.value)}
+                    placeholder="Profile field label — Subject / Dept"
+                    className="w-full rounded-lg border border-gray-200 px-2 py-1.5 text-[11px] font-semibold text-[#1D2B4F]"
+                  />
+                  <p className="text-[9px] font-semibold uppercase tracking-wide text-gray-400">Roles (label = codes, comma separated)</p>
+                  <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
+                    {staffRoles.map((role, index) => (
+                      <div key={`${role.key}-${index}`} className="grid grid-cols-[1fr_1.4fr] items-center gap-1.5">
+                        <div className="flex items-center gap-1">
+                          {role.tier === 'essential' ? (
+                            <span className="shrink-0 rounded bg-amber-50 px-1 text-[8px] font-bold uppercase text-amber-700">
+                              core
+                            </span>
+                          ) : null}
+                          <input
+                            value={role.label}
+                            onChange={(e) =>
+                              setStaffRoles((prev) =>
+                                prev.map((r, i) => (i === index ? { ...r, label: e.target.value } : r)),
+                              )
+                            }
+                            placeholder="Principal"
+                            className="w-full rounded-lg border border-gray-200 px-2 py-1 text-[11px] font-semibold text-[#1D2B4F]"
+                          />
+                        </div>
+                        <input
+                          value={role.permissions}
+                          onChange={(e) =>
+                            setStaffRoles((prev) =>
+                              prev.map((r, i) => (i === index ? { ...r, permissions: e.target.value } : r)),
+                            )
+                          }
+                          placeholder="students.read, fees.collect"
+                          className="w-full rounded-lg border border-gray-200 px-2 py-1 font-mono text-[10px] text-gray-600"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setStaffRoles((prev) => [...prev, { key: '', label: '', permissions: '' }])}
+                      className="rounded-md bg-white px-2 py-1 text-[10px] font-bold text-[#1D2B4F] ring-1 ring-gray-200 hover:bg-gray-50"
+                    >
+                      + Add role
+                    </button>
+                    <span className="text-[9px] text-gray-400">Key is derived from the label.</span>
+                  </div>
+                  <p className="text-[9px] font-semibold uppercase tracking-wide text-gray-400">Permission wording (label | group)</p>
+                  <div className="max-h-44 space-y-1 overflow-y-auto pr-1">
+                    {Object.keys(staffPerms).map((code) => (
+                      <div key={code} className="grid grid-cols-[110px_1fr] items-center gap-1.5">
+                        <code className="truncate rounded bg-white px-1 py-0.5 font-mono text-[9px] font-bold text-gray-500">
+                          {code}
+                        </code>
+                        <input
+                          value={staffPerms[code] || ''}
+                          onChange={(e) => setStaffPerms((prev) => ({ ...prev, [code]: e.target.value }))}
+                          placeholder="View students | Students"
+                          className="w-full rounded-lg border border-gray-200 px-2 py-1 text-[11px] text-[#1D2B4F]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-[9px] text-gray-400">
+                    Codes stay fixed (they are the security contract); only labels and groups change per vertical.
+                  </p>
+                </div>
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <label className="flex items-center gap-1.5 text-[10px] font-bold text-gray-500">

@@ -1,34 +1,8 @@
 import { useMemo, useState } from 'react';
 import { CalendarDays, Megaphone, Pin, Search } from 'lucide-react';
 import { resolveMediaUrl } from '../../api/client';
+import { isEduNoticeCategory, noticeCopy, sampleNotices } from '../../lib/noticeCopy';
 import { defaultAdmissionNotice } from './AdmissionNoticeBar';
-
-const FALLBACK_NOTICES = [
-  {
-    id: 'sample-exam',
-    category: 'Exam',
-    title: 'Half-Yearly Examination Date Sheet Released',
-    body: 'The date sheet for Classes VI–XII is now available. Students must report 30 minutes before the exam and carry their admit card.',
-    event_date: '',
-    is_pinned: true,
-  },
-  {
-    id: 'sample-result',
-    category: 'Result',
-    title: 'Term-I Result Declaration & Parent–Teacher Meeting',
-    body: 'Report cards will be handed over during the PTM. Parents are requested to attend with their ward in school uniform.',
-    event_date: '',
-    is_pinned: false,
-  },
-  {
-    id: 'sample-event',
-    category: 'Event',
-    title: 'Annual Sports Meet — Registration Open',
-    body: 'Students interested in athletics, kabaddi, football and chess can register with their class teacher before the closing date.',
-    event_date: '',
-    is_pinned: false,
-  },
-];
 
 function fmtDate(value) {
   if (!value) return '';
@@ -50,8 +24,25 @@ export function noticeBodyLines(body = '') {
     .filter(Boolean);
 }
 
-/** Shared public notice board used by every theme (exam / result / activity updates). */
-export default function NoticeBoard({ notices = [], pal = {}, brand = '', site = null }) {
+/**
+ * Shared public notice board used by every theme (exam / result / activity
+ * updates — or the vertical's own vocabulary).
+ *
+ * Super Admin stays in control: `controls.sections.notices === false` hides the
+ * board, and every label goes through `controls.labels` / `controls.texts`.
+ * Sample notices are only injected for theme previews (`sample`), never on a
+ * live site that has no notices yet.
+ */
+export default function NoticeBoard({
+  notices = [],
+  pal = {},
+  brand = '',
+  site = null,
+  controls = null,
+  copy = null,
+  sample = false,
+  category: noticeCategory = '',
+}) {
   const accent = pal.s600 || '#1e3a8a';
   const accentSoft = pal.s50 || '#eef2ff';
   const accentDark = pal.s800 || '#1e1b4b';
@@ -59,20 +50,49 @@ export default function NoticeBoard({ notices = [], pal = {}, brand = '', site =
   const [query, setQuery] = useState('');
   const [openBody, setOpenBody] = useState({});
 
+  const category = String(
+    noticeCategory || site?.theme_category || site?.category || site?.business_category || 'school',
+  ).toLowerCase();
+  const words = useMemo(
+    () => ({ ...noticeCopy(category), ...(copy || {}) }),
+    [category, copy],
+  );
+  // Explicit catalog/Theme-Controls override wins, else the resolved built-in
+  // wording — never the render host's school defaults (a tax preview must not
+  // inherit "Latest Campus Updates" from the tenant whose URL it previews).
+  const t = (key, fallback) => {
+    if (sample) return fallback;
+    const saved = controls?.texts?.[key];
+    if (saved && String(saved).trim()) return saved;
+    return fallback;
+  };
+  const headingText = (() => {
+    const saved = controls?.labels?.notices_title;
+    if (!sample && saved && String(saved).trim()) return saved;
+    return words.heading;
+  })();
+
   const rows = useMemo(() => {
-    const list = Array.isArray(notices) && notices.length ? notices : FALLBACK_NOTICES;
-    // The admission notice is a real, school-editable row now — only inject the
-    // derived one when the client has not customised it yet.
+    // Theme/portfolio previews show category-native samples; a live site never
+    // gets fake notices — it shows the empty state instead.
+    const live = Array.isArray(notices) ? notices : [];
+    const list = sample ? sampleNotices(category) : live.length ? live : [];
+    // The seeded starter notice is a real, client-editable row now — only inject
+    // the derived one while the client has not customised it yet.
     const hasOwnAdmission = list.some(
       (n) => n.is_default || (String(n.category || '').toLowerCase() === 'admission' && n.is_pinned),
     );
-    const withDefault = site && !hasOwnAdmission ? [defaultAdmissionNotice(site), ...list] : list;
+    // The derived "Admissions Open" row is school wording — only for edu verticals.
+    const withDefault =
+      site && isEduNoticeCategory(category) && !hasOwnAdmission
+        ? [defaultAdmissionNotice(site), ...list]
+        : list;
     return [...withDefault].sort((a, b) => {
       if (Boolean(a.is_default) !== Boolean(b.is_default)) return a.is_default ? -1 : 1;
       if (Boolean(a.is_pinned) !== Boolean(b.is_pinned)) return a.is_pinned ? -1 : 1;
       return new Date(b.updated_at || b.created_at || 0) - new Date(a.updated_at || a.created_at || 0);
     });
-  }, [notices, site]);
+  }, [notices, site, sample, category]);
 
   const categories = useMemo(
     () => ['All', ...Array.from(new Set(rows.map((n) => n.category || 'General')))],
@@ -91,18 +111,21 @@ export default function NoticeBoard({ notices = [], pal = {}, brand = '', site =
     });
   }, [rows, activeCat, query]);
 
+  // Super Admin → Theme Controls → Sections → "Latest campus updates" off.
+  if (controls && controls.sections && controls.sections.notices === false) return null;
+
   return (
     <section className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
       {/* Header band */}
       <div className="rounded-2xl text-white p-6 sm:p-8 shadow-sm" style={{ backgroundColor: accent }}>
         <p className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-white/80">
-          <Megaphone className="w-4 h-4" /> Notice Board
+          <Megaphone className="w-4 h-4" /> {t('notices_kicker', words.board_label)}
         </p>
         <h1 className="mt-2 text-2xl sm:text-3xl font-black leading-tight">
-          Notices &amp; Updates {brand ? <span className="opacity-70 font-semibold">· {brand}</span> : null}
+          {headingText} {brand ? <span className="opacity-70 font-semibold">· {brand}</span> : null}
         </h1>
         <p className="mt-1.5 text-xs sm:text-sm text-white/80 max-w-2xl">
-          Examination schedules, result announcements, holidays and campus activities — published directly by the school office.
+          {t('notices_intro', words.intro)}
         </p>
         <div className="mt-4 flex flex-col sm:flex-row gap-2 sm:items-center">
           <label className="relative flex-1 sm:max-w-xs">
@@ -110,7 +133,7 @@ export default function NoticeBoard({ notices = [], pal = {}, brand = '', site =
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search notices…"
+              placeholder={t('notices_search_placeholder', words.search_placeholder)}
               className="w-full pl-9 pr-3 py-2 rounded-lg bg-white/15 placeholder:text-white/60 text-xs text-white border border-white/25 focus:outline-none focus:bg-white/25"
             />
           </label>
@@ -137,7 +160,7 @@ export default function NoticeBoard({ notices = [], pal = {}, brand = '', site =
       {/* Notice list */}
       {visible.length === 0 ? (
         <div className="mt-6 rounded-2xl border border-neutral-200 bg-white p-10 text-center text-sm text-neutral-500">
-          No notices in this category yet.
+          {t('notices_empty', words.empty)}
         </div>
       ) : (
         <div className="mt-6 space-y-3">
@@ -175,10 +198,10 @@ export default function NoticeBoard({ notices = [], pal = {}, brand = '', site =
                         </span>
                       )}
                       {(n.event_date || n.created_at) && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-500">
-                        <CalendarDays className="w-3.5 h-3.5" />
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-500">
+                          <CalendarDays className="w-3.5 h-3.5" />
                           {fmtDate(n.event_date || n.updated_at || n.created_at)}
-                      </span>
+                        </span>
                       )}
                     </div>
 

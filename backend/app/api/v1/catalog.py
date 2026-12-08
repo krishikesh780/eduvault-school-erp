@@ -20,6 +20,8 @@ from app.core.catalog import (
     category_or_404,
     seed_categories,
 )
+from app.core.notice_copy import notice_copy_for
+from app.core.staff_vocab import staff_vocab_for
 from app.db.database import get_db
 from app.models.models import WebsiteCategory
 from fastapi import APIRouter, Depends, HTTPException
@@ -42,6 +44,13 @@ class CategoryIn(BaseModel):
     module_keys: Optional[List[str]] = None
     module_labels: Optional[Dict[str, str]] = None
     module_groups: Optional[Dict[str, str]] = None
+    # Notice Board vocabulary for this vertical (editable, DB-backed).
+    notice_types: Optional[List[str]] = None
+    notice_copy: Optional[Dict[str, str]] = None
+    # Staff & Roles vocabulary for this vertical (editable, DB-backed).
+    staff_role_field_label: Optional[str] = None
+    staff_roles: Optional[List[dict]] = None
+    staff_permissions: Optional[Dict[str, dict]] = None
 
 
 class CategoryCreate(CategoryIn):
@@ -71,6 +80,15 @@ def _out(row: WebsiteCategory) -> Dict[str, Any]:
         "module_keys": cfg.get("module_keys") or [],
         "module_labels": cfg.get("module_labels") or {},
         "module_groups": cfg.get("module_groups") or {},
+        "notice_types": list(cfg.get("notice_types") or notice_copy_for(row.key)["types"]),
+        "notice_copy": {**notice_copy_for(row.key), **(cfg.get("notice_copy") or {})},
+        "staff_role_field_label": cfg.get("staff_role_field_label")
+        or staff_vocab_for(row.key)["role_field_label"],
+        "staff_roles": list(cfg.get("staff_roles") or staff_vocab_for(row.key)["roles"]),
+        "staff_permissions": {
+            code: {**staff_vocab_for(row.key)["permissions"].get(code, {}), **(cfg.get("staff_permissions") or {}).get(code, {})}
+            for code in staff_vocab_for(row.key)["permissions"]
+        },
         "theme_count": 0,
     }
 
@@ -112,6 +130,53 @@ def _apply(row: WebsiteCategory, body: CategoryIn) -> None:
         cfg["module_labels"] = body.module_labels
     if body.module_groups is not None:
         cfg["module_groups"] = body.module_groups
+    if body.notice_types is not None:
+        types = [str(t).strip()[:40] for t in body.notice_types if str(t).strip()]
+        cfg["notice_types"] = types[:20]
+    if body.notice_copy is not None:
+        clean = {
+            str(k).strip().lower(): str(v).strip()[:300]
+            for k, v in list(body.notice_copy.items())[:12]
+            if str(v).strip()
+        }
+        cfg["notice_copy"] = clean
+    if body.staff_role_field_label is not None:
+        cfg["staff_role_field_label"] = str(body.staff_role_field_label).strip()[:40]
+    if body.staff_roles is not None:
+        allowed = set(staff_vocab_for(row.key)["codes"])
+        roles = []
+        seen: set = set()
+        for item in list(body.staff_roles)[:20]:
+            if not isinstance(item, dict):
+                continue
+            key = "".join(
+                ch if ch.isalnum() or ch in "_" else "_"
+                for ch in str(item.get("key") or item.get("label") or "").strip().lower()
+            ).strip("_")[:40]
+            label = str(item.get("label") or "").strip()[:60]
+            if not key or not label or key in seen:
+                continue
+            seen.add(key)
+            codes = [
+                str(c) for c in (item.get("permissions") or [])
+                if str(c).strip() in allowed
+            ]
+            roles.append({
+                "key": key,
+                "label": label,
+                "is_system": bool(item.get("is_system", True)),
+                "permissions": list(dict.fromkeys(codes)),
+            })
+        cfg["staff_roles"] = roles
+    if body.staff_permissions is not None:
+        labels = {
+            code: {"label": str(meta.get("label") or "").strip()[:80],
+                   "group": str(meta.get("group") or "").strip()[:40]}
+            for code, meta in list(body.staff_permissions.items())[:60]
+            if code in set(staff_vocab_for(row.key)["codes"]) and isinstance(meta, dict)
+            and str(meta.get("label") or "").strip()
+        }
+        cfg["staff_permissions"] = labels
     row.config_json = json.dumps(cfg, ensure_ascii=False)
 
 

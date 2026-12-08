@@ -5,20 +5,48 @@ from typing import Optional
 
 from app.core.auth import (
     ALL_SCHOOL_PERMS,
-    SCHOOL_ROLE_PRESETS,
+    codes_from_legacy,
     hash_password,
-    parse_school_permissions,
+    legacy_from_codes,
     require_admin_perm,
     require_school_perm,
+    school_staff_access,
 )
+from app.core.staff_vocab import CODE_CATALOG
 from app.db.database import get_db
 from app.models.auth_models import AuthUser, Role, RolePermission
 from app.models.models import AdminTeamMember, School, SchoolStaffMember
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["School Staff & Roles"])
+
+# Legacy flags only (tenant scope) — what the sidebar/nav gating reads.
+LEGACY_KEYS = tuple(ALL_SCHOOL_PERMS)
+
+
+def _vocab(db: Session, school: Optional[School]) -> dict:
+    """Category-scoped staff vocabulary: roles + permission wording."""
+    from app.core.catalog import staff_vocab
+
+    return staff_vocab(db, (school.business_category if school else None) or "school")
+
+
+def _permission_rows(vocab: dict) -> list[dict]:
+    rows = []
+    for code, module, label, group in CODE_CATALOG:
+        meta = vocab["permissions"].get(code)
+        if not meta:
+            continue
+        rows.append({
+            "code": code,
+            "module": module,
+            "label": meta.get("label") or label,
+            "group": meta.get("group") or group,
+        })
+    return rows
 
 
 def _seat_guard(db: Session, school: School) -> None:
@@ -29,11 +57,14 @@ def _seat_guard(db: Session, school: School) -> None:
     """
     from app.core import plans as P
 
-    used = (
+    seats = (
         db.query(SchoolStaffMember)
         .filter(SchoolStaffMember.school_id == school.id, SchoolStaffMember.is_active.is_(True))
         .count()
     )
+    # The account owner occupies the first seat, so `staff_seats: 1` means
+    # "single user" — no additional staff logins can be created.
+    used = 1 + seats
     snap = P.quota_snapshot(db, school.id, "staff_seat", used)
     if not snap["assigned"]:
         raise HTTPException(
@@ -69,7 +100,9 @@ def _revive_auth_user(db: Session, email: str, staff_id: int) -> None:
     user.staff_member_id = staff_id
 
 
-def _out(m: SchoolStaffMember, school: Optional[School] = None) -> dict:
+def _out(db: Session, m: SchoolStaffMember, school: Optional[School] = None) -> dict:
+    access = school_staff_access(db, m)
+    role = db.query(Role).filter(Role.id == m.role_id).first() if getattr(m, "role_id", None) else None
     return {
         "id": m.id,
         "school_id": m.school_id,
@@ -77,9 +110,13 @@ def _out(m: SchoolStaffMember, school: Optional[School] = None) -> dict:
         "name": m.name,
         "email": m.email,
         "phone": m.phone or "",
-        "role_label": m.role_label or "teacher",
+        "role_label": m.role_label or "",
+        "role_id": m.role_id,
+        "role_key": role.slug if role else (m.role_label or ""),
+        "role_name": role.name if role else (m.role_label or ""),
         "subject": m.subject or "",
-        "permissions": parse_school_permissions(m.permissions_json, m.role_label),
+        "permissions": access["permissions"],
+        "permission_codes": access["codes"],
         "is_active": bool(m.is_active),
         "created_by": m.created_by or "",
         "created_at": m.created_at.isoformat() if m.created_at else None,
@@ -92,9 +129,14 @@ class StaffIn(BaseModel):
     email: str
     password: Optional[str] = None
     phone: Optional[str] = ""
-    role_label: str = "teacher"
+    role_label: str = ""
+    role_id: Optional[int] = None
+    # Alternate name for `role_label`: the essential-role card key
+    # (`website_editor` / `notice_publisher` / `enquiry_desk` / `team_admin`).
+    staff_type: Optional[str] = None
     subject: Optional[str] = ""
     permissions: Optional[dict] = None
+    permission_codes: Optional[list[str]] = None
     is_active: Optional[bool] = True
 
 
@@ -105,8 +147,11 @@ class StaffUpdateIn(BaseModel):
     password: Optional[str] = None
     phone: Optional[str] = None
     role_label: Optional[str] = None
+    role_id: Optional[int] = None
+    staff_type: Optional[str] = None
     subject: Optional[str] = None
     permissions: Optional[dict] = None
+    permission_codes: Optional[list[str]] = None
     is_active: Optional[bool] = None
 
 
@@ -120,25 +165,109 @@ class BulkStaffRow(BaseModel):
 
 class StaffBulkIn(BaseModel):
     school_id: int
-    role_label: str = "teacher"
+    role_label: str = ""
+    role_id: Optional[int] = None
     permissions: Optional[dict] = None
+    permission_codes: Optional[list[str]] = None
     is_active: bool = True
     default_password: Optional[str] = "eduvault123"
     members: list[BulkStaffRow] = []
 
 
-def _clean_role(role: str) -> str:
-    role = (role or "teacher").strip().lower()
-    return role if role in SCHOOL_ROLE_PRESETS else "teacher"
+def _clean_role(role: Optional[str], vocab: dict) -> str:
+    """Validate against the category's role presets; never a hardcoded name."""
+    keys = {row["key"] for row in vocab["roles"]}
+    key = (role or "").strip().lower()
+    if key in keys:
+        return key
+    return vocab["default_role"] or (sorted(keys)[0] if keys else "member")
 
 
-def _apply_perms(raw_perms: Optional[dict], role_label: str) -> str:
-    perms = dict(SCHOOL_ROLE_PRESETS[role_label])
-    if isinstance(raw_perms, dict):
-        for k in ALL_SCHOOL_PERMS:
-            if k in raw_perms:
-                perms[k] = bool(raw_perms[k])
-    return json.dumps(perms)
+def _tenant_role_scope(school_id: int):
+    """Roles a tenant may see/bind: tenant-facing system roles + its own custom roles.
+
+    Platform roles (e.g. Platform Owner) are never exposed or assignable here.
+    """
+    return or_(
+        and_(Role.is_system.is_(True), Role.slug.notlike("platform_%")),
+        Role.school_id == school_id,
+    )
+
+
+def _tenant_role_rows(db: Session, school_id: int, vocab: dict) -> list[Role]:
+    """System roles only where the category declares that role key; custom roles always."""
+    preset_keys = {row["key"] for row in vocab["roles"]}
+    rows = (
+        db.query(Role)
+        .filter(_tenant_role_scope(school_id))
+        .order_by(Role.is_system.desc(), Role.name)
+        .all()
+    )
+    return [r for r in rows if (not r.is_system) or (r.slug in preset_keys)]
+
+
+def _tenant_role(db: Session, school: School, role_id: Optional[int]) -> Optional[Role]:
+    """A role may be a system role or one owned by *this* tenant — never another."""
+    if not role_id:
+        return None
+    role = (
+        db.query(Role)
+        .filter(Role.id == int(role_id), _tenant_role_scope(school.id))
+        .first()
+    )
+    if not role:
+        raise HTTPException(status_code=400, detail="Role not found for this client.")
+    return role
+
+
+def _resolve_access(
+    db: Session,
+    school: School,
+    vocab: dict,
+    *,
+    role_id: Optional[int] = None,
+    role_label: Optional[str] = None,
+    staff_type: Optional[str] = None,
+    permission_codes: Optional[list] = None,
+    permissions: Optional[dict] = None,
+) -> tuple[Optional[int], str, list[str], str]:
+    """One place that decides a staff member's codes and derived legacy flags.
+
+    Returns (role_id, role_key, codes, permissions_json).
+    """
+    role = _tenant_role(db, school, role_id)
+    allowed = set(vocab["codes"])
+    if role is not None:
+        role_key = None  # bound role's name wins at render time
+    else:
+        # A card picked in the UI arrives as `staff_type`; `role_label` stays
+        # supported for older clients and for the bulk importer.
+        role_key = _clean_role(staff_type or role_label, vocab)
+    codes = set(_role_codes(db, role.id)) if role else set()
+    if permission_codes is not None:
+        codes |= {str(c) for c in permission_codes}
+    elif permissions is not None:
+        codes |= codes_from_legacy({k: bool(v) for k, v in permissions.items()})
+    elif role is None:
+        preset = next((r for r in vocab["roles"] if r["key"] == role_key), None)
+        codes |= set((preset or {}).get("permissions") or [])
+    unknown = sorted(c for c in codes if c not in allowed)
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Permission not available for this business category: {', '.join(unknown[:6])}",
+        )
+    legacy = legacy_from_codes(codes)
+    perms_json = json.dumps({k: legacy.get(k, False) for k in LEGACY_KEYS})
+    return (role.id if role else None), role_key, sorted(codes), perms_json
+
+
+def _apply_access(db: Session, school: School, row: SchoolStaffMember, vocab: dict, **kwargs) -> None:
+    role_id, role_key, codes, perms_json = _resolve_access(db, school, vocab, **kwargs)
+    row.role_id = role_id
+    row.role_label = role_key or (row.role_label or vocab["default_role"])
+    row.permission_codes_json = json.dumps(codes)
+    row.permissions_json = perms_json
 
 
 def _ensure_email_free(db: Session, email: str, ignore_id: Optional[int] = None) -> None:
@@ -162,16 +291,34 @@ def school_list_staff(
     db: Session = Depends(get_db),
 ):
     school = actor["school"]
+    vocab = _vocab(db, school)
     rows = (
         db.query(SchoolStaffMember)
         .filter(SchoolStaffMember.school_id == school.id)
         .order_by(SchoolStaffMember.created_at.desc())
         .all()
     )
+    roles = [
+        {
+            "id": r.id,
+            "slug": r.slug,
+            "name": r.name,
+            "school_id": r.school_id,
+            "is_system": bool(r.is_system),
+            "permissions": _role_codes(db, r.id),
+        }
+        for r in _tenant_role_rows(db, school.id, vocab)
+    ]
     return {
-        "items": [_out(r) for r in rows],
-        "presets": SCHOOL_ROLE_PRESETS,
-        "perms": list(ALL_SCHOOL_PERMS),
+        "items": [_out(db, r) for r in rows],
+        "roles": roles,
+        "permissions": _permission_rows(vocab),
+        "role_field_label": vocab["role_field_label"],
+        "default_role": vocab["default_role"],
+        "role_defs": vocab["roles"],
+        "minimum_roles": vocab.get("minimum_roles") or [r for r in vocab["roles"] if r.get("tier") == "essential"],
+        "presets": {r["key"]: r["permissions"] for r in vocab["roles"]},
+        "perms": list(vocab["codes"]),
     }
 
 
@@ -191,25 +338,31 @@ def school_create_staff(
     _ensure_email_free(db, email)
     _seat_guard(db, school)
 
-    role = _clean_role(body.role_label)
+    vocab = _vocab(db, school)
     row = SchoolStaffMember(
         school_id=school.id,
         name=name,
         email=email,
         phone=(body.phone or "").strip()[:40],
         password_hash=hash_password(body.password),
-        role_label=role,
         subject=(body.subject or "").strip()[:80],
-        permissions_json=_apply_perms(body.permissions, role),
         is_active=bool(body.is_active if body.is_active is not None else True),
         created_by="school",
+    )
+    _apply_access(
+        db, school, row, vocab,
+        role_id=body.role_id,
+        role_label=body.role_label,
+        staff_type=body.staff_type,
+        permission_codes=body.permission_codes,
+        permissions=body.permissions,
     )
     db.add(row)
     db.commit()
     db.refresh(row)
     _revive_auth_user(db, row.email, row.id)
     db.commit()
-    return _out(row, school)
+    return _out(db, row, school)
 
 
 @router.put("/staff/{staff_id}")
@@ -239,10 +392,21 @@ def school_update_staff(
         row.phone = (body.phone or "").strip()[:40]
     if body.subject is not None:
         row.subject = (body.subject or "").strip()[:80]
-    if body.role_label:
-        row.role_label = _clean_role(body.role_label)
-    if body.permissions is not None:
-        row.permissions_json = _apply_perms(body.permissions, row.role_label)
+    vocab = _vocab(db, school)
+    if (
+        body.role_label is not None
+        or body.role_id is not None
+        or body.permission_codes is not None
+        or body.permissions is not None
+    ):
+        _apply_access(
+            db, school, row, vocab,
+            role_id=body.role_id if body.role_id is not None else row.role_id,
+            role_label=body.role_label,
+            staff_type=body.staff_type,
+            permission_codes=body.permission_codes,
+            permissions=body.permissions,
+        )
     if body.is_active is not None:
         row.is_active = bool(body.is_active)
     if body.password and body.password.strip():
@@ -254,7 +418,7 @@ def school_update_staff(
     if row.is_active:
         _revive_auth_user(db, row.email, row.id)
         db.commit()
-    return _out(row, school)
+    return _out(db, row, school)
 
 
 @router.delete("/staff/{staff_id}")
@@ -290,11 +454,29 @@ def admin_list_school_staff(
     rows = q.order_by(SchoolStaffMember.created_at.desc()).all()
     schools = db.query(School).filter(School.role == "school").order_by(School.school_name.asc()).all()
     by_id = {s.id: s for s in schools}
+    focus = by_id.get(int(school_id)) if school_id else None
+    vocab = _vocab(db, focus)
     return {
-        "items": [_out(r, by_id.get(r.school_id)) for r in rows],
+        "items": [_out(db, r, by_id.get(r.school_id)) for r in rows],
         "schools": [{"id": s.id, "school_name": s.school_name, "board": s.board, "city": s.city} for s in schools],
-        "presets": SCHOOL_ROLE_PRESETS,
-        "perms": list(ALL_SCHOOL_PERMS),
+        "roles": [
+            {
+                "id": r.id,
+                "slug": r.slug,
+                "name": r.name,
+                "school_id": r.school_id,
+                "is_system": bool(r.is_system),
+                "permissions": _role_codes(db, r.id),
+            }
+            for r in _tenant_role_rows(db, focus.id if focus else -1, vocab)
+        ],
+        "permissions": _permission_rows(vocab),
+        "role_field_label": vocab["role_field_label"],
+        "default_role": vocab["default_role"],
+        "role_defs": vocab["roles"],
+        "minimum_roles": vocab.get("minimum_roles") or [r for r in vocab["roles"] if r.get("tier") == "essential"],
+        "presets": {r["key"]: r["permissions"] for r in vocab["roles"]},
+        "perms": list(vocab["codes"]),
     }
 
 
@@ -318,25 +500,31 @@ def admin_create_school_staff(
     _ensure_email_free(db, email)
     _seat_guard(db, school)
 
-    role = _clean_role(body.role_label)
+    vocab = _vocab(db, school)
     row = SchoolStaffMember(
         school_id=school.id,
         name=name,
         email=email,
         phone=(body.phone or "").strip()[:40],
         password_hash=hash_password(body.password),
-        role_label=role,
         subject=(body.subject or "").strip()[:80],
-        permissions_json=_apply_perms(body.permissions, role),
         is_active=bool(body.is_active if body.is_active is not None else True),
         created_by="super_admin",
+    )
+    _apply_access(
+        db, school, row, vocab,
+        role_id=body.role_id,
+        role_label=body.role_label,
+        staff_type=body.staff_type,
+        permission_codes=body.permission_codes,
+        permissions=body.permissions,
     )
     db.add(row)
     db.commit()
     db.refresh(row)
     _revive_auth_user(db, row.email, row.id)
     db.commit()
-    return _out(row, school)
+    return _out(db, row, school)
 
 
 @router.put("/admin/school-staff/{staff_id}")
@@ -362,10 +550,21 @@ def admin_update_school_staff(
             raise HTTPException(status_code=400, detail="Valid email is required.")
         _ensure_email_free(db, email, row.id)
         row.email = email
-    if body.role_label:
-        row.role_label = _clean_role(body.role_label)
-    if body.permissions is not None:
-        row.permissions_json = _apply_perms(body.permissions, row.role_label)
+    vocab = _vocab(db, school)
+    if (
+        body.role_label is not None
+        or body.role_id is not None
+        or body.permission_codes is not None
+        or body.permissions is not None
+    ):
+        _apply_access(
+            db, school, row, vocab,
+            role_id=body.role_id if body.role_id is not None else row.role_id,
+            role_label=body.role_label,
+            staff_type=body.staff_type,
+            permission_codes=body.permission_codes,
+            permissions=body.permissions,
+        )
     if body.is_active is not None:
         row.is_active = bool(body.is_active)
     if body.phone is not None:
@@ -382,7 +581,7 @@ def admin_update_school_staff(
         _revive_auth_user(db, row.email, row.id)
         db.commit()
     school = db.query(School).filter(School.id == row.school_id).first()
-    return _out(row, school)
+    return _out(db, row, school)
 
 
 @router.delete("/admin/school-staff/{staff_id}")
@@ -410,9 +609,10 @@ def _bulk_create(
     default_password: str,
     is_active: bool,
     created_by: str,
+    role_id: Optional[int] = None,
+    permission_codes: Optional[list] = None,
 ) -> dict:
-    role = _clean_role(role_label)
-    perms_json = _apply_perms(permissions, role)
+    vocab = _vocab(db, school)
     taken_emails = {e for (e,) in db.query(SchoolStaffMember.email).all()}
     taken_emails |= {e for (e,) in db.query(School.email).all()}
     taken_emails |= {e for (e,) in db.query(AdminTeamMember.email).all()}
@@ -445,11 +645,16 @@ def _bulk_create(
             email=email,
             phone=(raw.phone or "").strip()[:40],
             password_hash=hash_password(password),
-            role_label=role,
             subject=(raw.subject or "").strip()[:80],
-            permissions_json=perms_json,
             is_active=bool(is_active),
             created_by=created_by,
+        )
+        _apply_access(
+            db, school, row, vocab,
+            role_id=role_id,
+            role_label=role_label,
+            permission_codes=permission_codes,
+            permissions=permissions,
         )
         db.add(row)
         created.append((row, password))
@@ -459,7 +664,7 @@ def _bulk_create(
     out_rows = []
     for row, password in created:
         db.refresh(row)
-        item = _out(row, school)
+        item = _out(db, row, school)
         item["temp_password"] = password
         out_rows.append(item)
     return {
@@ -490,6 +695,8 @@ def admin_bulk_school_staff(
         (body.default_password or "eduvault123").strip(),
         bool(body.is_active),
         "super_admin",
+        role_id=body.role_id,
+        permission_codes=body.permission_codes,
     )
     return {"ok": True, "school_id": school.id, **result}
 
@@ -512,6 +719,8 @@ def school_bulk_staff(
         (body.default_password or "eduvault123").strip(),
         bool(body.is_active),
         "school",
+        role_id=body.role_id,
+        permission_codes=body.permission_codes,
     )
     return {"ok": True, "school_id": school.id, **result}
 
@@ -524,7 +733,10 @@ class SchoolRoleIn(BaseModel):
     permissions: list[str] = []
 
 
-def _tenant_catalog() -> list[dict]:
+def _tenant_catalog(school: Optional[School] = None, db: Optional[Session] = None) -> list[dict]:
+    """Permission codes this tenant may grant — from its business category."""
+    if db is not None:
+        return _permission_rows(_vocab(db, school))
     from app.db.auth_seed import PERMISSION_CATALOG
 
     return [
@@ -534,8 +746,8 @@ def _tenant_catalog() -> list[dict]:
     ]
 
 
-def _tenant_codes() -> set[str]:
-    return {row["code"] for row in _tenant_catalog()}
+def _tenant_codes(school: Optional[School] = None, db: Optional[Session] = None) -> set[str]:
+    return {row["code"] for row in _tenant_catalog(school, db)}
 
 
 def _role_codes(db: Session, role_id: int) -> list[str]:
@@ -545,12 +757,9 @@ def _role_codes(db: Session, role_id: int) -> list[str]:
 @router.get("/school/roles")
 def list_school_roles(actor: dict = Depends(require_school_perm("manage_staff")), db: Session = Depends(get_db)):
     school = actor["school"]
-    rows = (
-        db.query(Role)
-        .filter(Role.is_system.is_(True) | (Role.school_id == school.id))
-        .order_by(Role.is_system.desc(), Role.name)
-        .all()
-    )
+    vocab = _vocab(db, school)
+    rows = _tenant_role_rows(db, school.id, vocab)
+    preset_by_key = {r["key"]: r for r in vocab["roles"]}
     items = [
         {
             "id": row.id,
@@ -559,10 +768,24 @@ def list_school_roles(actor: dict = Depends(require_school_perm("manage_staff"))
             "school_id": row.school_id,
             "is_system": bool(row.is_system),
             "permissions": _role_codes(db, row.id),
+            "tier": (preset_by_key.get(row.slug) or {}).get("tier") or "extra",
+            "job_title": (preset_by_key.get(row.slug) or {}).get("job_title") or "",
+            "caps": (preset_by_key.get(row.slug) or {}).get("caps") or [],
+            "staff_count": db.query(SchoolStaffMember)
+            .filter(
+                SchoolStaffMember.school_id == school.id,
+                SchoolStaffMember.role_id == row.id,
+                SchoolStaffMember.is_active.is_(True),
+            )
+            .count(),
         }
         for row in rows
     ]
-    return {"items": items, "catalog": _tenant_catalog()}
+    return {
+        "items": items,
+        "catalog": _tenant_catalog(school, db),
+        "minimum_roles": vocab.get("minimum_roles") or [r for r in vocab["roles"] if r.get("tier") == "essential"],
+    }
 
 
 @router.post("/school/roles")
@@ -579,7 +802,13 @@ def create_school_role(
         raise HTTPException(status_code=400, detail="A role needs a name and a slug.")
     if db.query(Role).filter(Role.slug == slug, Role.school_id == school.id).first():
         raise HTTPException(status_code=409, detail=f"Role '{slug}' already exists.")
-    allowed = _tenant_codes()
+    allowed = _tenant_codes(school, db)
+    unknown = [c for c in dict.fromkeys(body.permissions) if c not in allowed]
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Permission not available for this business category: {', '.join(unknown[:6])}",
+        )
     codes = [c for c in dict.fromkeys(body.permissions) if c in allowed]
     role = Role(school_id=school.id, slug=slug, name=name, is_system=False)
     db.add(role)
@@ -606,7 +835,13 @@ def update_school_role(
         raise HTTPException(status_code=403, detail="System roles are read-only.")
     if body.name and body.name.strip():
         role.name = body.name.strip()[:120]
-    allowed = _tenant_codes()
+    allowed = _tenant_codes(school, db)
+    unknown = [c for c in dict.fromkeys(body.permissions) if c not in allowed]
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Permission not available for this business category: {', '.join(unknown[:6])}",
+        )
     codes = [c for c in dict.fromkeys(body.permissions) if c in allowed]
     db.query(RolePermission).filter(RolePermission.role_id == role.id).delete()
     for code in codes:
@@ -628,6 +863,9 @@ def delete_school_role(
     if role.is_system:
         raise HTTPException(status_code=403, detail="System roles cannot be deleted.")
     db.query(RolePermission).filter(RolePermission.role_id == role.id).delete()
+    db.query(SchoolStaffMember).filter(
+        SchoolStaffMember.school_id == school.id, SchoolStaffMember.role_id == role.id
+    ).update({SchoolStaffMember.role_id: None}, synchronize_session=False)
     db.delete(role)
     db.commit()
     return {"ok": True, "deleted": role_id}

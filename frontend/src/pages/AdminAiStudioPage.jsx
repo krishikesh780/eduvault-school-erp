@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useCatalog, categoryLabelFor } from '../lib/catalog';
+import { SkeletonList } from '../components/ui/Loading';
 
 const DEFAULT_FORM = {
   provider: 'openai',
@@ -570,7 +571,7 @@ export default function AdminAiStudioPage() {
             </div>
 
             {loadingSchools ? (
-              <div className="p-8 text-center text-xs text-gray-500">Loading clients…</div>
+              <SkeletonList rows={6} />
             ) : clients.length === 0 ? (
               <div className="p-8 text-center text-xs text-gray-500">No clients yet.</div>
             ) : (

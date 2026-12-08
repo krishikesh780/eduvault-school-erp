@@ -1,4 +1,5 @@
 import mimetypes
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -23,7 +24,9 @@ from app.api.v1 import (
     media,
     notices,
     panels,
+    pharmacy,
     platform_security,
+    plugins,
     school_team,
     students,
     website,
@@ -32,6 +35,7 @@ from app.core.config import get_settings, uploads_root
 from app.db.database import init_db
 
 cfg = get_settings()
+log = logging.getLogger("eduvault.boot")
 
 # Slim images often lack these types, which makes Starlette serve webp as
 # text/plain and some browsers refuse to render it.
@@ -49,6 +53,40 @@ async def lifespan(_: FastAPI):
 
         ensure_bootstrap()
     except Exception:  # noqa: BLE001
+        pass
+    # Tenants created before plans were seeded have no subscription row, which made
+    # every plan-gated action (AI builds first) fail with "No plan assigned" while
+    # the UI still advertised a quota. Backfill the entry plan once, never twice.
+    try:
+        from app.core import plans as _plans
+        from app.db.database import SessionLocal
+        from app.models.models import ClientSubscription, School
+
+        _bdb = SessionLocal()
+        try:
+            subscribed = {
+                row[0]
+                for row in _bdb.query(ClientSubscription.school_id).all()
+            }
+            pending = [
+                s.id
+                for s in _bdb.query(School.id)
+                .filter(School.role == "school")
+                .all()
+                if s.id not in subscribed
+            ]
+            fixed = 0
+            for sid in pending:
+                try:
+                    if _plans.ensure_entry_plan(_bdb, sid).get("created"):
+                        fixed += 1
+                except Exception:  # noqa: BLE001 - one bad tenant must not stop the rest
+                    _bdb.rollback()
+            if fixed:
+                log.info("starter plan backfilled for %s tenant(s)", fixed)
+        finally:
+            _bdb.close()
+    except Exception:  # noqa: BLE001 - billing setup must never block boot
         pass
     # Scheduled automation and lead drips actually fire from here; without the
     # loop a saved schedule would only ever run via the manual "Run now" button.
@@ -177,6 +215,8 @@ app.include_router(catalog.router, prefix="/api/v1")
 app.include_router(panels.router, prefix="/api/v1")
 app.include_router(access.router, prefix="/api/v1")
 app.include_router(entitlements.router, prefix="/api/v1")
+app.include_router(pharmacy.router, prefix="/api/v1")
+app.include_router(plugins.router, prefix="/api/v1")
 app.include_router(platform_security.router, prefix="/api/v1")
 
 
@@ -192,10 +232,15 @@ def health():
         db_status = "ok"
     except Exception as exc:  # pragma: no cover
         db_status = f"error: {exc.__class__.__name__}"
+    # Which database this process actually serves. A scratch SQLite file must be
+    # unmistakable: `sqlite _pytest_plugins.db` explains a mystery 401 instantly.
+    database = engine.dialect.name
+    if engine.dialect.name == "sqlite":
+        database = f"sqlite {str(engine.url.database or '').rsplit('/', 1)[-1]}"
     return {
         "status": "ok",
         "service": "EduVault AI School ERP",
-        "database": engine.dialect.name,
+        "database": database,
         "db_status": db_status,
     }
 

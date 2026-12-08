@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, Download, FileText, Loader2, Plus, Receipt, RefreshCw } from 'lucide-react';
 import { apiFetch } from '../../api/client';
+import { SkeletonList } from '../ui/Loading';
 
 const money = (value, currency = 'INR') => {
   const num = Number(value) || 0;
@@ -54,11 +55,7 @@ export default function ClientDocumentsPanel({ schoolId }) {
     );
   }
   if (!data && busy) {
-    return (
-      <div className="flex items-center gap-2 text-xs text-gray-500 py-8 justify-center">
-        <Loader2 className="w-4 h-4 animate-spin" /> Loading documents…
-      </div>
-    );
+    return <SkeletonList rows={4} />;
   }
 
   const currency = data?.subscription?.currency || data?.client?.currency || 'INR';

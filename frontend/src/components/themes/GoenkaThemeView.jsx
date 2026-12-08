@@ -36,7 +36,7 @@ import {
 import { toast } from 'sonner';
 import { resolveMediaUrl } from '../../api/client';
 import InlineEditLayer from './InlineEditLayer';
-import CustomBlocks from './CustomBlocks';
+import CustomBlocks, { PageBlocks } from './CustomBlocks';
 import CustomPageView from './CustomPageView';
 import useSiteInlineEdit from './useSiteInlineEdit';
 import { getThemeImages } from '../../lib/themeImages';
@@ -56,6 +56,7 @@ export default function GoenkaThemeView({
   customPage = null,
   w,
   notices,
+  noticeMeta = null,
   pal,
   waHref,
   isSample = false,
@@ -846,7 +847,7 @@ export default function GoenkaThemeView({
           <section className="max-w-6xl mx-auto px-5 py-12 space-y-6">
             <div className="p-7 text-white" style={{ backgroundColor: pal.s600 }}>
               <h1 className="text-2xl sm:text-3xl font-extrabold">{t(controls, 'academics_facilities_title', 'Academics & Facilities')}</h1>
-              {w.classes_offered && <p className="text-xs text-white/80 mt-1">{w.classes_offered}</p>}
+              {w.classes_offered && <p className="text-xs text-white/80 mt-1">{et(controls, 'academics_page_classes', w.classes_offered)}</p>}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {(w.programs || []).map((p, idx) => (
@@ -933,7 +934,16 @@ export default function GoenkaThemeView({
 
         {/* -------- SUBPAGE: NOTICES / UPDATES -------- */}
         {activePage === 'notices' && (
-          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} site={w} />
+          <NoticeBoard
+            notices={notices}
+            pal={pal}
+            brand={w.brand_name}
+            site={w}
+            controls={controls}
+            copy={noticeMeta?.copy}
+            category={noticeMeta?.category}
+            sample={Boolean(isSample)}
+          />
         )}
 
         {/* -------- SUBPAGE: ABOUT -------- */}
@@ -965,7 +975,7 @@ export default function GoenkaThemeView({
               {w.phone && <p className="flex items-center gap-2"><Phone className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <a href={`tel:${w.phone}`} className="hover:underline">{ed('phone', w.phone)}</a></p>}
               {w.whatsapp && <p className="flex items-center gap-2"><MessageCircle className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <a href={waHref} target="_blank" rel="noreferrer" className="hover:underline">{ed('whatsapp', w.whatsapp)}</a></p>}
               {w.email && <p className="flex items-center gap-2"><Mail className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <a href={`mailto:${w.email}`} className="hover:underline">{ed('email', w.email)}</a></p>}
-              {w.school_hours && <p className="flex items-center gap-2"><Clock className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <span>{w.school_hours}</span></p>}
+              {w.school_hours && <p className="flex items-center gap-2"><Clock className="w-4 h-4 shrink-0 text-[#b91c1c]" /> <span>{ed('school_hours', w.school_hours)}</span></p>}
             </div>
             )}
 
@@ -989,7 +999,7 @@ export default function GoenkaThemeView({
         <CustomPageView page={customPage} controls={controls} category={w?.theme_category || w?.category || 'school'} pal={pal} index={customPage.index} backHref={slug ? `${siteBase || `/school/${slug}`}${qs}` : ''} />
       )}
 
-      {!customPage && <CustomBlocks w={w} pal={pal} />}
+      {!customPage && <PageBlocks w={w} pal={pal} page={activePage} />}
 
       {/* Footer — same links & labels on every theme */}
       {sectionOn(controls, 'footer') && (

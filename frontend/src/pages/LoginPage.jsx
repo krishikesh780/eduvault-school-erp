@@ -9,7 +9,6 @@ import {
   Loader2,
   Lock,
   Mail,
-  ShieldCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
@@ -52,7 +51,18 @@ export default function LoginPage() {
     city: '',
     board: 'CBSE',
     business_category: 'school',
+    plan_code: '',
   });
+
+  // Deep link from the pricing card: "Start free" opens the register tab with the
+  // free plan pre-selected (paid tiers go through the enquiry form instead).
+  const requestedPlan = (params.get('plan') || '').trim().toLowerCase();
+  const [planCode, setPlanCode] = useState(requestedPlan);
+  const freeSignup = planCode === 'free';
+
+  useEffect(() => {
+    if (params.get('mode') === 'register') setMode('register');
+  }, [params]);
 
   useEffect(() => {
     document.title = `${brandName} — Sign in`;
@@ -91,8 +101,13 @@ export default function LoginPage() {
         toast.success(`Signed in as ${account.school_name}`);
         goToDashboard(account);
       } else {
-        const account = await register(reg);
-        toast.success(`Welcome, ${account.school_name}!`);
+        const account = await register({ ...reg, plan_code: planCode || '' });
+        const entryTier = !planCode || planCode === 'free';
+        toast.success(
+          entryTier
+            ? `Welcome, ${account.school_name}! Your Free plan is active.`
+            : `Welcome, ${account.school_name}!`,
+        );
         goToDashboard(account);
       }
     } catch (err) {
@@ -171,45 +186,20 @@ export default function LoginPage() {
       </header>
 
       <main className="flex flex-1 items-center justify-center px-4 py-10">
-        <div className="grid w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl lg:grid-cols-[0.9fr_1fr]">
-          {/* Brand panel */}
+        <div className="grid w-full max-w-3xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl lg:grid-cols-2">
+          {/* Brand panel — brand, one line, done */}
           <aside className="hidden flex-col justify-between bg-[#1D2B4F] p-8 text-white lg:flex">
-            <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-amber-300">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Secure Sign In
-              </span>
+            <div className="flex flex-1 flex-col justify-center">
+              <BrandMark className="h-12 w-12" />
               <h2 className="mt-6 text-2xl font-black leading-snug">
-                One platform for every business and every role.
+                One login for your
+                <span className="block text-amber-300">{brandName} workspace.</span>
               </h2>
-              <p className="mt-3 text-xs leading-relaxed text-white/70">
-                Websites, enquiries, staff, billing and reporting — managed from a single
-                dashboard.
+              <p className="mt-3 max-w-xs text-xs leading-relaxed text-white/60">
+                Websites, enquiries, billing and reporting in one dashboard.
               </p>
-              <ul className="mt-7 space-y-3 text-xs text-white/85">
-                {[
-                  'Built for schools, coaching, clinics, agencies, gyms & more',
-                  'Tenant-isolated data for every client account',
-                  'Role-based permissions for your whole team',
-                ].map((t) => (
-                  <li key={t} className="flex items-start gap-2">
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
-                    {t}
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-6 flex flex-wrap gap-1.5">
-                {cats.map((c) => (
-                  <span
-                    key={c.id}
-                    className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-white/70"
-                  >
-                    {c.label}
-                  </span>
-                ))}
-              </div>
             </div>
-            <p className="mt-10 text-[10px] text-white/40">
+            <p className="text-[10px] text-white/35">
               © {new Date().getFullYear()} {brandName} · SELECTION AIM
             </p>
           </aside>
@@ -221,8 +211,8 @@ export default function LoginPage() {
             </h1>
             <p className="mt-1 text-xs text-slate-500">
               {mode === 'login'
-                ? 'Use the email and password issued by your account administrator.'
-                : 'Pick your business category and launch your workspace in under a minute.'}
+                ? 'One account for your website and dashboard.'
+                : 'Pick a category and launch in a minute.'}
             </p>
 
             {/* Mode toggle */}
@@ -245,6 +235,21 @@ export default function LoginPage() {
                 </button>
               ))}
             </div>
+
+            {mode === 'register' && freeSignup && (
+              <div className="mt-4 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
+                <span className="text-xs font-semibold text-emerald-800">
+                  Free plan · no card needed
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPlanCode('')}
+                  className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                >
+                  Change
+                </button>
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="mt-5 space-y-4">
               {mode === 'login' ? (
@@ -318,7 +323,7 @@ export default function LoginPage() {
                     >
                       {cats.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.label} — {c.hint}
+                          {c.label}
                         </option>
                       ))}
                     </select>
@@ -418,40 +423,23 @@ export default function LoginPage() {
               )}
 
               {mode === 'login' && resetErr && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-3">
-                  <p className="mb-1 text-xs font-semibold text-amber-800">Reset link not sent</p>
-                  <p className="text-[11px] leading-relaxed text-amber-700">{resetErr}</p>
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                  <span className="font-semibold">Reset link not sent.</span>
+                  <span className="min-w-0">{resetErr}</span>
                 </div>
               )}
               {mode === 'login' && resetDone && (
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-3">
-                  <p className="mb-1 text-xs font-semibold text-emerald-800">Password updated</p>
-                  <p className="text-[11px] leading-relaxed text-emerald-700">
-                    Your password was changed successfully. Sign in with your new password.
-                  </p>
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-800">
+                  Password updated — sign in with your new password.
                 </div>
               )}
               {mode === 'login' && resetMsg && (
-                <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-3">
-                  <div className="flex items-start gap-2.5">
-                    <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" strokeWidth={2.5} />
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-emerald-900">
-                        {resetCooldown ? 'Reset link already sent' : 'Reset link sent successfully'}
-                      </p>
-                      {resetSentTo && (
-                        <p className="mt-0.5 break-all text-[11px] leading-relaxed text-emerald-800">
-                          Sent to <span className="font-semibold">{resetSentTo}</span>
-                        </p>
-                      )}
-                      <p className="mt-1 text-[11px] leading-relaxed text-emerald-700">{resetMsg}</p>
-                    </div>
-                  </div>
-                  <ul className="ml-7 mt-2 list-disc space-y-0.5 pl-3 text-[11px] leading-relaxed text-emerald-700">
-                    <li>Open the email and tap the link to set a new password.</li>
-                    <li>The link works once and expires shortly.</li>
-                    <li>Not there in 2 minutes? Check Spam / Junk / Promotions.</li>
-                  </ul>
+                <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-800">
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span className="min-w-0">
+                    {resetCooldown ? 'Reset link already sent' : 'Reset link sent'}
+                    {resetSentTo ? ` to ${resetSentTo}` : ''} — open it and set a new password.
+                  </span>
                 </div>
               )}
 
@@ -466,10 +454,8 @@ export default function LoginPage() {
               </button>
             </form>
 
-            <p className="mt-5 border-t border-slate-100 pt-4 text-[11px] leading-relaxed text-slate-500">
-              Works for schools, coaching, universities, agencies, clinics, gyms and more. Need
-              help or forgot your credentials? Contact your account administrator — platform
-              access is issued by the {brandName} team.
+            <p className="mt-5 border-t border-slate-100 pt-4 text-[11px] text-slate-400">
+              Need help? Contact your account administrator.
             </p>
           </section>
         </div>

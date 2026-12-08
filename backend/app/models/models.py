@@ -247,6 +247,29 @@ class WebsiteInquiry(Base):
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
+class WebsiteThemeStat(Base):
+    """Per-theme traffic and lead counters for the Growth theme report.
+
+    One row per (school, theme, month). Views are recorded on every published
+    public page hit; leads are recorded when the enquiry form is submitted for
+    that theme, so the report can show a conversion rate per design.
+    """
+
+    __tablename__ = "website_theme_stats"
+    __table_args__ = (
+        UniqueConstraint("school_id", "theme_key", "period", name="uq_theme_stat_period"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    theme_key = Column(String(60), default="", nullable=False)
+    period = Column(String(7), default="", index=True, nullable=False)  # YYYY-MM
+    views = Column(Integer, default=0)
+    leads = Column(Integer, default=0)
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
 class SchoolNotice(Base):
     __tablename__ = "school_notices"
 
@@ -397,6 +420,11 @@ class WebsiteTheme(Base):
     theme_key = Column(String(40), unique=True, index=True, nullable=False)
     label = Column(String(80), nullable=False, default="Theme")
     tag = Column(String(80), default="")
+    # `theme_no` is the stable, human-facing number a client quotes when asking
+    # for a design ("theme #37"). It is independent of `theme_key` (internal,
+    # renameable) and of `sort_order` (marketing order), so a request recorded
+    # today still points at the same design after the catalogue is re-ordered.
+    theme_no = Column(Integer, nullable=True, index=True)
     layout = Column(String(40), default="emerald")  # emerald | crimson | royal | indigo
     swatch = Column(String(20), default="#00703c")  # primary brand colour
     accent = Column(String(20), default="#facc15")
@@ -446,6 +474,41 @@ class AiWebsiteBuild(Base):
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
+class WebsiteDesignRequest(Base):
+    """A client's ranked ask: "build my website in design #37, #3 or #10".
+
+    Ranked, not exclusive: `theme_keys_json` is an ordered list (index 0 is the
+    first choice), so the platform team can honour the top pick or fall back to
+    an alternate without another round-trip. One open request per tenant at a
+    time (submitted/in_review/building) — a new ask updates it in place.
+
+    Lifecycle: submitted -> in_review -> building -> delivered, or -> declined /
+    cancelled. Every transition is audited.
+    """
+
+    __tablename__ = "website_design_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    requested_by_user_id = Column(Integer, nullable=True)
+    # Vertical the designs were chosen for (a tax client must not be built in a
+    # school design by accident if their category changes later).
+    category = Column(String(40), default="school")
+    # Ordered design keys — index 0 is the client's first choice (max 3).
+    theme_keys_json = Column(Text, default="[]")
+    note = Column(Text, default="")
+    phone = Column(String(40), default="")
+    requested_domain = Column(String(180), default="")
+    status = Column(String(24), default="submitted", index=True)
+    admin_theme_key = Column(String(40), default="")
+    admin_note = Column(Text, default="")
+    build_id = Column(Integer, ForeignKey("ai_website_builds.id", ondelete="SET NULL"), nullable=True)
+    responded_at = Column(DateTime(timezone=True), nullable=True)
+    delivered_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
 class SaasDemoEnquiry(Base):
     __tablename__ = "saas_demo_enquiries"
 
@@ -456,6 +519,8 @@ class SaasDemoEnquiry(Base):
     email = Column(String(160), default="")
     category = Column(String(40), default="")
     country = Column(String(60), default="")
+    plan_code = Column(String(40), default="")  # starter | growth | custom
+    source = Column(String(40), default="")  # demo | upgrade_request | signup_expired
     status = Column(String(30), default="new")  # new | contacted | demo_done | closed
     notes = Column(Text, default="")
     created_at = Column(DateTime(timezone=True), default=_now)
@@ -533,9 +598,11 @@ class SchoolStaffMember(Base):
     email = Column(String(160), unique=True, index=True, nullable=False)
     phone = Column(String(40), default="")
     password_hash = Column(String(256), nullable=False)
-    role_label = Column(String(40), default="teacher")  # school_admin | teacher | coordinator | accountant | viewer
+    role_label = Column(String(40), default="teacher")  # catalog role key (display + legacy compat)
+    role_id = Column(Integer, ForeignKey("roles.id", ondelete="SET NULL"), index=True, nullable=True)
     subject = Column(String(80), default="")
-    permissions_json = Column(Text, default="{}")
+    permissions_json = Column(Text, default="{}")  # derived legacy flags (nav gating)
+    permission_codes_json = Column(Text, default="[]")  # canonical permission codes
     is_active = Column(Boolean, default=True)
     created_by = Column(String(120), default="")  # super_admin | school
     created_at = Column(DateTime(timezone=True), default=_now)
@@ -906,6 +973,9 @@ class BillingPlan(Base):
     currency = Column(String(8), default="INR")
     billing_cycle = Column(String(20), default="monthly")  # monthly | quarterly | half_yearly | yearly
     features_json = Column(Text, default="[]")
+    # What the tier deliberately leaves out (the Free plan's two exclusions), shown
+    # as muted lines on the pricing card. Marketing copy, never an entitlement.
+    not_included_json = Column(Text, default="[]")
     # Entitlements (see app/core/plans.py): quotas + feature flags this plan grants.
     limits_json = Column(Text, default="{}")
     # Module entitlements this plan unlocks, per business category:
@@ -1054,5 +1124,192 @@ class BillingPayment(Base):
     paid_on = Column(String(10), default="")
     note = Column(Text, default="")
     recorded_by = Column(String(160), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+
+
+# ========================= PHARMACY MODULE =========================
+#
+# Pharmacy is a *vertical* module: it only exists for tenants whose
+# business_category is "pharmacy" and whose plan / Super Admin toggle enables
+# the four module keys (inventory · purchases · sales · catalog).
+#
+# Money is stored in minor units (paise) like billing, so no float drift.
+# Every table carries `school_id` — the tenant guard is never taken from the
+# request body, only from the signed token.
+
+
+class PharmacyProduct(Base):
+    """One sellable medicine / SKU (brand + pack is the identity, not strength)."""
+
+    __tablename__ = "pharmacy_products"
+    __table_args__ = (
+        UniqueConstraint("school_id", "name", "brand", "pack_size", name="uq_pharmacy_product_identity"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    name = Column(String(200), nullable=False)
+    brand = Column(String(160), default="")  # company / manufacturer
+    category = Column(String(60), default="Tablet", index=True)  # Tablet, Syrup, Injection...
+    pack_size = Column(String(60), default="")  # "10 tab", "100 ml"
+    hsn = Column(String(20), default="")
+    gst_rate = Column(Integer, default=12)  # whole percent (5, 12, 18)
+    mrp_minor = Column(Integer, default=0)
+    barcode = Column(String(60), default="")
+    is_active = Column(Boolean, default=True, index=True)
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PharmacyBatch(Base):
+    """Stock lot. `stock` is always qty_in - qty_out (never stored)."""
+
+    __tablename__ = "pharmacy_batches"
+    __table_args__ = (
+        UniqueConstraint("school_id", "product_id", "batch_no", "expiry", name="uq_pharmacy_batch_lot"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    product_id = Column(Integer, ForeignKey("pharmacy_products.id", ondelete="CASCADE"), index=True, nullable=False)
+    batch_no = Column(String(60), default="")
+    expiry = Column(String(10), default="", index=True)  # YYYY-MM
+    purchase_rate_minor = Column(Integer, default=0)
+    mrp_minor = Column(Integer, default=0)
+    qty_in = Column(Integer, default=0)
+    qty_out = Column(Integer, default=0)
+    source = Column(String(20), default="manual")  # manual | bill | import
+    purchase_id = Column(Integer, ForeignKey("pharmacy_purchases.id", ondelete="SET NULL"), index=True, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PharmacyPurchase(Base):
+    """Supplier purchase bill (draft = entered today, published only via catalog)."""
+
+    __tablename__ = "pharmacy_purchases"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    bill_no = Column(String(80), default="", index=True)
+    supplier_name = Column(String(200), default="")
+    supplier_gstin = Column(String(30), default="")
+    bill_date = Column(String(10), default="", index=True)  # YYYY-MM-DD
+    subtotal_minor = Column(Integer, default=0)
+    tax_minor = Column(Integer, default=0)
+    total_minor = Column(Integer, default=0)
+    pdf_url = Column(String(400), default="")
+    import_job_id = Column(Integer, nullable=True)
+    notes = Column(Text, default="")
+    created_by = Column(String(160), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PharmacyPurchaseItem(Base):
+    __tablename__ = "pharmacy_purchase_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    purchase_id = Column(Integer, ForeignKey("pharmacy_purchases.id", ondelete="CASCADE"), index=True, nullable=False)
+    product_id = Column(Integer, ForeignKey("pharmacy_products.id", ondelete="SET NULL"), index=True, nullable=True)
+    batch_id = Column(Integer, ForeignKey("pharmacy_batches.id", ondelete="SET NULL"), index=True, nullable=True)
+    product_name = Column(String(200), default="")
+    brand = Column(String(160), default="")
+    batch_no = Column(String(60), default="")
+    expiry = Column(String(10), default="")
+    qty = Column(Integer, default=0)
+    free_qty = Column(Integer, default=0)
+    purchase_rate_minor = Column(Integer, default=0)
+    mrp_minor = Column(Integer, default=0)
+    gst_rate = Column(Integer, default=12)
+    amount_minor = Column(Integer, default=0)
+
+
+class PharmacySale(Base):
+    """Counter sale bill. Stock leaves the batch through `PharmacySaleItem`."""
+
+    __tablename__ = "pharmacy_sales"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    bill_no = Column(String(80), default="", index=True)
+    bill_date = Column(String(10), default="", index=True)
+    customer_name = Column(String(200), default="")
+    customer_phone = Column(String(30), default="")
+    payment_mode = Column(String(20), default="cash")  # cash | upi | card | credit
+    subtotal_minor = Column(Integer, default=0)
+    discount_minor = Column(Integer, default=0)
+    tax_minor = Column(Integer, default=0)
+    total_minor = Column(Integer, default=0)
+    notes = Column(Text, default="")
+    created_by = Column(String(160), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PharmacySaleItem(Base):
+    __tablename__ = "pharmacy_sale_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    sale_id = Column(Integer, ForeignKey("pharmacy_sales.id", ondelete="CASCADE"), index=True, nullable=False)
+    product_id = Column(Integer, ForeignKey("pharmacy_products.id", ondelete="SET NULL"), index=True, nullable=True)
+    batch_id = Column(Integer, ForeignKey("pharmacy_batches.id", ondelete="SET NULL"), index=True, nullable=True)
+    product_name = Column(String(200), default="")
+    batch_no = Column(String(60), default="")
+    expiry = Column(String(10), default="")
+    qty = Column(Integer, default=0)
+    rate_minor = Column(Integer, default=0)
+    amount_minor = Column(Integer, default=0)
+
+
+class PharmacyImportJob(Base):
+    """A PDF bill upload. Parsed rows always need human review before commit."""
+
+    __tablename__ = "pharmacy_import_jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    pdf_url = Column(String(400), default="")
+    original_name = Column(String(240), default="")
+    provider = Column(String(30), default="text")  # text | table | ai
+    status = Column(String(20), default="uploaded", index=True)  # uploaded|parsing|parsed|committed|failed
+    parsed_json = Column(Text, default="[]")
+    row_count = Column(Integer, default=0)
+    error = Column(Text, default="")
+    created_by = Column(String(160), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+    committed_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class PharmacyCatalogSetting(Base):
+    """Per-store public visibility (which fields the QR page may expose)."""
+
+    __tablename__ = "pharmacy_catalog_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), unique=True, nullable=False)
+    settings_json = Column(Text, default="{}")
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PharmacyCatalogPublication(Base):
+    """Immutable published snapshot — the only thing the public QR page reads.
+
+    Editing products/bills afterwards never leaks to customers until the store
+    publishes again, which is the "draft → publish" contract of this module.
+    """
+
+    __tablename__ = "pharmacy_catalog_publications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    token = Column(String(64), unique=True, index=True, nullable=False)
+    version = Column(Integer, default=1)
+    published_json = Column(Text, default="{}")
+    is_current = Column(Boolean, default=True, index=True)
+    published_by = Column(String(160), default="")
+    published_at = Column(DateTime(timezone=True), default=_now)
     created_at = Column(DateTime(timezone=True), default=_now)
 

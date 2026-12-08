@@ -24,6 +24,7 @@ import { applyPlatformTheme } from '../lib/brandTheme';
 import { refreshBrandName, setBrandName } from '../lib/brandName';
 import { DEFAULT_SAAS_SITE_CONTENT, mergeSaasSiteContent } from '../lib/saasSiteDefaults';
 import { categoryLabelFor, useCatalog } from '../lib/catalog';
+import { SkeletonPanel } from '../components/ui/Loading';
 import { siteHref } from '../lib/siteRoutes';
 
 const TABS = [
@@ -69,8 +70,305 @@ function TextArea({ label, value, onChange, rows = 2 }) {
   );
 }
 
-export default function AdminSaasSitePage() {
-  const { school, hasPermission } = useAuth();
+const planDraft = (plan) => ({
+  name: plan.name || '',
+  description: plan.description || '',
+  price: plan.custom_price ? '' : String(plan.price ?? ''),
+  billing_cycle: plan.billing_cycle || 'monthly',
+  features: (plan.features || []).join('\n'),
+  not_included: (plan.not_included || []).join('\n'),
+  custom_price: Boolean(plan.custom_price),
+  is_active: Boolean(plan.is_active),
+  is_public: Boolean(plan.is_public),
+  is_featured: Boolean(plan.is_featured),
+  sort_order: Number(plan.sort_order || 100),
+});
+
+const bulletLines = (value) =>
+  String(value || '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+/** One pricing card → inline edit + delete, straight from the website console. */
+function PlanEditorRow({ plan, onChanged }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState(() => planDraft(plan));
+
+  useEffect(() => {
+    setDraft(planDraft(plan));
+  }, [plan]);
+
+  const patch = (next) => setDraft((prev) => ({ ...prev, ...next }));
+
+  async function save() {
+    setBusy(true);
+    try {
+      await apiFetch(`/admin/billing/plans/${plan.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: draft.name,
+          description: draft.description,
+          price: draft.custom_price ? null : Number(draft.price || 0),
+          billing_cycle: draft.billing_cycle,
+          features: bulletLines(draft.features),
+          not_included: bulletLines(draft.not_included),
+          custom_price: draft.custom_price,
+          is_featured: draft.is_featured,
+          is_active: draft.is_active,
+          is_public: draft.is_public,
+          sort_order: draft.sort_order,
+        }),
+      });
+      toast.success(`${draft.name} updated on /site`);
+      setOpen(false);
+      onChanged?.();
+    } catch (err) {
+      toast.error(err.message || 'Could not update the plan');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!window.confirm(`Delete the "${plan.name}" plan? This cannot be undone.`)) return;
+    setBusy(true);
+    try {
+      await apiFetch(`/admin/billing/plans/${plan.id}`, { method: 'DELETE' });
+      toast.success('Plan deleted');
+      onChanged?.();
+    } catch (err) {
+      toast.error(err.message || 'Could not delete the plan');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+      <div className="flex items-center gap-3 p-3">
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-2 text-xs font-bold text-[#1D2B4F]">
+            <span className="truncate">{plan.name}</span>
+            <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-500">
+              {plan.code}
+            </span>
+            {plan.is_featured && (
+              <span className="shrink-0 rounded-full bg-orange-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-[#EE6330]">
+                Featured
+              </span>
+            )}
+          </p>
+          <p className="mt-0.5 truncate text-[11px] text-gray-500">
+            {plan.custom_price ? 'Custom pricing' : `₹${Number(plan.price || 0).toLocaleString('en-IN')}`}
+            {' · '}
+            {(plan.features || []).length} bullets
+            {' · '}
+            {plan.is_public ? 'on /site' : 'hidden'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="shrink-0 rounded-lg border border-orange-200 px-2.5 py-1.5 text-[11px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED]"
+        >
+          {open ? 'Close' : 'Edit'}
+        </button>
+        <button
+          type="button"
+          onClick={remove}
+          disabled={busy}
+          title="Delete plan"
+          className="shrink-0 rounded-lg border border-rose-200 p-1.5 text-rose-500 hover:bg-rose-50 disabled:opacity-40"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {open && (
+        <div className="space-y-3 border-t border-slate-100 bg-slate-50/60 p-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Input label="Plan name" value={draft.name} onChange={(v) => patch({ name: v })} />
+            <Input
+              label="Price (₹ / cycle)"
+              value={draft.price}
+              onChange={(v) => patch({ price: v.replace(/[^\d.]/g, '') })}
+            />
+            <label className="block">
+              <span className="text-xs font-semibold text-[#1D2B4F]">Billing cycle</span>
+              <select
+                value={draft.billing_cycle}
+                onChange={(e) => patch({ billing_cycle: e.target.value })}
+                className="mt-1 w-full rounded-xl border border-orange-200/80 bg-white px-3 py-2 text-sm text-[#1D2B4F] focus:border-[#F59E0B] focus:outline-none"
+              >
+                <option value="monthly">Monthly</option>
+                <option value="quarterly">Quarterly</option>
+                <option value="yearly">Yearly</option>
+              </select>
+            </label>
+          </div>
+          <TextArea
+            label="Card line (keep it to one sentence)"
+            value={draft.description}
+            onChange={(v) => patch({ description: v })}
+            rows={2}
+          />
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <TextArea
+              label="Included · one per line"
+              value={draft.features}
+              onChange={(v) => patch({ features: v })}
+              rows={5}
+            />
+            <TextArea
+              label="Not included · one per line"
+              value={draft.not_included}
+              onChange={(v) => patch({ not_included: v })}
+              rows={5}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-4 text-[11px] font-semibold text-[#1D2B4F]">
+            {[
+              ['custom_price', 'Custom pricing'],
+              ['is_featured', 'Featured'],
+              ['is_public', 'Show on /site'],
+              ['is_active', 'Active'],
+            ].map(([key, label]) => (
+              <label key={key} className="inline-flex items-center gap-1.5">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft[key])}
+                  onChange={(e) => patch({ [key]: e.target.checked })}
+                  className="h-3.5 w-3.5 accent-[#EE6330]"
+                />
+                {label}
+              </label>
+            ))}
+            <button
+              type="button"
+              onClick={save}
+              disabled={busy}
+              className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#F59E0B] to-[#EE6330] px-3.5 py-2 text-[11px] font-bold text-white disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" /> {busy ? 'Saving…' : 'Save plan'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Create a new plan card (the /site pricing grid reads these rows). */
+function AddPlanForm({ onCreated }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState(() => planDraft({ billing_cycle: 'monthly', price: '' }));
+  const patch = (next) => setDraft((prev) => ({ ...prev, ...next }));
+
+  async function create() {
+    if (!draft.name.trim()) {
+      toast.error('Plan name is required.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiFetch('/admin/billing/plans', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: draft.name,
+          description: draft.description,
+          price: draft.custom_price ? null : Number(draft.price || 0),
+          billing_cycle: draft.billing_cycle,
+          features: bulletLines(draft.features),
+          not_included: bulletLines(draft.not_included),
+          custom_price: draft.custom_price,
+          is_featured: draft.is_featured,
+          is_active: true,
+          is_public: true,
+          sort_order: Number(draft.sort_order || 100),
+        }),
+      });
+      toast.success(`${draft.name} added to /site`);
+      setDraft(planDraft({ billing_cycle: 'monthly', price: '' }));
+      setOpen(false);
+      onCreated?.();
+    } catch (err) {
+      toast.error(err.message || 'Could not create the plan');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 px-3 py-2 text-[11px] font-bold text-[#EE6330] hover:bg-[#FFF7ED]"
+      >
+        <Plus className="h-3.5 w-3.5" /> Add plan
+      </button>
+    );
+  }
+
+  return (
+    <div className="w-full space-y-3 rounded-xl border border-orange-200 bg-[#FFFDF9] p-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Input label="Plan name" value={draft.name} onChange={(v) => patch({ name: v })} />
+        <Input
+          label="Price (₹ / cycle)"
+          value={draft.price}
+          onChange={(v) => patch({ price: v.replace(/[^\d.]/g, '') })}
+        />
+        <label className="block">
+          <span className="text-xs font-semibold text-[#1D2B4F]">Billing cycle</span>
+          <select
+            value={draft.billing_cycle}
+            onChange={(e) => patch({ billing_cycle: e.target.value })}
+            className="mt-1 w-full rounded-xl border border-orange-200/80 bg-white px-3 py-2 text-sm text-[#1D2B4F] focus:border-[#F59E0B] focus:outline-none"
+          >
+            <option value="monthly">Monthly</option>
+            <option value="quarterly">Quarterly</option>
+            <option value="yearly">Yearly</option>
+          </select>
+        </label>
+      </div>
+      <TextArea
+        label="Card line"
+        value={draft.description}
+        onChange={(v) => patch({ description: v })}
+        rows={2}
+      />
+      <TextArea
+        label="Included · one per line"
+        value={draft.features}
+        onChange={(v) => patch({ features: v })}
+        rows={4}
+      />
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={create}
+          disabled={busy}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#F59E0B] to-[#EE6330] px-3.5 py-2 text-[11px] font-bold text-white disabled:opacity-50"
+        >
+          <Plus className="h-3.5 w-3.5" /> {busy ? 'Creating…' : 'Create plan'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setOpen(false)}
+          className="rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-semibold text-slate-600 hover:bg-white"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default function AdminSaasSitePage() {  const { school, hasPermission } = useAuth();
   const { items: catalogItems } = useCatalog();
   const [activeTab, setActiveTab] = useState('home');
   const [content, setContent] = useState(() => mergeSaasSiteContent(DEFAULT_SAAS_SITE_CONTENT));
@@ -85,6 +383,8 @@ export default function AdminSaasSitePage() {
   const [featuredCat, setFeaturedCat] = useState('');
   const [featuredPage, setFeaturedPage] = useState(0);
   const [plans, setPlans] = useState([]);
+  // Editable plan rows (admin view) — null until the first successful fetch.
+  const [planRows, setPlanRows] = useState(null);
   // The landing page is registered as a Website Theme; this is that same record,
   // so Super Admin sees one source of truth in both consoles.
   const [platformTheme, setPlatformTheme] = useState(null);
@@ -138,6 +438,16 @@ export default function AdminSaasSitePage() {
     }
   };
 
+  const loadPlans = async () => {
+    try {
+      const res = await apiFetch('/admin/billing/plans');
+      setPlanRows(Array.isArray(res?.plans) ? res.plans : []);
+    } catch {
+      // No billing permission → show the public set read-only instead.
+      setPlanRows(null);
+    }
+  };
+
   useEffect(() => {
     if (!hasPermission('platform.websites.manage')) return;
     let alive = true;
@@ -166,6 +476,7 @@ export default function AdminSaasSitePage() {
         setPlatformTheme(siteRes?.theme || null);
         setLeads(leadRes?.items || []);
         setPlans(planRes?.plans || []);
+        loadPlans();
       })
       .catch((err) => toast.error(err.message || 'Failed to load website settings'))
       .finally(() => alive && setLoading(false));
@@ -404,8 +715,9 @@ export default function AdminSaasSitePage() {
       )}
 
       {loading ? (
-        <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-sm text-slate-500">
-          Loading website content...
+        <div className="space-y-4">
+          <SkeletonPanel lines={4} />
+          <SkeletonPanel lines={6} />
         </div>
       ) : (
         <div className="space-y-6">
@@ -674,69 +986,6 @@ export default function AdminSaasSitePage() {
                 </div>
               </div>
 
-              <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-[#1D2B4F]">Visual Cards</h2>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      addListItem('features', 'campus_cards', {
-                        image: '/stock/pexels-12903168.webp',
-                        emoji: '🏫',
-                        title: 'New Highlight',
-                        tag: 'Live Module',
-                      })
-                    }
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-xs font-semibold transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Card
-                  </button>
-                </div>
-                <div className="space-y-3">
-                  {(content.features.campus_cards || []).map((card, i) => (
-                    <div
-                      key={i}
-                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-3 rounded-xl bg-slate-50 border border-slate-200"
-                    >
-                      <input
-                        type="text"
-                        value={card.emoji}
-                        onChange={(e) => updateListItem('features', 'campus_cards', i, { emoji: e.target.value })}
-                        placeholder="Emoji"
-                        className="sm:col-span-1 px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-center"
-                      />
-                      <input
-                        type="text"
-                        value={card.title}
-                        onChange={(e) => updateListItem('features', 'campus_cards', i, { title: e.target.value })}
-                        placeholder="Card Title"
-                        className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
-                      />
-                      <input
-                        type="text"
-                        value={card.tag}
-                        onChange={(e) => updateListItem('features', 'campus_cards', i, { tag: e.target.value })}
-                        placeholder="Badge Tag"
-                        className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
-                      />
-                      <input
-                        type="text"
-                        value={card.image}
-                        onChange={(e) => updateListItem('features', 'campus_cards', i, { image: e.target.value })}
-                        placeholder="/images/..."
-                        className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => removeListItem('features', 'campus_cards', i)}
-                        className="sm:col-span-1 p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg justify-self-end"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
             </>
           )}
 
@@ -1069,7 +1318,7 @@ export default function AdminSaasSitePage() {
                 <div>
                   <h2 className="text-sm font-bold text-[#1D2B4F]">Pricing Section Copy</h2>
                   <p className="text-[11px] text-gray-500">
-                    Plan cards come live from Admin → Billing catalog. Only the section copy is edited here.
+                    Section copy only. The pricing cards themselves are managed below.
                   </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1110,31 +1359,53 @@ export default function AdminSaasSitePage() {
               </div>
 
               <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-bold text-[#1D2B4F]">Live Plans</h2>
-                  <Link
-                    to="/admin/billing"
-                    className="text-[11px] font-bold text-[#EE6330] hover:underline"
-                  >
-                    Edit plans & entitlements →
-                  </Link>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-[#1D2B4F]">Plan Cards on /site</h2>
+                    <p className="text-[11px] text-gray-500">
+                      Create, edit or delete the pricing cards. Changes go live on the landing page immediately.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {planRows !== null && <AddPlanForm onCreated={loadPlans} />}
+                    <Link
+                      to="/admin/billing"
+                      className="text-[11px] font-bold text-[#EE6330] hover:underline"
+                    >
+                      Limits & entitlements →
+                    </Link>
+                  </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {plans.map((plan) => (
-                    <div key={plan.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <div className="text-xs font-bold text-[#1D2B4F]">{plan.name}</div>
-                      <div className="text-[11px] text-gray-500">
-                        {plan.custom_price ? 'Custom pricing' : `₹${Number(plan.price || 0).toLocaleString('en-IN')} / ${plan.billing_cycle_label || 'month'}`}
+
+                {planRows === null ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {plans.map((plan) => (
+                      <div key={plan.id} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                        <div className="text-xs font-bold text-[#1D2B4F]">{plan.name}</div>
+                        <div className="text-[11px] text-gray-500">
+                          {plan.custom_price ? 'Custom pricing' : `₹${Number(plan.price || 0).toLocaleString('en-IN')} / ${plan.billing_cycle_label || 'month'}`}
+                        </div>
+                        <div className="mt-1 text-[10px] font-semibold text-gray-400">
+                          Read-only — needs billing access
+                        </div>
                       </div>
-                      <div className="mt-1 text-[10px] font-semibold text-gray-400">
-                        {(plan.limit_lines || []).length} entitlement lines
-                      </div>
-                    </div>
-                  ))}
-                  {plans.length === 0 && (
-                    <p className="text-[11px] text-gray-500">No plans in the billing catalog yet.</p>
-                  )}
-                </div>
+                    ))}
+                    {plans.length === 0 && (
+                      <p className="text-[11px] text-gray-500">No plans in the billing catalog yet.</p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {planRows.map((plan) => (
+                      <PlanEditorRow key={plan.id} plan={plan} onChanged={loadPlans} />
+                    ))}
+                    {planRows.length === 0 && (
+                      <p className="text-[11px] text-gray-500">
+                        No plans yet — add the first pricing card above.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -1546,7 +1817,19 @@ export default function AdminSaasSitePage() {
                       <tbody className="divide-y divide-slate-100">
                         {leads.map((lead) => (
                           <tr key={lead.id}>
-                            <td className="px-3 py-2.5 font-semibold text-slate-900">{lead.name}</td>
+                            <td className="px-3 py-2.5 font-semibold text-slate-900">
+                              {lead.name}
+                              {lead.plan_code && (
+                                <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-800">
+                                  {lead.plan_code}
+                                </span>
+                              )}
+                              {lead.source === 'upgrade_request' && (
+                                <span className="ml-1.5 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                                  upgrade
+                                </span>
+                              )}
+                            </td>
                             <td className="px-3 py-2.5 text-slate-700">
                               <div className="font-semibold">{lead.school_name || '—'}</div>
                               {lead.category && (

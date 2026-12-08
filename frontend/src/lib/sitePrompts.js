@@ -1,70 +1,161 @@
-// One-line starter prompts per business category. Brand-new categories fall
-// back to a label-driven prompt so the AI builder never asks school questions.
+// Starter chips for the AI Studio composer.
+//
+// They are built from the client's OWN details (brand, city, board) instead of
+// one fixed list per vertical, so a school in Jaipur never sees a Nagpur
+// example and a cafe never sees "CBSE". A chip whose placeholder cannot be
+// filled from real data is dropped — that is what removes the unrelated ones.
 import { CATEGORY_LABEL } from './siteCategories';
 import { siteCopy } from './siteCategoryCopy';
 
-const PROMPTS = {
+const EDU = ['school', 'coaching', 'university'];
+
+// {brand} {city} {board} {noun} {entity} are filled from the client profile.
+const TEMPLATES = {
   school: [
-    'Premium CBSE school with strong board results',
-    'Modern school with STEM, robotics and sports',
-    'Warm, traditional school with 25 years legacy',
+    '{board} school in {city} with strong board results',
+    '{brand}: modern campus with STEM, robotics and sports',
+    'Warm, traditional school in {city} with a strong values record',
+    '{brand}: small class sizes and a safe, well-connected campus',
   ],
   coaching: [
-    'JEE & NEET coaching with top AIR mentors',
-    'Small-batch coaching with daily doubt desk',
-    'Foundation coaching for Class VIII–X',
+    '{brand}: {city} coaching with top-rank mentors',
+    'Small-batch coaching in {city} with a daily doubt desk',
+    '{brand}: foundation and target batches with weekly tests',
+    'Result-focused coaching in {city} with parent progress reports',
   ],
   university: [
-    'Modern university with strong placements',
-    'Research-first campus with global tie-ups',
-    'Affordable degree programmes with scholarships',
+    '{brand}: modern university with strong placements',
+    'Research-first campus in {city} with global tie-ups',
+    '{brand}: affordable degree programmes with scholarships',
+    'Industry-linked university in {city} with campus placements',
   ],
   digital_marketing: [
-    'Performance marketing agency for D2C brands',
-    'SEO and paid-ads studio with case studies',
-    'Brand + content agency for growing businesses',
+    '{brand}: performance marketing agency for D2C brands',
+    'SEO and paid-ads studio in {city} with case studies',
+    '{brand}: brand, content and growth retainers',
+    'Lead-generation agency in {city} with monthly reporting',
   ],
   real_estate: [
-    'Premium residential projects with RERA clarity',
-    'Property advisory with verified listings',
-    'Commercial leasing and investment advisory',
+    '{brand}: premium residential projects with RERA clarity',
+    'Property advisory in {city} with verified listings',
+    '{brand}: commercial leasing and investment advisory',
+    'Site-visit-led realty team in {city} with transparent pricing',
   ],
   pharmacy: [
-    'Neighbourhood pharmacy with home delivery',
-    '24×7 chemist with genuine medicines',
-    'Refill reminders and temperature-controlled delivery',
+    '{brand}: neighbourhood pharmacy with home delivery',
+    '24×7 chemist in {city} with genuine medicines',
+    '{brand}: refill reminders and fast local delivery',
+    'Family pharmacy in {city} with health essentials',
   ],
   pathology: [
-    'NABL diagnostic lab with home collection',
-    'Fast digital reports with doctor-reviewed results',
-    'Full-body health checkup packages',
+    '{brand}: NABL diagnostic lab with home collection',
+    'Fast digital reports in {city}, reviewed by doctors',
+    '{brand}: full-body health checkup packages',
+    'Walk-in lab in {city} with same-day reporting',
   ],
   tax: [
-    'CPA firm for US tax and ITR filing',
-    'Bookkeeping and payroll for small business',
-    'Tax planning with a fixed-fee model',
+    '{brand}: tax filing and compliance for MSMEs',
+    '{city} CA firm for ITR, GST and bookkeeping',
+    '{brand}: tax planning on a fixed-fee model',
+    'Audit and payroll support in {city}',
   ],
   gym: [
-    'Strength-first gym with certified coaches',
-    'Small-group training studio with InBody scans',
-    'Personal training with a nutrition plan',
+    '{brand}: strength-first gym with certified coaches',
+    'Small-group training studio in {city}',
+    '{brand}: personal training with a nutrition plan',
+    'Beginner-friendly fitness studio in {city} with free trial',
   ],
   hospital: [
-    'Multispeciality clinic with 24×7 OPD',
-    'Specialist doctors and same-day appointments',
-    'NABH-accredited hospital with cashless insurance',
+    '{brand}: multispeciality clinic with 24×7 OPD',
+    'Specialist doctors in {city} with same-day appointments',
+    '{brand}: cashless insurance and diagnostics under one roof',
+    'Family hospital in {city} with emergency care',
+  ],
+  local: [
+    '{brand}: trusted {city} business with online booking',
+    'Neighbourhood favourite in {city} with loyal regulars',
+    '{brand}: clear pricing and quick service',
+    'Local business in {city} with home service and walk-ins',
   ],
 };
 
-/** Prompts that match the client's own category (never school copy by default). */
-export function sitePrompts(category) {
+// Chips that would read as another industry. A non-education build must never
+// show CBSE/board/classes wording; a school must not show retail/booking copy.
+const SCHOOL_WORDS = /\b(cbse|icse|igcse|ib|board results?|class(es)? (i|v|vi|vii|viii|ix|x|xi|xii)\b|nursery|kindergarten|principal|academic year|session 20)/i;
+const BUSINESS_WORDS = /\b(home delivery|walk-in|booking|appointments?|menu|salon|gym|chef|clinic hours|price list)\b/i;
+
+function tidy(text) {
+  return String(text)
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,.:;])/g, '$1')
+    .replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, '')
+    .trim();
+}
+
+function fill(template, ctx) {
+  let missing = false;
+  const text = String(template).replace(/\{(\w+)\}/g, (_, key) => {
+    const val = String(ctx[key] || '').trim();
+    if (!val) missing = true;
+    return val;
+  });
+  if (missing || /\{\w+\}/.test(text)) return '';
+  return tidy(text);
+}
+
+function boardShort(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  // Prefill may hold "CBSE Affiliated · Nursery to XII" — the chip only wants
+  // the board name, never the classes.
+  const hit = raw.match(/\b(cbse|icse|igcse|ib|caie|cambridge|state board|matriculation)\b/i);
+  if (hit) return hit[1].toUpperCase() === 'IB' ? 'IB' : hit[0];
+  return raw.split(/\s*[·•|,]\s*/)[0].replace(/\s*affiliated$/i, '').trim();
+}
+
+/** True when a chip actually belongs to this vertical. */
+export function promptFitsCategory(text, category) {
   const id = String(category || '').toLowerCase();
-  if (PROMPTS[id]) return PROMPTS[id];
-  const c = siteCopy(id);
-  const label = CATEGORY_LABEL[id] || c.entity;
-  return [
-    `${label} with a clear service menu and pricing`,
-    `${c.entity} with testimonials and a lead form`,
-    `${c.entity} with locations, timings and FAQs`,
-  ];
+  const t = String(text || '');
+  if (!t) return false;
+  if (EDU.includes(id)) return !BUSINESS_WORDS.test(t);
+  return !SCHOOL_WORDS.test(t);
+}
+
+/**
+ * Category-aware starter chips, personalised from the client profile.
+ * @param {string} category  resolved vertical key
+ * @param {{brand?:string, city?:string, board?:string}} [ctx] real client details
+ */
+export function sitePrompts(category, ctx = {}) {
+  const id = String(category || '').toLowerCase();
+  const copy = siteCopy(id);
+  const label = CATEGORY_LABEL[id] || copy.entity || 'Business';
+  const scope = {
+    brand: String(ctx.brand || '').trim(),
+    city: String(ctx.city || '').trim(),
+    board: boardShort(ctx.board),
+    noun: label,
+    entity: copy.entity || label,
+  };
+
+  const out = [];
+  (TEMPLATES[id] || []).forEach((tpl) => {
+    const text = fill(tpl, scope);
+    if (text && !out.includes(text) && promptFitsCategory(text, id)) out.push(text);
+  });
+
+  // Nothing personalisable (a brand-new client): keep generic, but still
+  // category-specific and never school copy for a shop.
+  if (!out.length) {
+    const generic = [
+      `${label} with a clear service menu and pricing`,
+      `${scope.entity} with testimonials and a lead form`,
+      `${label} in ${scope.city || 'your city'} with locations, timings and FAQs`,
+    ];
+    generic.forEach((t) => {
+      if (!out.includes(t) && promptFitsCategory(t, id)) out.push(t);
+    });
+  }
+  return out.slice(0, 3);
 }

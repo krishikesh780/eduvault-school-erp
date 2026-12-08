@@ -28,7 +28,7 @@ import {
 import { toast } from 'sonner';
 import { resolveMediaUrl } from '../../api/client';
 import InlineEditLayer from './InlineEditLayer';
-import CustomBlocks from './CustomBlocks';
+import CustomBlocks, { PageBlocks } from './CustomBlocks';
 import CustomPageView from './CustomPageView';
 import useSiteInlineEdit from './useSiteInlineEdit';
 import { getThemeImages } from '../../lib/themeImages';
@@ -48,6 +48,7 @@ export default function OrchidsThemeView({
   customPage = null,
   w,
   notices,
+  noticeMeta = null,
   pal,
   waHref,
   isSample = false,
@@ -830,7 +831,16 @@ export default function OrchidsThemeView({
 
         {/* -------- SUBPAGE: NOTICES / UPDATES -------- */}
         {activePage === 'notices' && (
-          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} site={w} />
+          <NoticeBoard
+            notices={notices}
+            pal={pal}
+            brand={w.brand_name}
+            site={w}
+            controls={controls}
+            copy={noticeMeta?.copy}
+            category={noticeMeta?.category}
+            sample={Boolean(isSample)}
+          />
         )}
 
         {/* -------- SUBPAGE: ABOUT -------- */}
@@ -913,7 +923,7 @@ export default function OrchidsThemeView({
       )}
 
       {/* Client-added sections (Add → Section in the visual editor) */}
-      {!customPage && <CustomBlocks w={w} pal={pal} />}
+      {!customPage && <PageBlocks w={w} pal={pal} page={activePage} />}
 
       {/* Footer — same links & labels on every theme */}
       {sectionOn(controls, 'footer') && (

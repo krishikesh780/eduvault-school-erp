@@ -231,8 +231,7 @@ export function InsertSlot({ before = '', label = '' }) {
   );
 }
 
-export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '', rows = null, path = 'theme_controls.blocks' }) {
-  const controls = getThemeControls(w);
+export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '', rows = null, path = 'theme_controls.blocks' }) {  const controls = getThemeControls(w);
   const all = Array.isArray(rows) ? rows : Array.isArray(controls.blocks) ? controls.blocks : [];
   const { ed, editMode } = useSiteInlineEdit(w);
   // Each section remembers the theme section it should sit above (`before`), so
@@ -891,5 +890,27 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
       )}
     </div>
   );
+}
+
+/**
+ * Sections that belong to ONE built-in page (About, Academics, Gallery…).
+ *
+ * Before this, every added section rendered on every page, so a "Campus Life"
+ * card section added on Gallery also appeared on Home and Admissions. Home keeps
+ * the original `theme_controls.blocks` (existing sites keep their sections where
+ * they are); every other page gets `theme_controls.page_blocks.<page>`.
+ */
+export function PageBlocks({ w = {}, pal = {}, page = 'home', anchor = '' }) {
+  const controls = getThemeControls(w);
+  const home = !page || page === 'home';
+  const rows = home
+    ? Array.isArray(controls.blocks)
+      ? controls.blocks
+      : []
+    : controls.page_blocks && Array.isArray(controls.page_blocks[page])
+      ? controls.page_blocks[page]
+      : [];
+  const path = home ? 'theme_controls.blocks' : `theme_controls.page_blocks.${page}`;
+  return <CustomBlocks w={w} pal={pal} rows={rows} path={path} anchor={anchor} />;
 }
 

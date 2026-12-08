@@ -31,3 +31,4 @@ alwaysApply: true
 - `pages/DashboardPage.jsx` (`/dashboard`), `AdmissionsPage.jsx` (`/admissions`), `StudentsPage.jsx` (`/students`), `AttendancePage.jsx` (`/attendance`), `FeesPage.jsx` (`/fees`).
 - `pages/WebsiteSetupPage.jsx` (`/website-setup`): 2-tab request flow (`1. Website Pages` + `2. Sample Website & Color` with 4 screenshots in `public/samples/` + custom hex picker + live dashboard theme sync).
 - `pages/AdminWebsitesPage.jsx` (`/admin/websites`) & `PublicSchoolWebsitePage.jsx` (`/school/:slug`).
+- `pages/ClientThemesPage.jsx` (`/website-themes`) + `components/WebsiteThemeGallery.jsx`: client theme gallery (debounced search, category chips with own industry first, density 6/12/24, `View`/`Edit`/`Choose`) — second client sidebar entry next to `AI Website Builder` (`/website-setup`), both gated by the single `website` feature module.

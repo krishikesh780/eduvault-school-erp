@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Construction, LayoutGrid, Sparkles } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { resolveFeatureIcon } from '../lib/featureIcons';
+import { PageSkeleton } from '../components/ui/Loading';
 
 export default function FeatureModulePage() {
   const { moduleKey } = useParams();
@@ -26,7 +27,7 @@ export default function FeatureModulePage() {
   const Icon = resolveFeatureIcon(module?.icon);
 
   if (loading) {
-    return <div className="p-10 text-sm text-slate-500">Loading module…</div>;
+    return <PageSkeleton variant="panel" />;
   }
 
   return (
