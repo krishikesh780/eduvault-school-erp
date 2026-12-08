@@ -13,6 +13,7 @@ import {
 import { toast } from 'sonner';
 import { apiFetch, downloadStudentsCsv, resolveMediaUrl } from '../api/client';
 import NoticesManager from '../components/NoticesManager';
+import { SkeletonTableRows } from '../components/ui/Loading';
 
 const FEE_BADGE = {
   paid: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -198,7 +199,7 @@ export default function StudentsPage() {
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {loading ? (
-                  <tr><td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">Loading students...</td></tr>
+                  <SkeletonTableRows rows={6} cols={6} />
                 ) : data.items.length === 0 ? (
                   <tr><td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">No students found.</td></tr>
                 ) : (

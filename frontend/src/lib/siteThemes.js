@@ -6,8 +6,8 @@ export const SITE_LAYOUT_IDS = ['emerald', 'crimson', 'royal', 'indigo'];
 export const SITE_SAMPLE_THEMES = [
   {
     id: 'emerald',
-    label: 'Theme 1',
-    tag: 'Theme 1 · CBSE',
+    label: 'Emerald Classic',
+    tag: 'CBSE · heritage green',
     layout: 'emerald',
     hex: '#00703c',
     accent: '#facc15',
@@ -16,8 +16,8 @@ export const SITE_SAMPLE_THEMES = [
   },
   {
     id: 'crimson',
-    label: 'Theme 2',
-    tag: 'Theme 2 · ICSE',
+    label: 'Crimson Classic',
+    tag: 'ICSE · bold crimson',
     layout: 'crimson',
     hex: '#9b0c29',
     accent: '#facc15',
@@ -26,8 +26,8 @@ export const SITE_SAMPLE_THEMES = [
   },
   {
     id: 'royal',
-    label: 'Theme 3',
-    tag: 'Theme 3 · CBSE',
+    label: 'Royal Classic',
+    tag: 'CBSE · institutional navy',
     layout: 'royal',
     hex: '#0d2d52',
     accent: '#ea9c46',
@@ -36,8 +36,8 @@ export const SITE_SAMPLE_THEMES = [
   },
   {
     id: 'indigo',
-    label: 'Theme 4',
-    tag: 'Theme 4 · IB',
+    label: 'Indigo Classic',
+    tag: 'IB · campus portal',
     layout: 'indigo',
     hex: '#0b3c63',
     accent: '#b91c1c',
@@ -69,6 +69,28 @@ export function siteThemeById(id, samples = SITE_SAMPLE_THEMES) {
     list[0] ||
     SITE_SAMPLE_THEMES[0]
   );
+}
+
+// Client's own business category first (stable), then every other category.
+// Never filters: a brand-new vertical must still see the full catalogue.
+export function orderThemesForCategory(samples, category) {
+  const list = Array.isArray(samples) ? samples.filter((s) => s && s.id) : [];
+  if (!list.length) return SITE_SAMPLE_THEMES;
+  const cat = String(category || 'school').trim().toLowerCase();
+  const own = [];
+  const rest = [];
+  list.forEach((s) => {
+    const row = { ...s, ownCategory: String(s.category || 'school').trim().toLowerCase() === cat };
+    (row.ownCategory ? own : rest).push(row);
+  });
+  return [...own, ...rest];
+}
+
+// First theme shipped for the client's business category (backend parity).
+export function defaultThemeForCategory(samples, category) {
+  const ordered = orderThemesForCategory(samples, category);
+  const own = ordered.find((t) => t.ownCategory);
+  return (own || ordered[0] || SITE_SAMPLE_THEMES[0]).id;
 }
 
 export function mergeLiveSamples(samples) {

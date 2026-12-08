@@ -1,7 +1,10 @@
-"""Public school notice board — exam / result / activity updates.
+"""Public notice board — announcements for any business vertical.
 
 Notices are their own Communication module (`notices`) so Super Admin can
-enable/disable them per client, and always tenant-scoped by school_id.
+enable/disable them per client, and always tenant-scoped by school_id. The
+wording, the type list and the seeded starter notice come from the client's
+business category (`core/notice_copy.py`), so a tax firm never gets an
+"Admissions Open" notice.
 """
 from __future__ import annotations
 
@@ -9,6 +12,7 @@ from typing import Optional
 
 from app.api.v1.features import require_feature
 from app.core.auth import get_current_school, require_school_perm_school
+from app.core.notice_copy import notice_copy_for
 from app.db.database import get_db
 from app.models.models import School, SchoolNotice, SchoolWebsite, current_session
 from fastapi import APIRouter, Depends, HTTPException
@@ -51,26 +55,43 @@ def _notice_out(n: SchoolNotice) -> dict:
     }
 
 
-def _default_notice_body(site: Optional[SchoolWebsite]) -> tuple[str, str, str]:
-    """Session + contact lines of the auto admission notice (owner-editable)."""
+def _default_notice_body(site: Optional[SchoolWebsite], category: str, school: Optional[School] = None) -> tuple[str, str, str]:
+    """Session + contact lines of the seeded starter notice (owner-editable).
+
+    The title/points are the category's own (a tax firm gets a filing-season
+    notice, not "Admissions Open"); the contact lines are always the client's.
+    """
+    copy = notice_copy_for(category)
+    default = copy["default_notice"]
     session = (site.admission_session if site else "") or current_session()
-    title = f"Admissions Open — Session {session}"
-    points = [f"• Admissions open for Session {session}"]
-    phone = (site.phone if site else "") or ""
-    email = (site.email if site else "") or ""
-    place = ((site.address if site else "") or (site.city if site else "")) or ""
+    brand = (site.brand_name if site else "") or (school.school_name if school else "") or ""
+    title = str(default.get("title") or "Latest update").replace("{session}", session)
+    if brand and "{brand}" in title:
+        title = title.replace("{brand}", brand)
+    points = [
+        str(p).replace("{session}", session).replace("{brand}", brand)
+        for p in (default.get("points") or [])
+        if str(p).strip()
+    ]
+    phone = (site.phone if site else "") or (school.phone if school else "") or ""
+    email = (site.email if site else "") or (school.email if school else "") or ""
+    place = ((site.address if site else "") or (site.city if site else "") or "") or ""
     if phone:
         points.append(f"• Enquiry: {phone}")
     if email:
         points.append(f"• Email: {email}")
     if place:
         points.append(f"• Visit: {place}")
-    category = "Admission"
-    return title, "\n".join(points), category
+    notice_category = str(default.get("category") or (copy["types"] or ["General"])[0])
+    return title, "\n".join(points), notice_category
+
+
+def _client_category(current: School, site: Optional[SchoolWebsite] = None) -> str:
+    return str((current.business_category if current else "") or "school").strip().lower() or "school"
 
 
 def _ensure_default_notice(db: Session, current: School) -> Optional[SchoolNotice]:
-    """Every client gets one editable admission notice, seeded from its website."""
+    """Every client gets one editable starter notice, worded for its vertical."""
     existing = (
         db.query(SchoolNotice)
         .filter(SchoolNotice.school_id == current.id, SchoolNotice.is_default.is_(True))
@@ -81,7 +102,7 @@ def _ensure_default_notice(db: Session, current: School) -> Optional[SchoolNotic
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
     if not site:
         return None
-    title, body, category = _default_notice_body(site)
+    title, body, category = _default_notice_body(site, _client_category(current, site), current)
     row = SchoolNotice(
         school_id=current.id,
         title=title,
@@ -126,11 +147,18 @@ def list_notices(
         .all()
     )
     items = [_notice_out(n) for n in rows]
+    copy = notice_copy_for(_client_category(current))
     return {
         "items": items,
         "total": len(items),
         "visible": sum(1 for n in items if n["is_public"]),
         "pinned": sum(1 for n in items if n["is_pinned"]),
+        # Category-native wording + type list, so the dashboard never hardcodes
+        # "Exam / Result / Holiday" for a gym or a tax firm.
+        "meta": {
+            "types": copy["types"],
+            "copy": {k: copy[k] for k in ("board_label", "heading", "intro", "search_placeholder", "empty")},
+        },
     }
 
 
@@ -138,7 +166,7 @@ def list_notices(
 def create_notice(
     body: NoticeIn,
     db: Session = Depends(get_db),
-    current: School = Depends(require_school_perm_school("manage_website")),
+    current: School = Depends(require_school_perm_school("manage_notices")),
 ):
     if not body.title.strip():
         raise HTTPException(status_code=400, detail="Notice title is required.")
@@ -155,7 +183,7 @@ def update_notice(
     notice_id: int,
     body: NoticeIn,
     db: Session = Depends(get_db),
-    current: School = Depends(require_school_perm_school("manage_website")),
+    current: School = Depends(require_school_perm_school("manage_notices")),
 ):
     n = db.query(SchoolNotice).filter(SchoolNotice.id == notice_id, SchoolNotice.school_id == current.id).first()
     if not n:
@@ -172,7 +200,7 @@ def update_notice(
 def delete_notice(
     notice_id: int,
     db: Session = Depends(get_db),
-    current: School = Depends(require_school_perm_school("manage_website")),
+    current: School = Depends(require_school_perm_school("manage_notices")),
 ):
     n = db.query(SchoolNotice).filter(SchoolNotice.id == notice_id, SchoolNotice.school_id == current.id).first()
     if not n:

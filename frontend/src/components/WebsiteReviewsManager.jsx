@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, EyeOff, Loader2, Plus, Star, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
+import { SkeletonList } from './ui/Loading';
 
 const INP =
   'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-200 focus:border-brand-400';
@@ -113,7 +114,7 @@ export default function WebsiteReviewsManager() {
     }
   }
 
-  if (loading) return <div className="p-6 text-sm text-slate-500">Loading reviews...</div>;
+  if (loading) return <SkeletonList rows={4} className="p-2" />;
 
   const reviews = Array.isArray(data.reviews) ? data.reviews : [];
   const counts = data.counts || {};

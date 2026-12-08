@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
+import { Skeleton } from '../components/ui/Loading';
 
 const CHANNEL_ICONS = { email: Mail, whatsapp: MessageCircle, sms: MessageSquare };
 const EMPTY_FORM = { provider: '', is_enabled: false, config: {}, secret: {} };
@@ -501,8 +502,9 @@ export default function AdminAutomationPage() {
             </div>
 
             {loading && !activeChannel && (
-              <div className="flex items-center gap-2 text-sm text-slate-500">
-                <Loader2 className="w-4 h-4 animate-spin" /> Loading…
+              <div className="space-y-3">
+                <Skeleton className="h-36 w-full rounded-2xl" />
+                <Skeleton className="h-20 w-full rounded-2xl" />
               </div>
             )}
 

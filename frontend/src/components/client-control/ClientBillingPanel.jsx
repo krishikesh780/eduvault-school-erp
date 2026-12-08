@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CreditCard, Layers, Loader2, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../../api/client';
+import { SkeletonPanel } from '../ui/Loading';
 
 const ZERO_MEANS_NONE = new Set(['custom_domains']);
 
@@ -126,11 +127,7 @@ export default function ClientBillingPanel({ schoolId }) {
     );
   }
   if (busy && !data) {
-    return (
-      <div className="flex items-center gap-2 text-xs text-gray-500 py-8 justify-center">
-        <Loader2 className="w-4 h-4 animate-spin" /> Loading plan &amp; entitlements…
-      </div>
-    );
+    return <SkeletonPanel lines={5} />;
   }
 
   return (
@@ -251,7 +248,7 @@ export default function ClientBillingPanel({ schoolId }) {
       <div className="rounded-lg border border-orange-200/70 bg-white p-3">
         <div className="text-[10px] font-bold uppercase tracking-wide text-gray-500 mb-1">Effective entitlements</div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-1">
-          {Object.entries(limits).filter(([key]) => quotaByKey[key]).map(([key, value]) => (
+          {Object.entries(limits).filter(([key, value]) => quotaByKey[key] && !(key === 'theme_edits_per_month' && !limits.theme_editor)).map(([key, value]) => (
             <div key={key} className="flex items-center justify-between text-[11px] text-gray-600" title={quotaByKey[key]?.hint}>
               <span className="truncate">{quotaByKey[key]?.label || key}</span>
               <span className="font-semibold text-[#1D2B4F]">{limitText(key, value, quotaByKey[key])}</span>

@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 from typing import List, Optional
 
 from app.api.v1.features import module_enabled_for_school, plan_module_keys, require_feature
-from app.core.auth import get_current_school, require_school_codes_school, require_school_perm_school
+from app.core.auth import get_current_school, get_school_actor, require_school_codes_school, require_school_perm_school
 from app.core.config import get_settings
 from app.db.database import get_db
 from app.models.models import (
@@ -175,11 +175,30 @@ def _build_class_fee_analytics(students: list[Student], fees: list[FeePayment]) 
 # ── Dashboard Summary ────────────────────────────────────────────────────────
 @router.get("/dashboard/summary", dependencies=[Depends(require_feature("overview"))])
 def dashboard_summary(
-    school: School = Depends(get_current_school),
+    actor: dict = Depends(get_school_actor),
     db: Session = Depends(get_db),
 ):
     cfg = get_settings()
+    school: School = actor["school"]
     today_str = date.today().isoformat()
+
+    # Two independent gates:
+    #   module  — is this module enabled for the tenant at all?
+    #   access  — may THIS actor read it? (a Notice Board login must not see money)
+    is_owner = actor.get("kind") == "school"
+    granted = set(actor.get("perms") or ())
+
+    def may(*codes: str) -> bool:
+        return is_owner or any(c in granted for c in codes)
+
+    access = {
+        "students": may("students.read"),
+        "admissions": may("admissions.read"),
+        "attendance": may("attendance.read"),
+        "fees": may("fees.read", "fees.collect"),
+        "notices": may("notices.read", "notices.write"),
+        "inquiries": may("inquiries.read", "inquiries.write"),
+    }
 
     # Overview is dynamic: only enabled modules contribute data or KPIs.
     plan_keys = plan_module_keys(db, school)
@@ -187,13 +206,37 @@ def dashboard_summary(
     def on(key: str) -> bool:
         return module_enabled_for_school(db, school, key, plan_keys)
 
-    show_students = on("students")
-    show_admissions = on("admissions")
-    show_attendance = on("attendance")
-    show_fees = on("fees")
+    show_students = on("students") and access["students"]
+    show_admissions = on("admissions") and access["admissions"]
+    show_attendance = on("attendance") and access["attendance"]
+    show_fees = on("fees") and access["fees"]
     show_website = on("website")
-    show_notices = on("notices")
-    show_inquiries = on("inquiries")
+    show_notices = on("notices") and access["notices"]
+    show_inquiries = on("inquiries") and access["inquiries"]
+
+    # Every enabled registry module is reported, so a module the Super Admin adds
+    # later reaches the client dashboard without a frontend change. The registry
+    # flag stays module-only; the actor gate travels separately as `access`.
+    feature_flags: dict[str, bool] = {
+        "students": on("students"),
+        "admissions": on("admissions"),
+        "attendance": on("attendance"),
+        "fees": on("fees"),
+        "website": show_website,
+        "notices": on("notices"),
+        "inquiries": on("inquiries"),
+    }
+    module_labels: dict[str, str] = {}
+    try:
+        from app.models.models import FeatureModule
+
+        for m in db.query(FeatureModule).filter(FeatureModule.is_active.is_(True)).all():
+            enabled = module_enabled_for_school(db, school, m.module_key, plan_keys)
+            feature_flags.setdefault(m.module_key, enabled)
+            if enabled and m.module_key not in module_labels:
+                module_labels[m.module_key] = m.label or m.module_key
+    except Exception:  # noqa: BLE001 — registry is optional for the dashboard
+        pass
 
     students = (
         db.query(Student)
@@ -219,10 +262,10 @@ def dashboard_summary(
     ) if show_attendance else []
     present_today = sum(1 for r in today_att if r.status in ("present", "late"))
     marked_today = len(today_att)
+    # Honest: nothing marked today means "not marked yet", never the lifetime
+    # average dressed up as today's attendance.
     attendance_today_pct = (
-        round((present_today / marked_today) * 100)
-        if marked_today > 0
-        else (round(sum(s.attendance_pct for s in students) / len(students)) if (students and show_attendance) else 0)
+        round((present_today / marked_today) * 100) if marked_today > 0 else 0
     )
 
     fees = (
@@ -243,21 +286,36 @@ def dashboard_summary(
         for k, v in sorted(class_counts.items(), key=lambda x: _class_sort_key(x[0]))
     ]
 
-    notices = (
+    # Real counts across every notice (the card used to count a 4-row preview).
+    all_notices = (
         db.query(SchoolNotice)
         .filter(SchoolNotice.school_id == school.id)
         .order_by(SchoolNotice.created_at.desc())
-        .limit(4)
         .all()
     ) if show_notices else []
+    total_notices = len(all_notices)
+    public_notices = sum(1 for n in all_notices if n.is_public)
+    pinned_notices = sum(1 for n in all_notices if getattr(n, "is_pinned", False))
+    notices = all_notices[:4]
 
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first() if show_website else None
-    _prefix = ((getattr(school, "business_category", "") or "school").strip().lower().replace("_", "-").replace(" ", "-") or "school")
-    public_url = f"{cfg.PUBLIC_APP_URL.rstrip('/')}/{_prefix}/{site.slug}" if site and site.slug else ""
+    public_url = ""
+    if site and site.slug:
+        if site.custom_domain and site.domain_status == "verified_ssl":
+            public_url = f"https://{site.custom_domain}"
+        else:
+            try:
+                from app.api.v1.website import _hosting_base_url, _public_site_path
 
-    # Admission enquiries (Communication → Inquiries) — total + unread.
+                public_url = _hosting_base_url() + _public_site_path(school.business_category, site.slug)
+            except Exception:  # noqa: BLE001 — fall back to the configured app URL
+                _prefix = ((school.business_category or "school").strip().lower().replace("_", "-").replace(" ", "-") or "school")
+                public_url = f"{cfg.PUBLIC_APP_URL.rstrip('/')}/{_prefix}/{site.slug}"
+
+    # Admission enquiries (Communication → Inquiries) — total, unread, latest 5.
     total_inquiries = 0
     new_inquiries = 0
+    recent_inquiries: list[dict] = []
     if show_inquiries:
         try:
             from app.models.models import WebsiteInquiry
@@ -265,20 +323,27 @@ def dashboard_summary(
             q = db.query(WebsiteInquiry).filter(WebsiteInquiry.school_id == school.id)
             total_inquiries = q.count()
             new_inquiries = q.filter(WebsiteInquiry.status == "new").count()
+            for i in q.order_by(WebsiteInquiry.created_at.desc()).limit(5).all():
+                message = (getattr(i, "message", "") or "").strip()
+                recent_inquiries.append({
+                    "id": i.id,
+                    "name": getattr(i, "name", "") or "",
+                    "phone": getattr(i, "phone", "") or "",
+                    "email": getattr(i, "email", "") or "",
+                    "message": message[:140],
+                    "status": getattr(i, "status", "new") or "new",
+                    "created_at": i.created_at.isoformat() if i.created_at else None,
+                })
         except Exception:  # noqa: BLE001 — inbox is optional
             total_inquiries = 0
             new_inquiries = 0
+            recent_inquiries = []
 
     return {
-        "features": {
-            "students": show_students,
-            "admissions": show_admissions,
-            "attendance": show_attendance,
-            "fees": show_fees,
-            "website": show_website,
-            "notices": show_notices,
-            "inquiries": show_inquiries,
-        },
+        "category": (school.business_category or "school"),
+        "module_labels": module_labels,
+        "features": feature_flags,
+        "access": access,
         "school": {
             "id": school.id,
             "school_name": school.school_name,
@@ -288,18 +353,21 @@ def dashboard_summary(
             "affiliation_no": school.affiliation_no,
         },
         "kpis": {
-            "total_students": len(student_ids),
-            "total_admissions": len(admissions),
-            "pending_admissions": pending_admissions,
-            "attendance_today_pct": attendance_today_pct,
-            "present_today": present_today,
-            "marked_today": marked_today,
-            "total_fee_due": total_fee_due,
-            "total_fee_collected": total_fee_collected,
-            "total_fee_pending": total_fee_pending,
-            "fee_collection_pct": fee_collection_pct,
+            "total_students": len(student_ids) if access["students"] else 0,
+            "total_admissions": len(admissions) if access["admissions"] else 0,
+            "pending_admissions": pending_admissions if access["admissions"] else 0,
+            "attendance_today_pct": attendance_today_pct if access["attendance"] else 0,
+            "present_today": present_today if access["attendance"] else 0,
+            "marked_today": marked_today if access["attendance"] else 0,
+            "total_fee_due": total_fee_due if access["fees"] else 0,
+            "total_fee_collected": total_fee_collected if access["fees"] else 0,
+            "total_fee_pending": total_fee_pending if access["fees"] else 0,
+            "fee_collection_pct": fee_collection_pct if access["fees"] else 0,
             "new_inquiries": new_inquiries,
             "total_inquiries": total_inquiries,
+            "total_notices": total_notices,
+            "public_notices": public_notices,
+            "pinned_notices": pinned_notices,
         },
         "website": {
             "exists": bool(site),
@@ -311,8 +379,8 @@ def dashboard_summary(
             "domain_status": site.domain_status if site else "none",
             "public_url": public_url,
         },
-        "class_strength": class_strength,
-        "class_fee_summary": class_fee_summary,
+        "class_strength": class_strength if access["students"] else [],
+        "class_fee_summary": class_fee_summary if access["fees"] else [],
         "recent_admissions": [
             {
                 "id": a.id,
@@ -326,7 +394,7 @@ def dashboard_summary(
                 "created_at": a.created_at.isoformat() if a.created_at else None,
             }
             for a in admissions[:6]
-        ],
+        ] if access["admissions"] else [],
         "recent_notices": [
             {
                 "id": n.id,
@@ -337,6 +405,7 @@ def dashboard_summary(
             }
             for n in notices
         ],
+        "recent_inquiries": recent_inquiries,
     }
 
 

@@ -4,7 +4,6 @@ import {
   Clock,
   Filter,
   Inbox,
-  Loader2,
   MessageSquare,
   Phone,
   RefreshCw,
@@ -15,6 +14,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
+import { SkeletonList } from './ui/Loading';
 
 const CLASS_OPTIONS = [
   'Nursery', 'LKG', 'UKG',
@@ -220,9 +220,7 @@ export default function WebsiteInquiriesPanel() {
       {/* List */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         {loading ? (
-          <div className="p-10 flex items-center justify-center text-xs text-slate-500 gap-2">
-            <Loader2 className="w-4 h-4 animate-spin" /> Loading enquiries…
-          </div>
+          <SkeletonList rows={5} />
         ) : items.length === 0 ? (
           <div className="p-10 text-center">
             <Inbox className="w-8 h-8 text-slate-300 mx-auto" />

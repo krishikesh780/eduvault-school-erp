@@ -23,6 +23,7 @@ import {
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SkeletonPanel } from '../components/ui/Loading';
 
 const CHANNEL_META = {
   email: { label: 'Email', icon: Mail, dot: 'bg-sky-500', tone: 'text-sky-700 bg-sky-50 border-sky-200' },
@@ -399,9 +400,7 @@ export default function AutomationPage() {
       </div>
 
       {loading ? (
-        <div className="bg-white rounded-xl border border-slate-200 p-10 flex items-center justify-center gap-2 text-sm text-slate-500">
-          <Loader2 className="w-4 h-4 animate-spin" /> Loading…
-        </div>
+        <SkeletonPanel lines={5} className="rounded-xl" />
       ) : (
         <>
           {/* ── SEMI-AUTO ─────────────────────────────────────────────── */}

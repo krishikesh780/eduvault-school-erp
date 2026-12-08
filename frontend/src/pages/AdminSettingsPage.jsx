@@ -18,6 +18,7 @@ import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 import RolesEditor from '../components/admin/RolesEditor';
 import { useAuth } from '../context/AuthContext';
+import { SkeletonLine, SkeletonList } from '../components/ui/Loading';
 
 const PERM_LABELS = [
   { key: 'manage_schools', label: 'Clients & Schools' },
@@ -437,9 +438,7 @@ export default function AdminSettingsPage() {
               </div>
 
               {loading && team.length === 0 ? (
-                <div className="flex items-center gap-2 px-5 py-8 text-xs text-slate-500">
-                  <Loader2 className="w-4 h-4 animate-spin" /> Loading team…
-                </div>
+                <SkeletonList rows={4} />
               ) : team.length === 0 ? (
                 <div className="px-5 py-8 text-center text-xs text-gray-500">
                   No team members yet. Add a Manager, Editor or Support user above.
@@ -601,7 +600,11 @@ export default function AdminSettingsPage() {
                   <Database className="w-4 h-4 text-[#EE6330]" /> Database
                 </h2>
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  {dbInfo ? `${dbInfo.engine} · ${dbInfo.size_kb} KB` : 'Loading…'}
+                  {dbInfo ? (
+                    `${dbInfo.engine} · ${dbInfo.size_kb} KB`
+                  ) : (
+                    <SkeletonLine as="span" w="w-24" h="h-2.5" className="mt-1 inline-block align-middle" />
+                  )}
                 </p>
               </div>
               <button

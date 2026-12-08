@@ -3,6 +3,7 @@
 // school list, so every current and future business category works.
 import { programmeCategories, themeNavTargets } from './siteNav';
 import { siteCopy } from './siteCategoryCopy';
+import { getSitePages } from './sitePages';
 
 const FAMILY = {
   courses: 'programmes',
@@ -32,12 +33,12 @@ function navPlan(website) {
 }
 
 const TAB = {
-  home: (label) => ({ id: 'home', label: label || 'Home', icon: 'home' }),
-  about: (label, c) => ({ id: 'about', label: label || c.aboutLabel, icon: 'about' }),
-  programmes: (label, c) => ({ id: 'academics', label: label || c.services, icon: 'services' }),
-  admissions: (label, c) => ({ id: 'admissions', label: label || c.admissions, icon: 'admissions' }),
-  gallery: (label, c) => ({ id: 'gallery', label: label || c.gallery, icon: 'gallery' }),
-  faq: (label, c) => ({ id: 'faq', label: label || c.faqs, icon: 'faq' }),
+  home: (label) => ({ id: 'home', label: label || 'Home', icon: 'home', section: '' }),
+  about: (label, c) => ({ id: 'about', label: label || c.aboutLabel, icon: 'about', section: 'about' }),
+  programmes: (label, c) => ({ id: 'academics', label: label || c.services, icon: 'services', section: 'academics' }),
+  admissions: (label, c) => ({ id: 'admissions', label: label || c.admissions, icon: 'admissions', section: 'admissions' }),
+  gallery: (label, c) => ({ id: 'gallery', label: label || c.gallery, icon: 'gallery', section: 'gallery' }),
+  faq: (label, c) => ({ id: 'faq', label: label || c.faqs, icon: 'faq', section: 'faq' }),
 };
 
 export function editorTabs({ website, copy } = {}) {
@@ -72,7 +73,20 @@ export function editorTabs({ website, copy } = {}) {
   if (has('faq')) push(TAB.faq('', c));
 
   push({ id: 'images', label: c.edu ? 'Theme Images' : 'Images & Banners', icon: 'images' });
-  push({ id: 'contact', label: c.contactTitle, icon: 'contact' });
+  push({ id: 'contact', label: c.contactTitle, icon: 'contact', section: 'contact' });
+  // Notices have their own page on school sites and must be editable there too.
+  if (c.edu || (Array.isArray(website?.notices) && website.notices.length)) {
+    push({ id: 'notices', label: 'Notices', icon: 'notices', section: 'notices' });
+  }
+  // One tab per client-added page, so a custom page is not editor-blind.
+  getSitePages(website?.theme_controls).forEach((page) => {
+    push({
+      id: `page:${page.id}`,
+      label: page.label || page.slug,
+      icon: 'page',
+      section: page.slug,
+    });
+  });
   push({ id: 'nav', label: 'Navbar & Texts', icon: 'nav' });
   return tabs;
 }

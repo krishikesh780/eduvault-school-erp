@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Loader2, Save, Users, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
+import { SkeletonTable } from '../components/ui/Loading';
 
 const STATUS_OPTIONS = [
   { id: 'present', label: 'P', color: 'bg-emerald-600 text-white border-emerald-600' },
@@ -170,9 +171,7 @@ export default function AttendancePage() {
           <div className="col-span-3 text-right">Status</div>
         </div>
         {loading ? (
-          <div className="p-10 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
-            <Loader2 className="w-4 h-4 animate-spin" /> Loading students…
-          </div>
+          <SkeletonTable rows={6} cols={5} className="rounded-none border-0 shadow-none" />
         ) : rows.length === 0 ? (
           <div className="p-10 text-center text-xs text-slate-500">
             <Users className="w-6 h-6 mx-auto text-slate-300 mb-2" />

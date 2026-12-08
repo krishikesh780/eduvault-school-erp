@@ -17,6 +17,11 @@ import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useBrandName } from '../lib/brandName';
+import { dashboardCopy, pluralCount } from '../lib/dashboardCopy';
+import { noticeTypes } from '../lib/noticeCopy';
+import { fetchMyFeatures, readCachedFeatures } from '../lib/featureAccess';
+import { PageSkeleton } from '../components/ui/Loading';
+import FreePlanCard from '../components/FreePlanCard';
 
 const STATUS_BADGE = {
   new: 'bg-blue-50 text-blue-700 border-blue-200',
@@ -29,6 +34,80 @@ const STATUS_BADGE = {
 
 function inr(n) {
   return `₹${Number(n || 0).toLocaleString('en-IN')}`;
+}
+
+// Status chips shared by the admissions board and the enquiries board.
+const INQUIRY_BADGE = {
+  new: 'bg-sky-50 text-sky-700 border-sky-200',
+  contacted: 'bg-amber-50 text-amber-800 border-amber-200',
+  converted: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  closed: 'bg-slate-100 text-slate-700 border-slate-200',
+};
+
+// First-run checklist: the three things that make a dashboard useful. Status is
+// live (website published? a notice exists? an enquiry arrived?), so the block
+// teaches the next step instead of showing an empty grid.
+function OnboardingChecklist({ copy, website, kpis, access, on }) {
+  const rows = [
+    {
+      key: 'website',
+      label: 'Publish your website',
+      done: Boolean(website?.is_published),
+      to: '/website-setup',
+      cta: website?.is_published ? 'Open builder' : 'Set up website',
+      visible: on('website'),
+    },
+    {
+      key: 'notices',
+      label: copy.edu ? 'Publish a notice' : 'Post an update',
+      done: (kpis.total_notices ?? 0) > 0,
+      to: '/notices',
+      cta: (kpis.total_notices ?? 0) > 0 ? 'Manage updates' : 'Write first post',
+      visible: on('notices') && access.notices,
+    },
+    {
+      key: 'inquiries',
+      label: 'Start collecting enquiries',
+      done: (kpis.total_inquiries ?? 0) > 0,
+      to: '/inquiries',
+      cta: (kpis.total_inquiries ?? 0) > 0 ? 'Open inbox' : 'View enquiry form',
+      visible: on('inquiries') && access.inquiries,
+    },
+  ].filter((r) => r.visible);
+
+  if (!rows.length) return null;
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-5">
+      <p className="text-sm font-bold text-slate-900">{copy.getStarted}</p>
+      <p className="mt-0.5 text-xs text-slate-500">
+        Three steps turn this page into a live overview of your {copy.entity.toLowerCase()}.
+      </p>
+      <div className="mt-3 grid gap-2">
+        {rows.map((r) => (
+          <div
+            key={r.key}
+            className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold ${
+                  r.done ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400'
+                }`}
+              >
+                {r.done ? '✓' : '•'}
+              </span>
+              <span className={`text-xs font-semibold truncate ${r.done ? 'text-slate-500' : 'text-slate-800'}`}>
+                {r.label}
+              </span>
+            </div>
+            <Link to={r.to} className="shrink-0 text-xs font-semibold text-brand-700 hover:underline">
+              {r.cta} →
+            </Link>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function KpiCard({ to, label, icon: Icon, iconCls, value, valueCls, sub, hoverCls }) {
@@ -52,111 +131,192 @@ export default function DashboardPage() {
   const brandName = useBrandName();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [modules, setModules] = useState(() => readCachedFeatures(school?.id));
 
   useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setFailed(false);
     apiFetch('/dashboard/summary')
-      .then(setData)
-      .catch(() => toast.error('Could not load dashboard summary'))
-      .finally(() => setLoading(false));
-  }, []);
+      .then((res) => {
+        if (alive) setData(res);
+      })
+      .catch(() => {
+        // A disabled overview module answers 403 — say so instead of spinning.
+        if (alive) setFailed(true);
+        toast.error('Could not load dashboard summary');
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [school?.id]);
 
-  if (loading || !data) {
-    return <div className="p-8 text-sm text-slate-500">Loading...</div>;
+  // Registry labels so a Super Admin rename wins over the category wording.
+  useEffect(() => {
+    if (!school?.id) return undefined;
+    let alive = true;
+    fetchMyFeatures(false, school.id).then((mods) => {
+      if (alive && mods) setModules(mods);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [school?.id]);
+
+  if (loading) {
+    return <PageSkeleton variant="dashboard" />;
   }
 
-  const { kpis = {}, website, class_fee_summary = [], recent_admissions = [], recent_notices = [] } = data;
-  const features = data.features || {};
-  const on = (key) => (features[key] === undefined ? true : Boolean(features[key]));
-  const isAdmin = school?.role === 'super_admin';
+  if (failed || !data) {
+    return (
+      <div className="p-8">
+        <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center">
+          <Globe className="w-8 h-8 text-slate-300 mx-auto" />
+          <p className="mt-2 text-sm font-semibold text-slate-700">Overview is not available</p>
+          <p className="mt-1 text-xs text-slate-500">
+            This module is turned off for your {brandName} account, or the page could not load.
+          </p>
+          <Link to="/website-setup" className="mt-4 inline-block text-xs font-semibold text-brand-700 hover:underline">
+            Open My Website →
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
-  // Every card/section below is derived from the modules this tenant actually has.
+  const {
+    kpis = {},
+    website,
+    class_fee_summary = [],
+    class_strength = [],
+    recent_admissions = [],
+    recent_notices = [],
+    recent_inquiries = [],
+  } = data;
+  const features = data.features || {};
+  const isAdmin = school?.role === 'super_admin';
+  // Server truth: a module can be ON for the tenant while this actor still may
+  // not read it (a Notice Board login must not see fees). Default to hidden.
+  const access = data.access || {};
+  const on = (key) => (features[key] === undefined ? false : Boolean(features[key]));
+  const may = (key) => (access[key] === undefined ? isAdmin : Boolean(access[key]));
+
+  const category =
+    data.category || school?.business_category || school?.category || 'school';
+  const customLabels = {};
+  (modules || []).forEach((m) => {
+    // Only a Super Admin rename overrides the category wording — the summary's
+    // module_labels are registry defaults, and merging them all would flatten
+    // "Offers Live" back to a generic "Notice Board".
+    if (m?.label_custom && m.label) customLabels[m.module_key] = m.label;
+  });
+  const copy = dashboardCopy(category, customLabels);
+  const dc = copy.cards;
+  // Only chip a notice type that belongs to this vertical; a school word such as
+  // "Exam" on a gym would be noise, so it is dropped rather than mistranslated.
+  const noticeTypeSet = new Set(
+    (noticeTypes(category) || []).map((t) => String(t).toLowerCase()),
+  );
+
+  // Every card/section below is derived from the modules this tenant has AND
+  // what this actor may read.
   const cards = [];
-  if (on('students')) {
+  if (on('students') && may('students')) {
     cards.push({
       key: 'students',
       to: '/students',
-      label: 'Enrolled Students',
+      label: dc.students.label,
       icon: Users,
       iconCls: 'text-brand-600',
       value: kpis.total_students ?? 0,
-      sub: `${class_fee_summary.length || 0} active classes`,
+      // Groups come from the directory itself; the fee board is hidden from
+      // non-finance staff, so it cannot be the source of the group count.
+      sub: dc.students.sub(class_strength.length || class_fee_summary.length),
     });
   }
-  if (on('admissions')) {
+  if (on('admissions') && may('admissions')) {
     cards.push({
       key: 'admissions',
       to: '/admissions',
-      label: 'Admissions',
+      label: dc.admissions.label,
       icon: ClipboardList,
       iconCls: 'text-amber-600',
       value: kpis.total_admissions ?? 0,
-      sub: `${kpis.pending_admissions ?? 0} active · Online & offline desk`,
+      sub: dc.admissions.sub(kpis.pending_admissions),
     });
   }
-  if (on('attendance')) {
+  if (on('attendance') && may('attendance')) {
+    const marked = kpis.marked_today ?? 0;
     cards.push({
       key: 'attendance',
       to: '/attendance',
-      label: 'Attendance Today',
+      label: dc.attendance.label,
       icon: CheckSquare,
       iconCls: 'text-indigo-600',
-      value: `${kpis.attendance_today_pct ?? 0}%`,
-      sub: `${kpis.present_today ?? 0} present of ${kpis.marked_today ?? 0} marked`,
+      value: marked > 0 ? `${kpis.attendance_today_pct ?? 0}%` : '—',
+      sub: dc.attendance.sub(kpis.present_today, marked),
     });
   }
-  if (on('fees')) {
+  if (on('fees') && may('fees')) {
     cards.push({
       key: 'fees',
       to: '/fees',
-      label: 'Fees Collected',
+      label: dc.fees.label,
       icon: IndianRupee,
       iconCls: 'text-emerald-600',
       value: inr(kpis.total_fee_collected),
       valueCls: 'text-emerald-700',
-      sub: `${kpis.fee_collection_pct ?? 0}% of ${inr(kpis.total_fee_due)} billed`,
+      sub: dc.fees.sub(kpis.fee_collection_pct, inr(kpis.total_fee_due)),
       hoverCls: 'hover:border-emerald-300',
     });
     cards.push({
       key: 'dues',
       to: '/fees?status=pending',
-      label: 'Pending Dues',
+      label: dc.dues.label,
       icon: AlertCircle,
       iconCls: 'text-rose-600',
       value: inr(kpis.total_fee_pending),
       valueCls: 'text-rose-600',
-      sub: 'Track class-wise dues →',
+      sub: dc.dues.sub(),
       hoverCls: 'hover:border-rose-300',
     });
   }
-  if (on('inquiries')) {
+  if (on('inquiries') && may('inquiries')) {
     cards.push({
       key: 'inquiries',
       to: '/inquiries',
-      label: 'Website Inquiries',
+      label: dc.inquiries.label,
       icon: Inbox,
       iconCls: 'text-sky-600',
       value: kpis.total_inquiries ?? 0,
-      sub: `${kpis.new_inquiries ?? 0} new awaiting follow-up`,
+      sub: dc.inquiries.sub(kpis.new_inquiries),
       hoverCls: 'hover:border-sky-300',
     });
   }
-  if (on('notices')) {
+  if (on('notices') && may('notices')) {
     cards.push({
       key: 'notices',
       to: '/notices',
-      label: 'Notices Live',
+      label: dc.notices.label,
       icon: Megaphone,
       iconCls: 'text-purple-600',
-      value: recent_notices.filter((n) => n.is_public).length,
-      sub: 'Published on your website',
+      // Real public-notice count, not the length of a 4-row preview.
+      value: kpis.public_notices ?? 0,
+      sub: dc.notices.sub(kpis.total_notices ?? 0),
       hoverCls: 'hover:border-purple-300',
     });
   }
 
-  const showFeeSection = on('fees') && class_fee_summary.length > 0;
-  const showAdmissionSection = on('admissions') && recent_admissions.length > 0;
-  const showNoticeSection = on('notices') && recent_notices.length > 0;
-  const hasBoard = showFeeSection || showAdmissionSection || showNoticeSection;
+  const showFeeSection = on('fees') && may('fees') && class_fee_summary.length > 0;
+  const showAdmissionSection = on('admissions') && may('admissions') && recent_admissions.length > 0;
+  const showInquirySection = on('inquiries') && may('inquiries') && recent_inquiries.length > 0;
+  const showNoticeSection = on('notices') && may('notices') && recent_notices.length > 0;
+  const hasSideBoard = showAdmissionSection || showInquirySection || showNoticeSection;
+  const hasBoard = showFeeSection || hasSideBoard;
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
@@ -167,7 +327,8 @@ export default function DashboardPage() {
             {school?.school_name}
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Session {sessionRange()}{school?.city ? ` · ${school.city}` : ''}
+            {copy.edu ? `${copy.session} ${sessionRange()}` : (copy.label || copy.entity)}
+            {school?.city ? ` · ${school.city}` : ''}
           </p>
         </div>
 
@@ -177,7 +338,7 @@ export default function DashboardPage() {
               to="/website-setup"
               className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
-              Website Settings
+              My Website
             </Link>
           )}
           {website?.is_published && website?.public_url ? (
@@ -204,71 +365,53 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {/* Proof that the Free tier was activated automatically at signup. */}
+      {!isAdmin && (school?.plan_code || '').toLowerCase() === 'free' && <FreePlanCard />}
+
       {/* Dynamic KPI cards — only enabled modules render */}
       {cards.length > 0 && (
         <div
           data-tour="overview-kpis"
           className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
         >
-          {cards.map((c) => (
-            <KpiCard key={c.key} {...c} />
+          {cards.map(({ key, ...card }) => (
+            <KpiCard key={key} {...card} />
           ))}
         </div>
       )}
 
-      {cards.length === 0 && (
+      {cards.length === 0 && !(on('website') || on('notices') || on('inquiries')) && (
         <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center">
           <Globe className="w-8 h-8 text-slate-300 mx-auto" />
-          <p className="mt-2 text-sm font-semibold text-slate-700">No modules enabled yet</p>
+          <p className="mt-2 text-sm font-semibold text-slate-700">{copy.empty.title}</p>
           <p className="mt-1 text-xs text-slate-500">
-            Your {brandName} administrator will enable the modules for your campus shortly.
+            Your {brandName} administrator will enable the modules for your{' '}
+            {copy.entity.toLowerCase()} shortly.
           </p>
         </div>
       )}
 
-      {/* Modules just enabled but with no data yet — guide the first action */}
-      {cards.length > 0 && !hasBoard && (
-        <div className="bg-white rounded-2xl border border-slate-200 p-6">
-          <p className="text-sm font-semibold text-slate-800">Get started</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {on('admissions') && (
-              <Link to="/admissions" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                Add first admission →
-              </Link>
-            )}
-            {on('fees') && (
-              <Link to="/fees" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                Configure fee heads →
-              </Link>
-            )}
-            {on('students') && (
-              <Link to="/students" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                Enroll students →
-              </Link>
-            )}
-            {on('notices') && (
-              <Link to="/notices" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                Publish a notice →
-              </Link>
-            )}
-            {on('website') && (
-              <Link to="/website-setup" className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                Set up your website →
-              </Link>
-            )}
-          </div>
-        </div>
+      {/* First-run: modules may be on (website + notices + enquiries) while the
+          KPI grid is empty for this actor — show the next useful step instead. */}
+      {!hasBoard && (
+        <OnboardingChecklist
+          copy={copy}
+          website={website}
+          kpis={kpis}
+          access={access}
+          on={on}
+        />
       )}
 
       {/* Main boards — each section appears only when its module is enabled */}
       {hasBoard && (
-        <div className={`grid grid-cols-1 gap-6 ${showFeeSection && (showAdmissionSection || showNoticeSection) ? 'lg:grid-cols-12' : ''}`}>
+        <div className={`grid grid-cols-1 gap-6 ${showFeeSection && hasSideBoard ? 'lg:grid-cols-12' : ''}`}>
           {showFeeSection && (
-            <div className={`${showAdmissionSection || showNoticeSection ? 'lg:col-span-7' : ''} bg-white rounded-2xl border border-slate-200 overflow-hidden`}>
+            <div className={`${hasSideBoard ? 'lg:col-span-7' : ''} bg-white rounded-2xl border border-slate-200 overflow-hidden`}>
               <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900">Class-Wise Fee Collection</h2>
-                  <p className="text-[11px] text-slate-500">Paid vs Pending breakdown across classes</p>
+                  <h2 className="text-sm font-bold text-slate-900">{copy.sections.fees}</h2>
+                  <p className="text-[11px] text-slate-500">{copy.sections.feesHint}</p>
                 </div>
                 <Link to="/fees" className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline">
                   Full Ledger <ArrowRight className="w-3.5 h-3.5" />
@@ -284,7 +427,7 @@ export default function DashboardPage() {
                     <div className="flex items-center justify-between gap-3 text-xs">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-slate-900">{c.class_name}</span>
-                        <span className="text-[11px] text-slate-500">({c.student_count} students)</span>
+                        <span className="text-[11px] text-slate-500">({pluralCount(c.student_count, copy.audiencePlural)})</span>
                       </div>
                       <div className="flex items-center gap-3">
                         <span className="font-semibold text-emerald-700">Paid {inr(c.total_collected)}</span>
@@ -306,12 +449,12 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {(showAdmissionSection || showNoticeSection) && (
+          {hasSideBoard && (
             <div className={`${showFeeSection ? 'lg:col-span-5' : ''} space-y-6`}>
               {showAdmissionSection && (
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                   <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-                    <h2 className="text-sm font-bold text-slate-900">Recent Admissions</h2>
+                    <h2 className="text-sm font-bold text-slate-900">{copy.sections.admissions}</h2>
                     <Link to="/admissions" className="text-xs font-semibold text-brand-700 hover:underline">
                       View All
                     </Link>
@@ -338,10 +481,50 @@ export default function DashboardPage() {
                 </div>
               )}
 
+              {showInquirySection && (
+                <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">{copy.sections.inquiries}</h2>
+                      <p className="text-[11px] text-slate-500">{copy.sections.inquiriesHint}</p>
+                    </div>
+                    <Link to="/inquiries" className="text-xs font-semibold text-brand-700 hover:underline">
+                      Open inbox
+                    </Link>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {recent_inquiries.slice(0, 5).map((q) => (
+                      <Link
+                        key={q.id}
+                        to="/inquiries"
+                        className="px-5 py-3 flex items-start justify-between gap-3 hover:bg-slate-50/70 transition"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 truncate">
+                            {q.name || 'Website enquiry'}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {q.phone || q.email}
+                            {q.message ? ` · ${q.message}` : ''}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                            INQUIRY_BADGE[q.status] || 'bg-slate-100 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {String(q.status || 'new').replace('_', ' ')}
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {showNoticeSection && (
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                   <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-                    <h2 className="text-sm font-bold text-slate-900">Latest Notices</h2>
+                    <h2 className="text-sm font-bold text-slate-900">{copy.sections.notices}</h2>
                     <Link to="/notices" className="text-xs font-semibold text-brand-700 hover:underline">
                       Manage
                     </Link>
@@ -350,9 +533,11 @@ export default function DashboardPage() {
                     {recent_notices.slice(0, 4).map((n) => (
                       <div key={n.id} className="px-5 py-3 flex items-center justify-between gap-3">
                         <p className="text-xs font-semibold text-slate-800 truncate">{n.title}</p>
-                        <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                          {n.category}
-                        </span>
+                        {noticeTypeSet.has(String(n.category || '').toLowerCase()) && (
+                          <span className="shrink-0 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {n.category}
+                          </span>
+                        )}
                       </div>
                     ))}
                   </div>

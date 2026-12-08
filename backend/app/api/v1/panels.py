@@ -24,9 +24,11 @@ router = APIRouter(tags=["admin-panels"])
 # platform's own site, then money, then the design/build tools, then ops.
 PANEL_SEED: List[Dict[str, Any]] = [
     {"key": "clients", "label": "Clients & Schools", "path": "/admin/clients", "icon": "Building2", "permission": "manage_schools", "sort_order": 10},
+    {"key": "website_requests", "label": "Website Requests", "path": "/admin/website-requests", "icon": "Inbox", "permission": "manage_schools", "sort_order": 22},
     {"key": "my_website", "label": "Platform Website", "path": "/admin/saas-website", "icon": "Monitor", "permission": "manage_saas_website", "sort_order": 20},
     {"key": "billing", "label": "Billing & Subscriptions", "path": "/admin/billing", "icon": "ReceiptIndianRupee", "permission": "manage_billing", "sort_order": 25},
     {"key": "themes", "label": "Themes & Templates", "path": "/admin/themes", "icon": "Palette", "permission": "manage_themes", "sort_order": 30},
+    {"key": "plugins", "label": "Plugins & Modules", "path": "/admin/plugins", "icon": "Blocks", "permission": "manage_schools", "sort_order": 32},
     {"key": "ai_studio", "label": "AI Studio", "path": "/admin/ai-studio", "icon": "Sparkles", "permission": "manage_ai_studio", "sort_order": 40},
     {"key": "automation", "label": "Automation & Emails", "path": "/admin/automation", "icon": "Workflow", "permission": "manage_automation", "sort_order": 50},
     {"key": "security", "label": "Security & Audit", "path": "/admin/security", "icon": "ShieldCheck", "permission": "manage_security", "sort_order": 60},

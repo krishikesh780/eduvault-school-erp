@@ -67,6 +67,12 @@ CATEGORIES: List[Dict[str, str]] = [
         "blurb": "Tax preparers, CPAs and bookkeepers with filings, pricing and secure intake.",
     },
     {
+        "key": "it_consultancy",
+        "label": "IT & Consultancy",
+        "short": "IT / Consultancy",
+        "blurb": "Software, cloud and management consultancies with services, case studies and discovery calls.",
+    },
+    {
         "key": "gym",
         "label": "Gym & Fitness",
         "short": "Gym / Fitness Studio",
@@ -78,11 +84,74 @@ CATEGORIES: List[Dict[str, str]] = [
         "short": "Hospital / Clinic",
         "blurb": "Hospitals, clinics and polyclinics with departments, doctors and appointments.",
     },
+    {
+        "key": "local",
+        "label": "Local & Professional",
+        "short": "Local Business",
+        "blurb": "Restaurants, salons, retail, law firms, travel, home services and every other local business.",
+    },
 ]
 
 CATEGORY_KEYS = tuple(c["key"] for c in CATEGORIES)
 
 CATEGORY_BY_KEY: Dict[str, Dict[str, str]] = {c["key"]: c for c in CATEGORIES}
+
+# Family grouping so an education client is not shown Real Estate and Pharmacy as
+# if they were peers. The picker renders the detected family first, then collapses
+# the rest — the catalogue itself still lists every industry.
+CATEGORY_GROUP: Dict[str, str] = {
+    # Education first: this product's home market, and the three verticals a
+    # school/coaching client would actually switch between.
+    "school": "Education",
+    "coaching": "Education",
+    "university": "Education",
+    # Adjacent-care verticals share a family so a pharmacy is suggested a lab or
+    # a clinic — never a digital marketing agency.
+    "pharmacy": "Health & care",
+    "pathology": "Health & care",
+    "hospital": "Health & care",
+    "digital_marketing": "Business & finance",
+    "tax": "Business & finance",
+    "it_consultancy": "Business & finance",
+    "real_estate": "Business & finance",
+    "gym": "Local & lifestyle",
+    "local": "Local & lifestyle",
+}
+DEFAULT_CATEGORY_GROUP = "Business & services"
+
+
+def category_group(key: str) -> str:
+    return CATEGORY_GROUP.get((key or "").strip().lower(), DEFAULT_CATEGORY_GROUP)
+
+
+def category_choices_grouped(db: Any = None, detected: str = "") -> List[Dict[str, Any]]:
+    """Categories ordered detected → same family → rest, each tagged for the UI.
+
+    Order is the only signal the picker needs: the client sees their own industry
+    first without the server inventing a shortlist or hiding the catalogue.
+    """
+    det = (detected or "").strip().lower()
+    det_group = category_group(det) if det else ""
+    rows: List[Dict[str, Any]] = []
+    for index, cat in enumerate(CATEGORIES):
+        key = cat["key"]
+        group = category_group(key)
+        rows.append(
+            {
+                **cat,
+                "group": group,
+                "suggested": bool(det) and (key == det or group == det_group),
+                "detected": key == det,
+                "index": index,
+            }
+        )
+    rows.sort(
+        key=lambda r: (
+            0 if r["detected"] else 1 if (det and r["group"] == det_group) else 2,
+            r["index"],
+        )
+    )
+    return rows
 
 
 def category_label(key: str) -> str:
@@ -378,8 +447,7 @@ CATEGORY_COPY: Dict[str, Dict[str, Any]] = {
         "sections_titles": {"programmes": "Programmes", "gallery": "Inside the Gym", "faq": "Membership Questions"},
     },
     "hospital": {
-        "brand": "Aarogya Multispeciality Hospital",
-        "tagline": "Expert care, close to home",
+        "brand": "Aarogya Multispeciality Hospital",        "tagline": "Expert care, close to home",
         "hero_title": "Specialist doctors, 24×7 emergency, one campus",
         "hero_subtitle": "Cardiology, orthopaedics, paediatrics and diagnostics under one roof, with cashless insurance, digital reports and same-day appointments.",
         "primary_cta": "Book an Appointment",
@@ -408,6 +476,68 @@ CATEGORY_COPY: Dict[str, Dict[str, Any]] = {
         "footer_note": "NABH accredited · 24×7 emergency: +91 90000 80008",
         "sections_titles": {"programmes": "Departments & Services", "gallery": "Our Hospital", "faq": "Patient Questions"},
     },
+    "local": {
+        "brand": "Mangal Bazaar & Co.",
+        "tagline": "The neighbourhood business you can rely on",
+        "hero_title": "Local expertise, done properly the first time",
+        "hero_subtitle": "A family-run business serving the neighbourhood for over a decade, with upfront pricing, trained staff and a promise to fix anything that falls short.",
+        "primary_cta": "Book a Visit",
+        "secondary_cta": "Call Us Now",
+        "nav": _nav("Home", "About", "Services", "Gallery", "Reviews", "Contact"),
+        "about_title": "Built on repeat customers, not one-time sales",
+        "about": "We have served our locality for over a decade, and most of our work comes from people who were referred by a neighbour. Every job is quoted before it starts, every member of the team is trained in-house, and the person who takes your booking is the one who stays answerable for it.",
+        "stats": [
+            {"value": "12", "label": "Years in business"},
+            {"value": "4,000+", "label": "Happy customers"},
+            {"value": "4.8/5", "label": "Average rating"},
+        ],
+        "programmes": [
+            {"title": "Walk-in Service", "description": "Visit the shop during working hours; most requests are handled the same day.", "meta": "Mon – Sat"},
+            {"title": "Home Visit", "description": "Our team reaches your address at the slot you pick, with the materials included.", "meta": "By appointment"},
+            {"title": "Custom Package", "description": "Tell us the scope and budget — you get a written quote before any work begins.", "meta": "On request"},
+            {"title": "After-sales Support", "description": "Anything we supply or fix is covered by a service guarantee and a phone line.", "meta": "Included"},
+        ],
+        "highlights": ["Upfront pricing", "Trained in-house team", "Same-day slots", "Service guarantee"],
+        "faqs": [
+            {"question": "Do I need an appointment?", "answer": "Walk-ins are welcome during business hours. For a home visit or a larger job, message us and we will confirm a slot."},
+            {"question": "How is pricing decided?", "answer": "You get a written quote before any work starts, based on the scope you describe. There are no hidden charges later."},
+            {"question": "Which areas do you cover?", "answer": "We cover the surrounding neighbourhood and nearby localities. Share your area on call and we will confirm the same day."},
+        ],
+        "contact": {"phone": "+91 90000 12012", "email": "hello@mangalbazaar.in", "address": "Main Market Road, Indore, Madhya Pradesh"},
+        "footer_note": "Walk in or book a home visit · Same-day slots available.",
+        "sections_titles": {"programmes": "What We Offer", "gallery": "Our Work", "faq": "Common Questions"},
+    },
+    "it_consultancy": {
+        "brand": "Northstar Technology Consulting",
+        "tagline": "Systems that scale, advice you can ship",
+        "hero_title": "Software and cloud delivery without the guesswork",
+        "hero_subtitle": "Custom applications, cloud migration and fractional CTO advisory for growing businesses — fixed scopes, senior engineers and weekly demos.",
+        "primary_cta": "Book a Discovery Call",
+        "secondary_cta": "See Case Studies",
+        "nav": _nav("Home", "Services", "Work", "Process", "Pricing", "Contact"),
+        "about_title": "Senior engineers, written scope, weekly demos",
+        "about": "Northstar builds web platforms, data pipelines and cloud infrastructure for teams of 10 to 500. Every engagement starts with a written scope and a two-week discovery, then ships in weekly increments you can actually review.",
+        "stats": [
+            {"value": "140+", "label": "Products shipped"},
+            {"value": "9 yrs", "label": "Average team experience"},
+            {"value": "6 wks", "label": "Average time to launch"},
+        ],
+        "programmes": [
+            {"title": "Custom Software & Web Apps", "description": "React, Node and Python products built around your workflow, with tests and CI from day one.", "meta": "Sprint-based"},
+            {"title": "Cloud & DevOps Migration", "description": "AWS or GCP migration, infrastructure as code, observability and cost reduction.", "meta": "4–8 weeks"},
+            {"title": "Data & AI Engineering", "description": "Pipelines, warehouses and applied AI features shipped to production, not slide decks.", "meta": "Retainer"},
+            {"title": "Fractional CTO & Advisory", "description": "Architecture reviews, hiring support and roadmap ownership for founders.", "meta": "Monthly"},
+        ],
+        "highlights": ["Fixed-scope proposals", "Senior-only engineers", "Weekly demos", "Full handover documentation"],
+        "faqs": [
+            {"question": "How does an engagement start?", "answer": "A 30-minute discovery call, then a written scope with milestones, team and price. Nothing is billed before you approve it."},
+            {"question": "Do you take over an existing codebase?", "answer": "Yes. We begin with a two-week audit covering architecture, security and delivery risk, then agree a stabilisation plan."},
+            {"question": "Who owns the code and cloud accounts?", "answer": "You do. Repositories, cloud accounts and documentation are transferred to your organisation at handover."},
+        ],
+        "contact": {"phone": "+91 90000 13013", "email": "hello@northstarconsulting.io", "address": "HSR Layout, Bengaluru, Karnataka · Remote across India & US"},
+        "footer_note": "Discovery call · Written scope · Weekly demos.",
+        "sections_titles": {"programmes": "Services", "gallery": "Selected Work", "faq": "Working With Us"},
+    },
 }
 
 ADMISSION_CTA = {
@@ -419,8 +549,10 @@ ADMISSION_CTA = {
     "pharmacy": "Upload your prescription",
     "pathology": "Book a test or home collection",
     "tax": "Book a free tax review",
+    "it_consultancy": "Book a discovery call",
     "gym": "Claim a free trial session",
     "hospital": "Book an appointment",
+    "local": "Book a visit or call us",
 }
 
 for _key, _copy in CATEGORY_COPY.items():
@@ -481,6 +613,12 @@ LEADER_COPY: Dict[str, Dict[str, str]] = {
         "experience": "15 years in tax & accounting",
         "message": "Tax filing is a relationship, not a transaction. We answer the phone in July, not just in April, and every return is reviewed by a credentialed CPA.",
     },
+    "it_consultancy": {
+        "name": "Arun Prakash",
+        "designation": "Managing Partner",
+        "experience": "18 years in software delivery & cloud",
+        "message": "Most technology projects fail on scope, not on talent. We write the scope down, ship something you can click every week, and hand over the keys at the end.",
+    },
     "gym": {
         "name": "Karan Malhotra",
         "designation": "Head Coach",
@@ -492,6 +630,12 @@ LEADER_COPY: Dict[str, Dict[str, str]] = {
         "designation": "Medical Director",
         "experience": "20 years in clinical practice",
         "message": "Emergency care should never wait for paperwork. Our consultants, diagnostics and ICU sit on one campus so patients get clarity and a treatment plan the same day.",
+    },
+    "local": {
+        "name": "Sunil Deshpande",
+        "designation": "Founder",
+        "experience": "12 years running the business",
+        "message": "We are not trying to be the biggest business in the city — just the one your neighbour recommends. That means honest quotes, work we would accept in our own home, and a phone that stays reachable after the job is done.",
     },
 }
 
@@ -536,6 +680,11 @@ REVIEW_COPY: Dict[str, List[Dict[str, Any]]] = {
         {"name": "Daniel Osei", "role": "Founder · LLC", "rating": 5, "quote": "Quarterly estimates and bookkeeping are handled together, so year-end stopped being a scramble."},
         {"name": "Priya Nambiar", "role": "NRI client", "rating": 4, "quote": "They managed DTAA relief on my NRI capital gains without me having to explain it twice."},
     ],
+    "it_consultancy": [
+        {"name": "Nikhil Rao", "role": "CTO · Fintech startup", "rating": 5, "quote": "They took over a half-built platform and shipped it in six weeks. The weekly demo habit alone changed how our team works."},
+        {"name": "Shalini Menon", "role": "COO · Logistics", "rating": 5, "quote": "The cloud migration cut our bill by 38% and nothing went down. Every step was documented before we asked."},
+        {"name": "Farhan Qureshi", "role": "Founder · SaaS", "rating": 4, "quote": "Fractional CTO advice was blunt and useful — they told us what not to build, which saved a quarter."},
+    ],
     "gym": [
         {"name": "Yash Khanna", "role": "Member · 9 months", "rating": 5, "quote": "My coach adjusted my programme every three weeks and my deadlift went from 60 to 120 kg safely."},
         {"name": "Divya Menon", "role": "Member · Fat-loss programme", "rating": 5, "quote": "InBody scans and honest nutrition guidance — no crash diets, and the results have stuck."},
@@ -545,6 +694,11 @@ REVIEW_COPY: Dict[str, List[Dict[str, Any]]] = {
         {"name": "Meenakshi Tata", "role": "Cardiology patient", "rating": 5, "quote": "Diagnostics, the cardiologist and the ICU were all under one roof, so my mother's plan was decided the same day."},
         {"name": "Imran Shaikh", "role": "Emergency patient", "rating": 5, "quote": "We reached at 2 AM and were triaged immediately. The ambulance team was calm and quick."},
         {"name": "Sunita Rao", "role": "Cashless insurance patient", "rating": 4, "quote": "Insurance paperwork was handled by their desk without us running between departments."},
+    ],
+    "local": [
+        {"name": "Rekha Nair", "role": "Repeat customer", "rating": 5, "quote": "They quoted a price on the phone and it was the exact amount on the bill. That alone makes me come back."},
+        {"name": "Faisal Ahmed", "role": "First-time customer", "rating": 5, "quote": "Booked a slot in the morning and the team arrived on time with everything needed. No follow-up trips."},
+        {"name": "Priyanka Jain", "role": "Neighbourhood resident", "rating": 4, "quote": "A small issue showed up a week later and they fixed it without charging again. Genuinely rare."},
     ],
 }
 
@@ -557,8 +711,10 @@ REVIEW_LABELS: Dict[str, str] = {
     "pharmacy": "Customers",
     "pathology": "Patients",
     "tax": "Clients",
+    "it_consultancy": "Clients",
     "gym": "Members",
     "hospital": "Patients",
+    "local": "Customers",
 }
 
 
@@ -733,6 +889,12 @@ VARIANTS: Dict[str, List[Dict[str, Any]]] = {
             },
         },
     ],
+    "it_consultancy": [
+        {"key": "it-northstar", "name": "Northstar Navy", "layout": "royal", "primary": "#0f2f57", "accent": "#38bdf8", "font": "modern", "density": "balanced", "card": "soft", "hero": "gradient", "sections": ["hero", "trust-stats", "programmes", "about", "gallery", "testimonials", "faq", "contact"], "tagline": "Engineering that ships"},
+        {"key": "it-cloud", "name": "Cloud Mint", "layout": "emerald", "primary": "#0b3d3a", "accent": "#34d399", "font": "geometric", "density": "compact", "card": "glass", "hero": "split", "sections": ["hero", "programmes", "trust-stats", "about", "faq", "contact"], "tagline": "Scaled, secure, delivered"},
+        {"key": "it-signal", "name": "Signal Indigo", "layout": "indigo", "primary": "#1e1b4b", "accent": "#a78bfa", "font": "modern", "density": "balanced", "card": "soft", "hero": "full-image", "sections": ["hero", "trust-stats", "programmes", "gallery", "testimonials", "faq", "contact"], "tagline": "Product teams, not vendors"},
+        {"key": "it-advisory", "name": "Advisory Crimson", "layout": "crimson", "primary": "#7a1225", "accent": "#f2b544", "font": "editorial", "density": "airy", "card": "sharp", "hero": "minimal", "sections": ["hero", "about", "programmes", "trust-stats", "testimonials", "faq", "contact"], "tagline": "Clear advice, measurable outcomes"},
+    ],
     "gym": [
         {"key": "gym-iron", "name": "Iron Black", "layout": "royal", "primary": "#111827", "accent": "#f59e0b", "font": "geometric", "density": "compact", "card": "sharp", "hero": "full-image", "sections": ["hero", "trust-stats", "programmes", "gallery", "testimonials", "faq", "contact"], "tagline": "Lift heavy, live strong"},
         {"key": "gym-power", "name": "Power Amber", "layout": "crimson", "primary": "#7c2d12", "accent": "#fbbf24", "font": "modern", "density": "balanced", "card": "soft", "hero": "split", "sections": ["hero", "programmes", "trust-stats", "testimonials", "gallery", "faq", "contact"], "tagline": "Strength has a programme"},
@@ -744,6 +906,12 @@ VARIANTS: Dict[str, List[Dict[str, Any]]] = {
         {"key": "hospital-life", "name": "Lifeline Teal", "layout": "emerald", "primary": "#0b4f4a", "accent": "#34d399", "font": "modern", "density": "compact", "card": "soft", "hero": "gradient", "sections": ["hero", "programmes", "trust-stats", "about", "faq", "contact"], "tagline": "Care you can reach"},
         {"key": "hospital-medic", "name": "MedFirst Navy", "layout": "indigo", "primary": "#14284a", "accent": "#f97316", "font": "classic", "density": "airy", "card": "sharp", "hero": "full-image", "sections": ["hero", "trust-stats", "about", "programmes", "faq", "contact"], "tagline": "Specialists under one roof"},
         {"key": "hospital-pulse", "name": "Pulse Crimson", "layout": "crimson", "primary": "#7a1225", "accent": "#f2b544", "font": "geometric", "density": "compact", "card": "glass", "hero": "minimal", "sections": ["hero", "programmes", "trust-stats", "faq", "contact"], "tagline": "Emergency-ready, every hour"},
+    ],
+    "local": [
+        {"key": "local-highstreet", "name": "High Street", "layout": "royal", "primary": "#1f2937", "accent": "#f59e0b", "font": "modern", "density": "balanced", "card": "soft", "hero": "split", "sections": ["hero", "trust-stats", "programmes", "gallery", "testimonials", "faq", "contact"], "tagline": "Your neighbourhood, done right"},
+        {"key": "local-warmth", "name": "Warm Welcome", "layout": "emerald", "primary": "#14532d", "accent": "#fbbf24", "font": "classic", "density": "airy", "card": "soft", "hero": "full-image", "sections": ["hero", "about", "programmes", "gallery", "testimonials", "faq", "contact"], "tagline": "Service you can come back to"},
+        {"key": "local-craft", "name": "Craft & Co", "layout": "crimson", "primary": "#7c2d12", "accent": "#f2b544", "font": "editorial", "density": "balanced", "card": "sharp", "hero": "gradient", "sections": ["hero", "about", "programmes", "trust-stats", "testimonials", "faq", "contact"], "tagline": "Good work, honestly priced"},
+        {"key": "local-fresh", "name": "Fresh Slate", "layout": "indigo", "primary": "#0f172a", "accent": "#22d3ee", "font": "geometric", "density": "compact", "card": "glass", "hero": "minimal", "sections": ["hero", "programmes", "trust-stats", "gallery", "faq", "contact"], "tagline": "Book a slot in a minute"},
     ],
 }
 

@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, ExternalLink, Loader2, Pencil } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Pencil } from 'lucide-react';
 import AdminSitePagesEditor from '../components/AdminSitePagesEditor';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { siteHref } from '../lib/siteRoutes';
+import { PageSkeleton } from '../components/ui/Loading';
 
 // Client website "View" tab — a 1:1 copy of the Website Themes → View flow:
 //   1. Opens the client's real website full-screen in its own browser tab.
@@ -76,11 +77,7 @@ export default function AdminClientSiteEditorPage() {
   }, [website?.slug, website?.category, website?.business_category, website?.is_published, previewTheme, previewToken, previewLink]);
 
   if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-white text-sm text-gray-400">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Checking your session…
-      </div>
-    );
+    return <PageSkeleton variant="site" />;
   }
   if (!school) return <Navigate to="/login" replace />;
   if (!hasPermission('platform.websites.manage')) return <Navigate to="/dashboard" replace />;
@@ -95,11 +92,7 @@ export default function AdminClientSiteEditorPage() {
     );
   }
   if (!website) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-white text-sm text-gray-400">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading client website…
-      </div>
-    );
+    return <PageSkeleton variant="site" />;
   }
 
   // ── Editing mode: the site itself + the floating editor pill (theme-preview UI)

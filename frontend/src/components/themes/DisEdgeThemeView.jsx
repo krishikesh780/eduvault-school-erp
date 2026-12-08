@@ -29,7 +29,7 @@ import {
 import { resolveMediaUrl } from '../../api/client';
 import useSiteInlineEdit from './useSiteInlineEdit';
 import InlineEditLayer from './InlineEditLayer';
-import CustomBlocks from './CustomBlocks';
+import CustomBlocks, { PageBlocks } from './CustomBlocks';
 import CustomPageView from './CustomPageView';
 import { getThemeImages } from '../../lib/themeImages';
 import SocialLinks from './SocialLinks';
@@ -49,6 +49,7 @@ export default function DisEdgeThemeView({
   customPage = null,
   w,
   notices,
+  noticeMeta = null,
   pal,
   waHref,
   isSample = false,
@@ -448,14 +449,14 @@ export default function DisEdgeThemeView({
           <section className="max-w-6xl mx-auto px-5 py-12 space-y-6">
             <div className="rounded-2xl text-white p-7" style={{ backgroundColor: pal.s600 }}>
               <h1 className="font-serif text-2xl sm:text-3xl font-bold">{t(controls, 'academics_page_title', 'Academics')}</h1>
-              {w.classes_offered && <p className="text-xs text-white/80 mt-1">{w.classes_offered}</p>}
+              {w.classes_offered && <p className="text-xs text-white/80 mt-1">{et(controls, 'academics_page_classes', w.classes_offered)}</p>}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {(w.programs || []).map((p, idx) => (
                 <div key={idx} className="rounded-xl border border-neutral-200 p-6 bg-white space-y-2">
                   <span className="text-xs font-extrabold text-[#ea8f37]">0{idx + 1}</span>
                   <h2 className="text-base font-bold text-[#0d2d52]">{ed(`programs.${idx}.title`, p.title)}</h2>
-                  <p className="text-xs text-neutral-600 leading-relaxed">{p.description}</p>
+                  <p className="text-xs text-neutral-600 leading-relaxed">{ed(`programs.${idx}.description`, p.description, 'longtext')}</p>
                 </div>
               ))}
             </div>
@@ -554,7 +555,16 @@ export default function DisEdgeThemeView({
 
         {/* -------- SUBPAGE: NOTICES / UPDATES -------- */}
         {activePage === 'notices' && (
-          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} site={w} />
+          <NoticeBoard
+            notices={notices}
+            pal={pal}
+            brand={w.brand_name}
+            site={w}
+            controls={controls}
+            copy={noticeMeta?.copy}
+            category={noticeMeta?.category}
+            sample={Boolean(isSample)}
+          />
         )}
 
         {/* -------- SUBPAGE: CONTACT (details + map only, no form) -------- */}
@@ -567,11 +577,11 @@ export default function DisEdgeThemeView({
 
             {sectionOn(controls, 'contact_page') && (
             <div className="rounded-2xl border border-neutral-200 p-6 space-y-3 text-sm text-neutral-700">
-              {w.address && <p className="flex items-start gap-2"><MapPin className="w-4 h-4 shrink-0 mt-0.5 text-[#1c7c54]" /> <span>{w.address}</span></p>}
-              {w.phone && <p className="flex items-center gap-2"><Phone className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <a href={`tel:${w.phone}`} className="hover:underline">{w.phone}</a></p>}
-              {w.whatsapp && <p className="flex items-center gap-2"><MessageCircle className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <a href={waHref} target="_blank" rel="noreferrer" className="hover:underline">{w.whatsapp}</a></p>}
-              {w.email && <p className="flex items-center gap-2"><Mail className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <a href={`mailto:${w.email}`} className="hover:underline">{w.email}</a></p>}
-              {w.school_hours && <p className="flex items-center gap-2"><Clock className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <span>{w.school_hours}</span></p>}
+              {w.address && <p className="flex items-start gap-2"><MapPin className="w-4 h-4 shrink-0 mt-0.5 text-[#1c7c54]" /> <span>{ed('address', w.address)}</span></p>}
+              {w.phone && <p className="flex items-center gap-2"><Phone className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <a href={`tel:${w.phone}`} className="hover:underline">{ed('phone', w.phone)}</a></p>}
+              {w.whatsapp && <p className="flex items-center gap-2"><MessageCircle className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <a href={waHref} target="_blank" rel="noreferrer" className="hover:underline">{ed('whatsapp', w.whatsapp)}</a></p>}
+              {w.email && <p className="flex items-center gap-2"><Mail className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <a href={`mailto:${w.email}`} className="hover:underline">{ed('email', w.email)}</a></p>}
+              {w.school_hours && <p className="flex items-center gap-2"><Clock className="w-4 h-4 shrink-0 text-[#1c7c54]" /> <span>{ed('school_hours', w.school_hours)}</span></p>}
             </div>
             )}
 
@@ -595,7 +605,7 @@ export default function DisEdgeThemeView({
         <CustomPageView page={customPage} controls={controls} category={w?.theme_category || w?.category || 'school'} pal={pal} index={customPage.index} backHref={slug ? `${siteBase || `/school/${slug}`}${qs}` : ''} />
       )}
 
-      {!customPage && <CustomBlocks w={w} pal={pal} />}
+      {!customPage && <PageBlocks w={w} pal={pal} page={activePage} />}
 
       {/* Footer — same links & labels on every theme */}
       {sectionOn(controls, 'footer') && (

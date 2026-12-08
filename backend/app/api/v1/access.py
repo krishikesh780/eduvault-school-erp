@@ -27,6 +27,7 @@ from app.core.plans import (
     apply_plan_entitlements,
     catalog_out,
     module_limits_map,
+    require_entitlement,
     resolve_limits,
     resolve_plan_modules,
     usage_summary,
@@ -410,7 +411,7 @@ def list_roles(_: dict = Depends(MANAGE_TEAM), db: Session = Depends(get_db)):
     return {"items": items}
 
 
-@router.post("/admin/roles")
+@router.post("/admin/roles", dependencies=[Depends(require_entitlement("team_roles"))])
 def create_role(body: RoleIn, request: Request, actor: dict = Depends(MANAGE_TEAM), db: Session = Depends(get_db)):
     slug = body.slug.strip().lower().replace(" ", "_")
     exists = (
@@ -430,7 +431,7 @@ def create_role(body: RoleIn, request: Request, actor: dict = Depends(MANAGE_TEA
     return {"id": role.id, "slug": role.slug, "name": role.name, "permissions": body.permissions}
 
 
-@router.put("/admin/roles/{role_id}")
+@router.put("/admin/roles/{role_id}", dependencies=[Depends(require_entitlement("team_roles"))])
 def update_role(
     role_id: int,
     body: RoleIn,
@@ -518,7 +519,8 @@ def client_control(school_id: int, _: dict = Depends(MANAGE_CLIENTS), db: Sessio
         },
         "plan": {**plan_meta, "plan_id": plan_meta.get("id"), "limits": limits},
         "usage": usage_summary(db, school_id),
-        "seats": {"used": staff_count, "limit": limits.get("staff_seats", 0)},
+        # The owner occupies the first seat, same rule the invite guard uses.
+        "seats": {"used": 1 + staff_count, "limit": limits.get("staff_seats", 0)},
         "categories": catalog_rows(db),
     }
 

@@ -34,7 +34,7 @@ import LeaderMessage from './LeaderMessage';
 import ReviewsSection from './ReviewsSection';
 import InlineEditLayer from './InlineEditLayer';
 import CustomPageView from './CustomPageView';
-import CustomBlocks, { InsertSlot } from './CustomBlocks';
+import CustomBlocks, { InsertSlot, PageBlocks } from './CustomBlocks';
 
 // Plain names for the "Add section here" rail, so a client reads "above FAQs"
 // rather than "above faq".
@@ -151,6 +151,7 @@ export default function GenericThemeView({
   customPage = null,
   w,
   notices,
+  noticeMeta = null,
   pal,
   waHref,
   isSample = false,
@@ -1020,9 +1021,18 @@ export default function GenericThemeView({
         </div>
       )}
 
-      {activePage === 'notices' ? (
-        <NoticeBoard notices={notices} pal={pal} brand={brand} site={w} />
-      ) : customPage ? (
+        {activePage === 'notices' ? (
+          <NoticeBoard
+            notices={notices}
+            pal={pal}
+            brand={brand}
+            site={w}
+          controls={controls}
+          copy={noticeMeta?.copy}
+          category={noticeMeta?.category}
+          sample={Boolean(isSample)}
+          />
+        ) : customPage ? (
         <CustomPageView
           page={customPage}
           controls={controls}
@@ -1063,7 +1073,7 @@ export default function GenericThemeView({
             return (
               <React.Fragment key={id}>
                 {/* Sections the client added above this one (WordPress-style insert). */}
-                {!customPage && <CustomBlocks w={w || {}} pal={pal} anchor={id} />}
+                {!customPage && <PageBlocks w={w || {}} pal={pal} page={activePage} anchor={id} />}
                 <InsertSlot before={id} label={sectionPlainName(id)} />
                 <SectionSkin skin={skins[id]} id={id} primary={primary}>
                   {node}
@@ -1075,7 +1085,7 @@ export default function GenericThemeView({
       })()}
 
       {/* Everything the client added without naming a position sits above the footer. */}
-      {!customPage && <CustomBlocks w={w || {}} pal={pal} anchor="" />}
+      {!customPage && <PageBlocks w={w || {}} pal={pal} page={activePage} anchor="" />}
 
       {sectionOn(controls, 'footer') && (
         <SiteFooter w={w || {}} slug={slug} siteBase={siteBase} qs={qs} pal={pal} waHref={waHref} nav={pageNav} variant="minimal" sampleNote={isSample ? (content.footer_note || '') : ''} />

@@ -6,41 +6,33 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
     theme: '#EE6330',
   },
   home: {
-    headline_prefix: 'One platform for',
-    headline_highlight: 'every business',
-    headline_suffix: 'and every role.',
-    subtitle:
-      'SmartWeb builds and runs your website, enquiries, staff, billing and reporting — for schools, coaching centres, universities, agencies, real estate, pharmacies, labs, hospitals, gyms and tax firms. One login, every category.',
-    primary_cta: 'Request Free Demo',
-    secondary_cta: 'See 40+ Live Designs',
-    flow_pills: ['🏫 School', '🎯 Coaching', '🏥 Hospital', '⚖️ Tax', '🏋️ Gym', '🌐 Website'],
-    trust_strip: [
-      { badge: 'CBSE', name: 'Delhi Public International Academy' },
-      { badge: 'ICSE', name: "St. Xavier's Global School" },
-      { badge: 'IB', name: 'Greenwood International Academy' },
-      { badge: 'K–12', name: 'State & Public Board Campuses' },
-    ],
+    // Bump when the shipped marketing copy changes: stored rows below this
+    // version have their copy refreshed on read (see website.py _merge_saas_content).
+    copy_version: 3,
+    headline_prefix: 'Your website,',
+    headline_highlight: 'live in one click.',
+    headline_suffix: '',
+    subtitle: 'AI pages · 40+ designs · your domain · one inbox',
+    primary_cta: 'Start free',
+    secondary_cta: 'See designs',
+    // Three honest product facts, not an industry list.
+    flow_pills: ['No code', '40+ designs', 'Live in 24h'],
+    trust_strip: [],
   },
   features: {
-    heading: 'One Platform. Every Business Category.',
-    subtitle:
-      'Pick your category and SmartWeb ships the website, the enquiry pipeline and the operations dashboard that industry actually needs — no custom code, no separate vendor.',
+    heading: 'Live in 4 steps.',
+    subtitle: 'No code · no developer · no separate host',
     steps: [
-      { emoji: '🎯', badge: 'STEP 1', title: 'Pick Your Category', desc: '10 industries ready' },
-      { emoji: '🌐', badge: 'AI', title: 'Website Draft', desc: 'Full pages in minutes' },
-      { emoji: '🧾', badge: 'LIVE', title: 'Enquiries', desc: 'Pipeline + follow-up' },
-      { emoji: '👥', badge: 'ROLES', title: 'Team & Billing', desc: 'Permissions + reports' },
-    ],
-    campus_cards: [
-      { image: '/stock/pexels-6129242.webp', emoji: '🧾', title: 'Enquiry Desk', tag: 'Lead → Client' },
-      { image: '/stock/pexels-6476192.webp', emoji: '👥', title: 'Team Workspace', tag: 'Roles & permissions' },
-      { image: '/stock/pexels-12903168.webp', emoji: '🌐', title: 'Managed Website', tag: 'Domain + hosting' },
+      { emoji: '📝', badge: 'STEP 1', title: 'Business details', desc: 'Name · services · contact' },
+      { emoji: '✨', badge: 'AI', title: 'AI writes pages', desc: 'Hero · about · services · FAQ' },
+      { emoji: '🎨', badge: 'DESIGN', title: 'Pick a design', desc: 'Theme · domain · publish' },
+      { emoji: '📥', badge: 'LIVE', title: 'Enquiries land here', desc: 'One dashboard' },
     ],
   },
   websites: {
-    eyebrow: 'Managed Websites for Every Industry',
-    heading: 'Website designs for every business category',
-    cta_label: 'Request Website Setup',
+    eyebrow: 'Design Portfolio',
+    heading: 'Designs for every business.',
+    cta_label: 'Get my website',
     themes: [
       { id: 'emerald', name: 'Theme 1', board: 'CBSE', swatch: '#00703c', image: '/samples/school-emerald.png' },
       { id: 'crimson', name: 'Theme 2', board: 'ICSE', swatch: '#9b0c29', image: '/samples/school-crimson.png' },
@@ -50,12 +42,11 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
   },
   pricing: {
     eyebrow: 'Pricing',
-    heading: 'Plans that scale with your website',
-    subtitle:
-      'Theme limits, automation and plugins — every entitlement is enforced, not just listed.',
-    cta_label: 'Book a demo',
+    heading: 'Simple, enforced plans.',
+    subtitle: 'Every limit enforced, not just listed.',
+    cta_label: 'Talk to us',
     cta_custom_label: 'Talk to us',
-    note: 'All plans include a managed website, free subdomain and ongoing support.',
+    note: 'All plans include a website, a free subdomain and ongoing support.',
   },
   // Design Portfolio rendering controls (My Website → Portfolio tab).
   portfolio: {
@@ -74,16 +65,8 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
     eyebrow: 'Client Reviews',
     heading: 'What Business Owners Say',
     subtitle:
-      'Real feedback from school owners, agency founders, clinic managers and gym operators running their business on SmartWeb.',
+      'Real feedback from agencies, clinics, gyms and professional practices running their website on SmartWeb.',
     items: [
-      {
-        name: 'Academic Head',
-        role: 'Principal',
-        meta: 'CBSE School · New Delhi',
-        rating: 5,
-        quote:
-          'Admissions, attendance and fee receipts moved into one dashboard. Our office saves close to two hours every single day.',
-      },
       {
         name: 'Agency Founder',
         role: 'Director',
@@ -98,51 +81,53 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
         meta: 'Multispeciality Clinic · Noida',
         rating: 5,
         quote:
-          'Patients book appointments online and the front desk sees every enquiry in one place. Setup took a single afternoon.',
+          'Patients book online and the front desk sees every enquiry in one place. Setup took a single afternoon.',
+      },
+      {
+        name: 'Studio Owner',
+        role: 'Founder',
+        meta: 'Design Studio · Pune',
+        rating: 5,
+        quote:
+          'I picked a design, edited the text from my phone and published the same day. No developer, no monthly invoices.',
       },
     ],
   },
   faqs: {
     eyebrow: 'Questions & Answers',
     heading: 'Frequently Asked Questions',
-    subtitle:
-      'Everything businesses ask before moving their website and operations onto SmartWeb.',
+    subtitle: 'Quick answers before you start.',
     items: [
       {
-        question: 'Which business categories are supported?',
+        question: 'What exactly do I get?',
         answer:
-          'Schools, coaching, universities, digital marketing, real estate, pharmacy, pathology, tax & accounting, gyms and hospitals/clinics — each with four ready designs and category-specific copy.',
+          'A full business website, 40+ designs, your own domain and every enquiry in one dashboard.',
       },
       {
-        question: 'How long does it take to launch our website?',
-        answer:
-          'Shared details are enough — AI drafts every page in minutes and the SmartWeb team publishes your site with a live link in 24–48 hours.',
+        question: 'How fast can my website go live?',
+        answer: 'AI drafts every page in minutes and most sites publish within 24 hours.',
       },
       {
-        question: 'Can we use our own domain name?',
-        answer:
-          'Yes. You can use a free subdomain instantly or connect your own .com / .in / .edu.in domain with DNS verification and free SSL.',
+        question: 'Can I use my own domain name?',
+        answer: 'Yes — start on a free subdomain or connect your own domain with free SSL.',
       },
       {
-        question: 'Is our business and customer data safe?',
-        answer:
-          'Every account gets an isolated tenant database with role-based access, so staff only see the modules allowed to them.',
+        question: 'Who edits the website later?',
+        answer: 'You do, from your dashboard — text, photos, services and FAQs save instantly.',
       },
       {
-        question: 'Does it work on mobile?',
-        answer:
-          'SmartWeb is fully responsive — your website, enquiries and dashboard work smoothly on any phone or tablet.',
+        question: 'What does the free plan include?',
+        answer: 'One design, the AI website build and the theme editor; Starter adds the enquiry inbox.',
       },
       {
-        question: 'What is included in the subscription?',
-        answer:
-          'A managed website, enquiry pipeline, team roles and permissions, notices and reminders, reporting dashboards and ongoing support.',
+        question: 'Do I need a developer or designer?',
+        answer: 'No — pick a category, answer a short brief, and review what AI drafted.',
       },
     ],
   },
   contact: {
-    eyebrow: 'Powered by SELECTION AIM',
-    heading: 'Launch Your Business Website with SmartWeb',
+    eyebrow: 'Talk to us',
+    heading: 'Launch your website.',
     form_title: 'Book a Free Demo',
     modal_heading: 'Grow Your Business',
     modal_highlight: 'With SmartWeb',
@@ -165,10 +150,17 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
 export function mergeSaasSiteContent(saved) {
   const base = JSON.parse(JSON.stringify(DEFAULT_SAAS_SITE_CONTENT));
   if (!saved || typeof saved !== 'object') return base;
+  // A payload written before the current copy version still describes the old
+  // (ERP) marketing copy. Keep the CMS-owned fields but never let stale copy win.
+  const savedVersion = Number(saved?.home?.copy_version || 0);
+  const STALE_SECTIONS = ['home', 'features', 'faqs', 'pricing', 'websites'];
   Object.keys(base).forEach((sec) => {
-    if (saved[sec] && typeof saved[sec] === 'object') {
-      base[sec] = { ...base[sec], ...saved[sec] };
+    if (!saved[sec] || typeof saved[sec] !== 'object') return;
+    if (savedVersion < Number(base.home.copy_version || 1) && STALE_SECTIONS.includes(sec)) {
+      base[sec] = { ...base[sec] };
+      return;
     }
+    base[sec] = { ...base[sec], ...saved[sec] };
   });
   return base;
 }

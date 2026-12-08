@@ -85,9 +85,14 @@ QUOTA_FIELDS: Dict[str, Dict[str, Any]] = {
 
 FEATURE_FIELDS: Dict[str, Dict[str, Any]] = {
     "email_automation": {
-        "label": "Email automation",
-        "hint": "Lead drips, reminders and follow-up sequences.",
+        "label": "Email marketing & automation",
+        "hint": "Lead drips, reminders and multi-step follow-up sequences.",
         "modules": ["automation"],
+    },
+    "email_send": {
+        "label": "Email notifications",
+        "hint": "Send the enquiry acknowledgement / notification email.",
+        "modules": [],
     },
     "appointment_booking": {
         "label": "Appointment booking",
@@ -124,6 +129,38 @@ FEATURE_FIELDS: Dict[str, Dict[str, Any]] = {
         "hint": "Remove platform branding from the client website.",
         "modules": [],
     },
+    # Capabilities sold above the free tier. They are flags, not quotas, because
+    # `0` in a quota means "unlimited" — the wrong answer for "not included".
+    "theme_editor": {
+        "label": "Website & theme editor",
+        "hint": "Edit theme colours, sections and design controls (theme edits quota applies).",
+        "modules": ["website"],
+    },
+    "site_editor": {
+        "label": "Advanced site editor",
+        "hint": "Edit every page, images, gallery, videos and reviews of the website.",
+        "modules": ["website"],
+    },
+    "email_scheduler": {
+        "label": "Email scheduler",
+        "hint": "Schedule and run campaign / drip sends at a chosen time.",
+        "modules": ["automation"],
+    },
+    "setup_support": {
+        "label": "Team setup support",
+        "hint": "Our team builds and publishes the first version of the website.",
+        "modules": [],
+    },
+    "team_roles": {
+        "label": "Team roles & permissions",
+        "hint": "Create staff logins and custom roles under this account.",
+        "modules": [],
+    },
+    "theme_reports": {
+        "label": "Theme performance report",
+        "hint": "Views, leads and conversion rate for each theme.",
+        "modules": [],
+    },
 }
 
 QUOTA_KEYS = tuple(QUOTA_FIELDS)
@@ -138,6 +175,18 @@ PLAN_MODULE_MAP: Dict[str, list] = {
     "email_automation": ["automation"],
     "inquiry_dashboard": ["inquiries"],
 }
+
+# The reverse: a module is only usable when its capability flag is on. The
+# category's built-in bundle mentions `automation`, but a plan that does not sell
+# email automation must not surface it.
+MODULE_REQUIRES: Dict[str, str] = {
+    "automation": "email_automation",
+}
+
+# The free-trial floor: the modules every plan keeps, for every category. It
+# deliberately excludes enquiries — the free tier sells a website, not lead
+# capture, so `inquiries` must be granted by a paid plan.
+BASE_PLAN_MODULES: Tuple[str, ...] = ("overview", "website", "notices")
 
 # Built-in catalogue. Seeded once from `db/seed/plans.json`, then fully editable
 # from Billing → Plans. `DEFAULT_PLAN_LIMITS` above is the code-side fallback for
@@ -279,7 +328,13 @@ def has_modules(raw: Any) -> bool:
 
 
 def _category_builtin_modules(db: Optional[Session], category: str) -> list:
-    """Vertical modules for one category, straight from the DB catalogue."""
+    """Vertical modules for one category, straight from the DB catalogue.
+
+    The catalogue's `modules` list is the base set (overview, website, notices,
+    inquiries) merged with the vertical's own modules. Raw `module_keys` excludes
+    the base set, which used to drop notices/inquiries from any plan that left
+    `modules_json` empty.
+    """
     key = (category or "school").strip().lower()
     if db is None:
         return []
@@ -287,7 +342,10 @@ def _category_builtin_modules(db: Optional[Session], category: str) -> list:
         from app.core.catalog import catalog_map
 
         row = catalog_map(db).get(key) or {}
-        return list(row.get("module_keys") or row.get("modules") or [])
+        keys = row.get("modules") or []
+        if not keys:
+            keys = list(row.get("module_keys") or [])
+        return list(keys)
     except Exception:  # noqa: BLE001
         return []
 
@@ -307,7 +365,9 @@ def module_limits_map(limits: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def plan_modules_for_category(plan, category: str, db: Optional[Session] = None) -> list:
+def plan_modules_for_category(
+    plan, category: str, db: Optional[Session] = None, limits: Optional[Dict[str, Any]] = None
+) -> list:
     """Module keys this plan grants for one business category."""
     doc = normalize_modules(getattr(plan, "modules_json", None))
     key = (category or "school").strip().lower()
@@ -324,6 +384,14 @@ def plan_modules_for_category(plan, category: str, db: Optional[Session] = None)
     for floor in MINIMUM_PLAN_MODULES:
         if floor not in merged:
             merged.append(floor)
+    # A module whose capability flag is off is not part of the entitlement, even
+    # when the category bundle mentions it.
+    if limits is not None:
+        merged = [
+            module
+            for module in merged
+            if not (module in MODULE_REQUIRES and not limits.get(MODULE_REQUIRES[module]))
+        ]
     return merged
 
 
@@ -341,7 +409,8 @@ def resolve_plan_modules(db: Session, school_id: int, category: str = "") -> Tup
 
         school = db.query(School).filter(School.id == int(school_id)).first()
         cat = ((getattr(school, "business_category", "") or "school") if school else "school").strip().lower()
-    return plan_modules_for_category(plan, cat, db), {
+    limits, _limits_meta = resolve_limits(db, school_id)
+    return plan_modules_for_category(plan, cat, db, limits), {
         "assigned": True,
         "explicit": has_modules(getattr(plan, "modules_json", None)),
         "plan_id": plan.id,
@@ -359,11 +428,22 @@ def limit_label(key: str, value: Any) -> str:
     if not quota:
         return str(key)
     num = _as_int(value)
+    label = str(quota["label"]).lower()
+    if num == 1:
+        # "1 team seat" / "1 ai page build / month" — a pricing card is public.
+        for plural, singular in (
+            ("themes", "theme"),
+            ("builds", "build"),
+            ("seats", "seat"),
+            ("domains", "domain"),
+            ("edits", "edit"),
+        ):
+            label = label.replace(plural, singular)
     if key in ZERO_MEANS_NONE:
-        return f"{num} {quota['label'].lower()}"
+        return f"{num} {label}"
     if num == UNLIMITED:
-        return f"Unlimited {quota['label'].lower()}"
-    return f"{num} {quota['label'].lower()}"
+        return f"Unlimited {label}"
+    return f"{num} {label}"
 
 
 def public_limits_lines(limits: Dict[str, Any]) -> list:
@@ -373,6 +453,9 @@ def public_limits_lines(limits: Dict[str, Any]) -> list:
         if key == "staff_seats" and value == 0:
             continue
         if key in ZERO_MEANS_NONE and value == 0:
+            continue
+        # No editor in the plan: "unlimited theme edits" would be a lie.
+        if key == "theme_edits_per_month" and not limits.get("theme_editor"):
             continue
         lines.append(limit_label(key, value))
     for key in FEATURE_KEYS:
@@ -552,12 +635,26 @@ def limit_left(limits: Dict[str, Any], key: str, used: int) -> Optional[int]:
     return max(0, cap - int(used or 0))
 
 
-def theme_can_be_edited(db: Session, school_id: int, theme_key: str) -> Tuple[bool, str, Dict[str, Any]]:
-    """Guard: is this tenant still inside its monthly theme-edit quota?"""
-    limits, _meta = resolve_limits(db, school_id)
+def theme_can_be_edited(
+    db: Session, school_id: int, theme_key: str, *, require_editor: bool = False
+) -> Tuple[bool, str, Dict[str, Any]]:
+    """Guard: is this tenant still inside its monthly theme-edit quota?
+
+    `require_editor=True` is the paid capability gate (design colours/sections).
+    Picking a different design stays part of the free website builder, so the
+    plain quota check is what a theme switch uses.
+    """
+    limits, meta = resolve_limits(db, school_id)
     cap = _as_int(limits.get("theme_edits_per_month"))
     usage = usage_summary(db, school_id)
     key = (theme_key or "").strip().lower()
+    if require_editor and not limits.get("theme_editor"):
+        plan_name = meta.get("name") or "your current plan"
+        return (
+            False,
+            f"The website & theme editor is not included in {plan_name}. Upgrade to customise the design.",
+            {**usage, "limit": cap},
+        )
     if cap == UNLIMITED or key in usage["themes_edited"]:
         return True, "", {**usage, "limit": cap}
     if usage["theme_edits_used"] >= cap:
@@ -602,7 +699,11 @@ def entitlements_out(
         "module_limits": module_limits_map(limits),
         "usage": usage,
         "remaining": {
-            "theme_edits": limit_left(limits, "theme_edits_per_month", usage["theme_edits_used"]),
+            "theme_edits": (
+                limit_left(limits, "theme_edits_per_month", usage["theme_edits_used"])
+                if limits.get("theme_editor")
+                else 0
+            ),
             "ai_builds": limit_left(limits, "ai_generations_per_month", usage["ai_builds_used"]),
         },
         "allowed_themes": allowed,
@@ -640,25 +741,30 @@ def sync_plan_rows(db: Session) -> int:
     return changed
 
 
-def apply_plan_entitlements(db: Session, school_id: int) -> Dict[str, Any]:
-    """Switch on the modules a plan includes (never revokes what exists).
+def apply_plan_entitlements(db: Session, school_id: int, *, revoke: bool = False) -> Dict[str, Any]:
+    """Switch on the modules a plan includes.
 
     Module keys come from the plan's own category map first; a plan that does not
     declare modules falls back to the category's built-in set.
+
+    `revoke=True` disables modules the new plan does not include, so a plan change
+    (upgrade *or* downgrade) lands exactly on the tier that was bought. Boot
+    backfills keep the default `revoke=False` and never take access away.
     """
     from app.models.models import FeatureModule, SchoolFeature
 
     limits, _meta = resolve_limits(db, school_id)
     plan_keys, plan_meta = resolve_plan_modules(db, school_id, "")
-    wanted = list(plan_keys)
+    wanted: list = list(plan_keys)
     for flag, modules in PLAN_MODULE_MAP.items():
         if limits.get(flag):
             wanted.extend(modules)
+    active_keys = {
+        m[0] for m in db.query(FeatureModule.module_key).filter(FeatureModule.is_active.is_(True)).all()
+    }
+    wanted = [key for key in dict.fromkeys(wanted) if key in active_keys]
     enabled: list = []
-    for module_key in dict.fromkeys(wanted):
-        module = db.query(FeatureModule).filter(FeatureModule.module_key == module_key).first()
-        if not module or not module.is_active:
-            continue
+    for module_key in wanted:
         row = (
             db.query(SchoolFeature)
             .filter(
@@ -674,9 +780,142 @@ def apply_plan_entitlements(db: Session, school_id: int) -> Dict[str, Any]:
         else:
             db.add(SchoolFeature(school_id=int(school_id), module_key=module_key, is_enabled=True))
             enabled.append(module_key)
-    if enabled:
+
+    disabled: list = []
+    if revoke:
+        keep = set(wanted)
+        rows = db.query(SchoolFeature).filter(SchoolFeature.school_id == int(school_id)).all()
+        for row in rows:
+            if row.module_key in keep or not row.is_enabled:
+                continue
+            if row.module_key not in active_keys:
+                continue
+            row.is_enabled = False
+            disabled.append(row.module_key)
+
+    if enabled or disabled:
         db.commit()
-    return {"enabled_modules": sorted(set(enabled)), "plan": plan_meta}
+    return {
+        "enabled_modules": sorted(set(enabled)),
+        "disabled_modules": sorted(set(disabled)),
+        "plan": plan_meta,
+    }
+
+
+# Self-serve tenants start on the free tier, so the website builder is not dead
+# the moment they sign up. One subscription row is the single source of truth:
+# without it `resolve_limits` deliberately reports "no plan assigned", which used
+# to make the studio advertise an allowance it then refused.
+ENTRY_PLAN_CODE = "free"
+# Kept for older imports/logs; the free tier is not time-boxed any more.
+STARTER_PLAN_CODE = ENTRY_PLAN_CODE
+STARTER_TRIAL_DAYS = 0
+
+
+def _entry_plan_seed() -> Dict[str, Any]:
+    """The free tier's own seed row, so a recreated plan matches the catalogue."""
+    for item in DEFAULT_PLANS:
+        if str(item.get("code") or "").strip().lower() == ENTRY_PLAN_CODE:
+            return dict(item)
+    return {}
+
+
+def _ensure_entry_plan_row(db: Session):
+    """Get-or-create the free `BillingPlan` and keep it usable.
+
+    The free tier is the signup contract: every new tenant is provisioned onto
+    it, so the row itself must never be missing or deactivated. Deleting it from
+    Billing → Plans is blocked at the API, but a migrated/legacy database (or a
+    hand-edited row) can still arrive without it — this repairs that once.
+    """
+    from app.models.models import BillingPlan
+
+    plan = db.query(BillingPlan).filter(BillingPlan.code == ENTRY_PLAN_CODE).first()
+    if plan is not None:
+        if not plan.is_active:
+            plan.is_active = True
+            db.commit()
+        return plan
+
+    seed = _entry_plan_seed()
+    plan = BillingPlan(
+        code=ENTRY_PLAN_CODE,
+        name=(seed.get("name") or "Free")[:120],
+        description=(seed.get("description") or "")[:1000],
+        price_minor=0,
+        currency="INR",
+        billing_cycle=seed.get("billing_cycle") or "monthly",
+        features_json=json.dumps(seed.get("features") or []),
+        not_included_json=json.dumps(seed.get("not_included") or []),
+        limits_json=dump_limits(
+            normalize_limits(seed.get("limits") or default_limits_for_code(ENTRY_PLAN_CODE))
+        ),
+        modules_json=dump_modules({"all": list(BASE_PLAN_MODULES), "by_category": {}}),
+        custom_price=False,
+        is_featured=False,
+        is_active=True,
+        is_public=True,
+        sort_order=int(seed.get("sort_order") or 5),
+    )
+    db.add(plan)
+    db.commit()
+    db.refresh(plan)
+    return plan
+
+
+def ensure_entry_plan(db: Session, school_id: int, *, trial_days: int = STARTER_TRIAL_DAYS) -> Dict[str, Any]:
+    """Give a tenant the free tier when it has no plan. Never downgrades.
+
+    Idempotent and safe to call on every boot: a tenant with any subscription
+    (paid, free, or an explicit "no plan" row an admin created) is left alone,
+    because plan changes are the platform team's decision, not a side effect.
+    """
+    from datetime import date, timedelta
+
+    from app.models.models import ClientSubscription, School
+
+    sid = int(school_id)
+    sub = _subscription(db, sid)
+    if sub is not None:
+        return {"created": False, "plan": sub.plan_name or "", "reason": "already_subscribed"}
+
+    school = db.query(School).filter(School.id == sid).first()
+    if school is None or (getattr(school, "role", "") or "") == "super_admin":
+        return {"created": False, "plan": "", "reason": "not_a_tenant"}
+
+    # Self-heal the catalogue first: a missing/deactivated free row would
+    # otherwise return "no_entry_plan" and leave the tenant with no entitlements.
+    plan = _ensure_entry_plan_row(db)
+    if plan is None:
+        return {"created": False, "plan": "", "reason": "no_entry_plan"}
+
+    today = date.today()
+    days = max(0, int(trial_days or 0))
+    sub = ClientSubscription(
+        school_id=sid,
+        plan_id=plan.id,
+        plan_name=plan.name,
+        billing_cycle=(plan.billing_cycle or "monthly"),
+        price_minor=int(plan.price_minor or 0),
+        currency=(plan.currency or "INR"),
+        status="trial" if days else "active",
+        started_on=today.isoformat(),
+        trial_ends_on=(today + timedelta(days=days)).isoformat() if days else "",
+        auto_renew=False,
+        limits_json="{}",
+    )
+    db.add(sub)
+    db.flush()
+    # revoke=True: a fresh tenant must not inherit the `default_enabled`
+    # `inquiries` feature row — the free tier has no enquiry form.
+    apply_plan_entitlements(db, sid, revoke=True)
+    db.commit()
+    return {"created": True, "plan": plan.name, "reason": "free_assigned"}
+
+
+# Backwards-compatible name: older call sites and logs still ask for it.
+def ensure_starter_plan(db: Session, school_id: int, *, trial_days: int = STARTER_TRIAL_DAYS) -> Dict[str, Any]:
+    return ensure_entry_plan(db, school_id, trial_days=trial_days)
 
 
 # ── Enforcement: the only place a plan limit actually blocks work ───────────
@@ -712,6 +951,9 @@ def quota_snapshot(db: Session, school_id: int, kind: str, used: Optional[int] =
         used = usage["ai_builds_used"] if kind == "ai_build" else usage["theme_edits_used"]
     unlimited = cap == UNLIMITED and limit_key not in ZERO_MEANS_NONE
     blocked = limit_key in ZERO_MEANS_NONE and cap == 0
+    # No theme editor in the plan: the quota means nothing, edits are refused.
+    if kind == "theme_edit" and not limits.get("theme_editor"):
+        blocked = True
     return {
         "kind": kind,
         "limit_key": limit_key,
@@ -720,7 +962,7 @@ def quota_snapshot(db: Session, school_id: int, kind: str, used: Optional[int] =
         "unlimited": unlimited and not blocked,
         "assigned": bool(meta.get("assigned", True)),
         "plan": meta.get("name") or "",
-        "allowed": bool(meta.get("assigned", True)) and (unlimited or int(used or 0) < cap),
+        "allowed": bool(meta.get("assigned", True)) and not blocked and (unlimited or int(used or 0) < cap),
     }
 
 

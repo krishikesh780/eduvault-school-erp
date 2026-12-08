@@ -620,7 +620,7 @@ def list_schedules(
     }
 
 
-@router.post("/automation/schedules", dependencies=[Depends(_P.require_entitlement("email_automation"))])
+@router.post("/automation/schedules", dependencies=[Depends(_P.require_entitlement("email_automation")), Depends(_P.require_entitlement("email_scheduler"))])
 def create_schedule(
     payload: ScheduleIn,
     school: School = Depends(require_school_perm_school("manage_fees")),

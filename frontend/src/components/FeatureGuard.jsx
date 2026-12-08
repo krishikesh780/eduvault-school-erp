@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { fetchMyFeatures, readCachedFeatures } from '../lib/featureAccess';
+import { PageSkeleton } from './ui/Loading';
 
 /**
  * Client-side module gate. Hides a disabled module route for the school;
@@ -33,7 +34,7 @@ export default function FeatureGuard({ moduleKey, children }) {
   }, [moduleKey, school?.id]);
 
   if (allowed === null) {
-    return <div className="p-8 text-sm text-slate-500">Loading...</div>;
+    return <PageSkeleton variant="panel" />;
   }
   if (!allowed) return <Navigate to="/dashboard" replace />;
   return children;

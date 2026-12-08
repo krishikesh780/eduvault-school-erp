@@ -353,14 +353,37 @@ def new_public_token() -> str:
 
 
 # ── serialisers ────────────────────────────────────────────────────────────
-def plan_out(plan: BillingPlan) -> Dict[str, Any]:
+def plan_out(plan: BillingPlan, db=None, category: str = "") -> Dict[str, Any]:
     try:
         features = json.loads(plan.features_json or "[]")
     except (TypeError, ValueError):
         features = []
     if not isinstance(features, list):
         features = []
+    try:
+        not_included = json.loads(getattr(plan, "not_included_json", None) or "[]")
+    except (TypeError, ValueError):
+        not_included = []
+    if not isinstance(not_included, list):
+        not_included = []
     limits = P.parse_limits(getattr(plan, "limits_json", None), P.default_limits_for_code(plan.code))
+    # Module list as this plan resolves for one business category. Without a DB
+    # session the plan's own document is all we can promise, so the caller only
+    # gets `modules` / `modules_by_category` from `plan_modules_out`.
+    #
+    # Only an explicit category is resolved: the public pricing cards must stay
+    # category-neutral, so no school/module chips are advertised by default.
+    resolved = None
+    module_labels: Dict[str, str] = {}
+    if db is not None and (category or "").strip():
+        resolved = P.plan_modules_for_category(
+            plan, (category or "school").strip().lower() or "school", db, limits
+        )
+        if resolved:
+            from app.models.models import FeatureModule
+
+            label_rows = db.query(FeatureModule).filter(FeatureModule.module_key.in_(resolved)).all()
+            module_labels = {r.module_key: (r.label or r.module_key) for r in label_rows}
     return {
         "id": plan.id,
         "code": plan.code,
@@ -372,9 +395,12 @@ def plan_out(plan: BillingPlan) -> Dict[str, Any]:
         "billing_cycle": normalize_cycle(plan.billing_cycle),
         "billing_cycle_label": cycle_label(plan.billing_cycle),
         "features": [str(f).strip() for f in features if str(f).strip()],
+        "not_included": [str(f).strip() for f in not_included if str(f).strip()],
         "limits": limits,
         "limit_lines": P.public_limits_lines(limits),
         **P.plan_modules_out(plan),
+        "resolved_modules": list(resolved or []),
+        "module_labels": module_labels,
         "module_limits": P.module_limits_map(limits),
         "custom_price": bool(getattr(plan, "custom_price", False)),
         "is_active": bool(plan.is_active),
@@ -747,16 +773,57 @@ def seed_billing_plans(db: Session) -> int:
                 currency="INR",
                 billing_cycle=item.get("billing_cycle", "monthly"),
                 features_json=json.dumps(item.get("features", [])),
+                not_included_json=json.dumps(item.get("not_included", [])),
                 limits_json=P.dump_limits(limits),
+                modules_json=P.dump_modules(item.get("modules") or {}),
                 custom_price=bool(item.get("custom_price", False)),
                 is_featured=bool(item.get("is_featured", False)),
                 sort_order=item.get("sort_order", (created + 1) * 10),
                 is_active=True,
-                is_public=True,
+                is_public=bool(item.get("is_public", True)),
             )
         )
         created += 1
     db.commit()
+    P.sync_plan_rows(db)
+    return created
+
+
+def ensure_seed_plan_codes(db: Session) -> int:
+    """Additively insert seed plans whose code is missing from the catalogue.
+
+    Used once the catalogue already exists, so a newly introduced tier (the free
+    plan) appears without touching any priced row the platform team has edited.
+    """
+    existing = {code for (code,) in db.query(BillingPlan.code).all()}
+    created = 0
+    for item in DEFAULT_PLANS:
+        code = str(item.get("code") or "").strip().lower()
+        if not code or code in existing:
+            continue
+        limits = P.normalize_limits(item.get("limits") or P.default_limits_for_code(code))
+        db.add(
+            BillingPlan(
+                code=code,
+                name=item.get("name") or code.title(),
+                description=item.get("description", ""),
+                price_minor=to_minor(item.get("price")),
+                currency="INR",
+                billing_cycle=item.get("billing_cycle", "monthly"),
+                features_json=json.dumps(item.get("features", [])),
+                not_included_json=json.dumps(item.get("not_included", [])),
+                limits_json=P.dump_limits(limits),
+                modules_json=P.dump_modules(item.get("modules") or {}),
+                custom_price=bool(item.get("custom_price", False)),
+                is_featured=bool(item.get("is_featured", False)),
+                sort_order=item.get("sort_order", (len(existing) + created + 1) * 10),
+                is_active=True,
+                is_public=bool(item.get("is_public", True)),
+            )
+        )
+        created += 1
+    if created:
+        db.commit()
     P.sync_plan_rows(db)
     return created
 
@@ -795,6 +862,178 @@ def backfill_plan_flags(db: Session) -> int:
         if not in_use:
             legacy.is_public = False
             legacy.is_active = False
+            changed += 1
+
+    # ── Pricing ladder heal (free -> 499 -> 999 -> custom) ────────────────
+    # Only legacy values this code itself seeded are rewritten; anything else is
+    # a platform-team decision and is left exactly as stored.
+    if custom is not None and (custom.name or "").strip().lower() in ("custom", "custom plan"):
+        custom.name = "Enterprise"
+        changed += 1
+
+    base_modules = {"all": list(P.BASE_PLAN_MODULES), "by_category": {}}
+    # The free tier used to seed the four base modules (enquiries included).
+    legacy_free_modules = {"all": list(P.BASE_PLAN_MODULES) + ["inquiries"], "by_category": {}}
+    # Marketing bullets that shipped with earlier ladders. Refreshed only when the
+    # stored list is still exactly one of those legacy copies.
+    legacy_features = {
+        "free": [
+            [
+                "AI website build with 1 theme",
+                "Theme edit & branding",
+                "Dashboard & notice board",
+                "No enquiry form, no email sending",
+            ],
+        ],
+        "starter": [
+            [
+                "Managed school website",
+                "Admissions & enquiry pipeline",
+                "Student directory + fee register",
+                "Email support",
+            ],
+            [
+                "Everything in Free Trial",
+                "5 website themes",
+                "Enquiry form synced to your inbox",
+                "1 custom domain (.com / .in)",
+                "Email notifications on every enquiry",
+                "Single user — no team accounts",
+            ],
+        ],
+        "growth": [
+            [
+                "Everything in Starter",
+                "Attendance & notices",
+                "Lead automation (email drips)",
+                "2 custom domains",
+                "Priority support",
+            ],
+            [
+                "Everything in Starter",
+                "Every theme, unlimited theme edits",
+                "Theme performance report (views & leads)",
+                "Email marketing & automation",
+                "Team roles & permissions",
+            ],
+        ],
+        "custom": [
+            [
+                "Everything in Growth",
+                "Unlimited themes & edits",
+                "All plugins + backend add-ons",
+                "API access & white label",
+                "Dedicated account manager",
+            ],
+            [
+                "Everything in Growth",
+                "Custom modules built to your requirement",
+                "API access & white label",
+                "Dedicated account manager",
+            ],
+        ],
+    }
+    seed_features = {
+        str(item.get("code")): list(item.get("features") or [])
+        for item in DEFAULT_PLANS
+    }
+    seed_not_included = {
+        str(item.get("code")): list(item.get("not_included") or [])
+        for item in DEFAULT_PLANS
+    }
+    for plan in rows:
+        variants = legacy_features.get(plan.code) or []
+        if not variants or not seed_features.get(plan.code):
+            continue
+        try:
+            stored_features = json.loads(plan.features_json or "[]")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(stored_features, list) and stored_features in variants:
+            plan.features_json = json.dumps(seed_features[plan.code])
+            changed += 1
+        # `not_included` is new: write the seed copy when the row has none yet.
+        if seed_not_included.get(plan.code):
+            try:
+                stored_missing = json.loads(getattr(plan, "not_included_json", None) or "[]")
+            except (TypeError, ValueError):
+                stored_missing = []
+            if not stored_missing:
+                plan.not_included_json = json.dumps(seed_not_included[plan.code])
+                changed += 1
+
+    for plan in rows:
+        if plan.code not in ("free", "starter", "growth", "custom"):
+            continue
+        limits = P.parse_limits(getattr(plan, "limits_json", None), {})
+        touched = False
+        # ── Free: one theme, no enquiry form, no email, single user ────────
+        if plan.code == "free":
+            if int(limits.get("themes_available") or 0) == 0:
+                limits["themes_available"] = 1
+                touched = True
+            if int(limits.get("staff_seats") or 0) != 1:
+                limits["staff_seats"] = 1
+                touched = True
+            if int(limits.get("custom_domains") or 0) != 0:
+                limits["custom_domains"] = 0
+                touched = True
+            for flag in ("theme_editor",):
+                if not limits.get(flag):
+                    limits[flag] = True
+                    touched = True
+            for flag in ("inquiry_dashboard", "email_send", "email_automation",
+                         "team_roles", "theme_reports"):
+                if limits.get(flag):
+                    limits[flag] = False
+                    touched = True
+            if P.normalize_modules(getattr(plan, "modules_json", None)) in (legacy_free_modules, {}):
+                plan.modules_json = P.dump_modules(base_modules)
+                touched = True
+        # ── Starter: 5 themes, one domain, email on, still single user ─────
+        if plan.code == "starter":
+            if int(limits.get("themes_available") or 0) == 0:
+                limits["themes_available"] = 5
+                touched = True
+            if int(limits.get("staff_seats") or 0) != 1:
+                limits["staff_seats"] = 1
+                touched = True
+            for flag in ("email_send", "theme_editor", "setup_support", "inquiry_dashboard"):
+                if not limits.get(flag):
+                    limits[flag] = True
+                    touched = True
+            for flag in ("team_roles", "theme_reports", "email_automation"):
+                if limits.get(flag):
+                    limits[flag] = False
+                    touched = True
+        # ── Growth: every theme, report + marketing + team roles ──────────
+        if plan.code == "growth":
+            if int(limits.get("themes_available") or 0) != 0:
+                limits["themes_available"] = 0
+                touched = True
+            if int(limits.get("staff_seats") or 0) == 3:
+                limits["staff_seats"] = 10
+                touched = True
+            for flag in ("email_send", "email_automation", "email_scheduler",
+                         "team_roles", "theme_reports", "theme_editor",
+                         "site_editor", "ai_studio", "inquiry_dashboard"):
+                if not limits.get(flag):
+                    limits[flag] = True
+                    touched = True
+        # ── Custom: every capability on ──────────────────────────────────
+        if plan.code == "custom":
+            for flag in P.FEATURE_KEYS:
+                if not limits.get(flag):
+                    limits[flag] = True
+                    touched = True
+        if touched:
+            plan.limits_json = P.dump_limits(P.normalize_limits(limits))
+            changed += 1
+        # Starter used to be pinned to the four base modules; the paid tiers now
+        # include their category's ERP modules, so the empty document means
+        # "use the category bundle".
+        if plan.code == "starter" and P.normalize_modules(getattr(plan, "modules_json", None)) in (base_modules, legacy_free_modules):
+            plan.modules_json = "{}"
             changed += 1
 
     if changed:

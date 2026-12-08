@@ -87,6 +87,51 @@ DEFAULT_MODULES: List[Dict[str, Any]] = [
         "is_core": False,
         "sort_order": 60,
     },
+    # -- Pharmacy vertical (enabled per client by Super Admin) ----------------
+    {
+        "module_key": "inventory",
+        "label": "Stock & Batches",
+        "group_label": "Stock",
+        "icon": "Package",
+        "path": "/pharmacy/inventory",
+        "permission": "inventory.read",
+        "description": "Medicine stock with batch numbers, expiry and low-stock alerts.",
+        "is_core": False,
+        "sort_order": 52,
+    },
+    {
+        "module_key": "purchases",
+        "label": "Purchase Bills",
+        "group_label": "Stock",
+        "icon": "Truck",
+        "path": "/pharmacy/purchases",
+        "permission": "purchases.read",
+        "description": "Supplier bills — upload a PDF, review the extracted rows, save.",
+        "is_core": False,
+        "sort_order": 53,
+    },
+    {
+        "module_key": "sales",
+        "label": "Sales Bills",
+        "group_label": "Billing",
+        "icon": "ReceiptIndianRupee",
+        "path": "/pharmacy/sales",
+        "permission": "sales.read",
+        "description": "Counter sales bills that draw stock down from the chosen batch.",
+        "is_core": False,
+        "sort_order": 54,
+    },
+    {
+        "module_key": "catalog",
+        "label": "Public Price List",
+        "group_label": "Growth",
+        "icon": "QrCode",
+        "path": "/pharmacy/catalog",
+        "permission": "catalog.read",
+        "description": "Publish a draft price list to your website and share it as a QR code.",
+        "is_core": False,
+        "sort_order": 55,
+    },
     {
         "module_key": "website",
         "label": "AI Website Builder",
@@ -104,7 +149,7 @@ DEFAULT_MODULES: List[Dict[str, Any]] = [
         "group_label": "Communication",
         "icon": "Megaphone",
         "path": "/notices",
-        "permission": "manage_website",
+        "permission": "manage_notices",
         "description": "Publish exam, result, event & circular notices to the school website.",
         "is_core": False,
         "sort_order": 80,
@@ -115,7 +160,7 @@ DEFAULT_MODULES: List[Dict[str, Any]] = [
         "group_label": "Communication",
         "icon": "Inbox",
         "path": "/inquiries",
-        "permission": "manage_website",
+        "permission": "manage_inquiries",
         "description": "Admission enquiry inbox — every lead from the public website, with 1-click convert.",
         "is_core": False,
         "sort_order": 90,
@@ -125,7 +170,7 @@ DEFAULT_MODULES: List[Dict[str, Any]] = [
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,58}$")
 
 # A brand-new client gets only these modules until Super Admin ticks more.
-MINIMUM_MODULE_KEYS = {"overview", "website"}
+MINIMUM_MODULE_KEYS = {"overview", "website", "notices", "inquiries"}
 
 
 class ModuleIn(BaseModel):
@@ -201,11 +246,40 @@ def seed_feature_modules(db: Session) -> None:
             wanted = str(row.get(field) or "").strip()
             if not wanted or stored == wanted:
                 continue
+            # Notices and Inquiries were seeded on `manage_website` before they
+            # got their own permissions. Rewrite exactly that stale value once;
+            # any other stored value is a Super Admin choice and stays.
+            if field == "permission" and stored == "manage_website" and wanted.startswith("manage_"):
+                setattr(current, field, wanted)
+                changed = True
+                continue
             # Placeholders from older seeds: nothing usable, or the generic icon.
             if stored and not (field == "icon" and stored == "LayoutGrid"):
                 continue
             setattr(current, field, wanted)
             changed = True
+    # One-time baseline heal: the earlier seed defaulted notices/inquiries to OFF,
+    # so a brand-new client could open neither Notice Board nor Enquiry Desk even
+    # though every essential role needs them. Only the *default* is rewritten —
+    # a tenant's own school_features override always wins (e.g. DPIA notices:off),
+    # and the marker stops a later Super Admin choice from being undone.
+    for key in ("notices", "inquiries"):
+        current = existing.get(key)
+        if current is None or bool(current.default_enabled):
+            continue
+        try:
+            cfg_data = json.loads(current.config_json or "{}")
+        except Exception:
+            cfg_data = {}
+        if not isinstance(cfg_data, dict):
+            cfg_data = {}
+        if cfg_data.get("baseline_healed"):
+            continue
+        current.default_enabled = True
+        cfg_data["baseline_healed"] = True
+        current.config_json = json.dumps(cfg_data)
+        changed = True
+
     if changed:
         db.commit()
 
@@ -224,7 +298,22 @@ def module_config(db: Session, module_key: str) -> Dict[str, Any]:
     return _module_config(m) if m else {}
 
 
+_SEED_BY_KEY: Dict[str, Dict[str, Any]] = {row["module_key"]: row for row in DEFAULT_MODULES}
+
+
 def _module_out(m: FeatureModule, enabled: Optional[bool] = None) -> dict:
+    """Serialize one registry row for the client sidebar / Super Admin console.
+
+    `label_custom` / `group_custom` say whether the Super Admin has overridden
+    the shipped seed wording. The client sidebar only lets a business-category
+    label win while the registry still carries the untouched seed value.
+    """
+    seed = _SEED_BY_KEY.get(m.module_key) or {}
+
+    def _custom(field: str, default: str) -> bool:
+        stored = (getattr(m, field) or "").strip()
+        return bool(stored) and stored != str(seed.get(field) or default).strip()
+
     out = {
         "id": m.id,
         "module_key": m.module_key,
@@ -239,6 +328,8 @@ def _module_out(m: FeatureModule, enabled: Optional[bool] = None) -> dict:
         "default_enabled": bool(m.default_enabled),
         "sort_order": int(m.sort_order or 100),
         "config": _module_config(m),
+        "label_custom": _custom("label", ""),
+        "group_custom": _custom("group_label", "Campus"),
     }
     if enabled is not None:
         out["enabled"] = bool(enabled)
@@ -255,7 +346,13 @@ def _plan_module_keys(db: Session, school: School):
 
     `None` = the plan system does not constrain this tenant (keeps pre-billing
     clients working); a set = hard entitlement the sidebar and API enforce.
+    Plugins-console sandboxes are platform QA tenants: they are gated only by
+    their own SchoolFeature rows, never by a client plan.
     """
+    from app.core.plugin_registry import is_sandbox_school
+
+    if is_sandbox_school(school):
+        return None
     try:
         from app.core import plans as P
 
@@ -496,7 +593,7 @@ def admin_set_school_features(
     school_id: int,
     body: SchoolFeatureSetIn,
     db: Session = Depends(get_db),
-    _: dict = Depends(require_admin_perm("manage_schools")),
+    actor: dict = Depends(require_admin_perm("manage_schools")),
 ):
     school = db.query(School).filter(School.id == school_id).first()
     if not school:
@@ -513,6 +610,20 @@ def admin_set_school_features(
         else:
             db.add(SchoolFeature(school_id=school_id, module_key=m.module_key, is_enabled=m.module_key in enabled))
     db.commit()
+    # Module switches are a commercial/security boundary: always audited.
+    member = actor.get("member")
+    actor_id = actor.get("user").id if actor.get("user") else (member.id if member else None)
+    try:
+        write_audit(
+            db,
+            "admin.school.features_updated",
+            actor_user_id=actor_id,
+            school_id=school.id,
+            target=school.email,
+            meta={"enabled_keys": sorted(enabled), "count": len(enabled)},
+        )
+    except Exception:  # noqa: BLE001 — audit must never break the action
+        pass
     return {"message": f"{len(enabled)} modules enabled for {school.school_name}.", "enabled_keys": sorted(enabled)}
 
 
@@ -792,6 +903,10 @@ def admin_features_overview(
         .order_by(School.school_name.asc())
         .all()
     )
+    # Plugin sandboxes are QA tenants created by the Plugins console, not clients.
+    from app.core.plugin_registry import is_sandbox_school
+
+    schools = [s for s in schools if not is_sandbox_school(s)]
     all_overrides = db.query(SchoolFeature).all()
     by_school: Dict[int, Dict[str, bool]] = {}
     for row in all_overrides:
@@ -830,6 +945,17 @@ def admin_features_overview(
         )
         module_rows.append(out)
 
+    # Pharmacy adoption: tenants of that vertical with at least one store module
+    # switched on (the Super Admin console shows this as the vertical's usage).
+    pharmacy_keys = ("inventory", "purchases", "sales", "catalog")
+    defaults = {m.module_key: bool(m.default_enabled) for m in modules}
+    pharmacy_clients = sum(
+        1
+        for s in schools
+        if (s.business_category or "").strip().lower() == "pharmacy"
+        and any(by_school.get(s.id, {}).get(k, defaults.get(k, False)) for k in pharmacy_keys)
+    )
+
     return {
         "modules": module_rows,
         "schools": school_rows,
@@ -839,5 +965,6 @@ def admin_features_overview(
             "custom_modules": sum(1 for m in modules if not m.is_core),
             "total_schools": len(schools),
             "pending_schools": sum(1 for s in schools if tenant_status(s) != "active"),
+            "pharmacy_clients": pharmacy_clients,
         },
     }

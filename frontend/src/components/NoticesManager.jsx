@@ -1,32 +1,59 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarDays, Edit3, ImagePlus, Pin, Trash2, X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch, resolveMediaUrl } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { noticeCopy, resolveNoticeMeta } from '../lib/noticeCopy';
 
-const EMPTY_NOTICE = {
-  title: '', category: 'Exam', body: '', is_public: true,
+const emptyNotice = (types) => ({
+  title: '', category: types?.[0] || 'General', body: '', is_public: true,
   event_date: '', image_url: '', is_pinned: false,
-};
+});
 
 /**
  * Full read / create / update / delete control of the public website notice board.
- * Used by the Students tab and the dedicated /notices dashboard page.
+ * Notice types, wording and placeholders follow the client's business category
+ * (Super Admin can override both per category and per client).
  */
-export default function NoticesManager({ onCountChange = null, className = '' }) {
+export default function NoticesManager({ onCountChange = null, className = '', catalogRow = null }) {
+  const { school } = useAuth();
+  const category = school?.business_category || 'school';
   const [notices, setNotices] = useState([]);
-  const [noticeForm, setNoticeForm] = useState(EMPTY_NOTICE);
+  const [meta, setMeta] = useState(null);
+  const [site, setSite] = useState(null);
+  const [noticeForm, setNoticeForm] = useState(() => emptyNotice(noticeCopy(category).types));
   const [editingNotice, setEditingNotice] = useState(null);
   const [noticeBusy, setNoticeBusy] = useState('');
   const [saving, setSaving] = useState(false);
   const noticeImageRef = useRef(null);
+
+  const resolved = useMemo(
+    () => resolveNoticeMeta({ category, catalogRow, controls: site?.theme_controls }),
+    [category, catalogRow, site],
+  );
+  const types = useMemo(() => {
+    if (Array.isArray(meta?.types) && meta.types.length) return meta.types;
+    return resolved.types;
+  }, [meta, resolved.types]);
+  const copy = useMemo(
+    () => ({ ...resolved, ...(meta?.copy || {}) }),
+    [resolved, meta],
+  );
+  const options = useMemo(() => {
+    const list = [...types];
+    // Keep an older notice's type selectable instead of silently re-labelling it.
+    if (noticeForm.category && !list.includes(noticeForm.category)) list.push(noticeForm.category);
+    return list;
+  }, [types, noticeForm.category]);
 
   const loadNotices = useCallback(async () => {
     try {
       const res = await apiFetch('/notices');
       const items = res.items || [];
       setNotices(items);
+      setMeta(res.meta || null);
       onCountChange?.(items.length);
     } catch (err) {
       toast.error(err.message || 'Failed to load notices');
@@ -34,6 +61,15 @@ export default function NoticesManager({ onCountChange = null, className = '' })
   }, [onCountChange]);
 
   useEffect(() => { loadNotices(); }, [loadNotices]);
+
+  // Per-client type override (Super Admin → Theme Controls → Notice types).
+  useEffect(() => {
+    let alive = true;
+    apiFetch('/website/me')
+      .then((res) => alive && setSite(res))
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -47,7 +83,7 @@ export default function NoticesManager({ onCountChange = null, className = '' })
         await apiFetch('/notices', { method: 'POST', body: JSON.stringify(noticeForm) });
         toast.success('Notice published (auto-synced to live school website!)');
       }
-      setNoticeForm(EMPTY_NOTICE);
+      setNoticeForm(emptyNotice(types));
       setEditingNotice(null);
       loadNotices();
     } catch (err) {
@@ -109,7 +145,7 @@ export default function NoticesManager({ onCountChange = null, className = '' })
           {editingNotice && (
             <button
               type="button"
-              onClick={() => { setEditingNotice(null); setNoticeForm(EMPTY_NOTICE); }}
+              onClick={() => { setEditingNotice(null); setNoticeForm(emptyNotice(types)); }}
               className="text-[11px] font-semibold text-slate-500 hover:text-slate-800"
             >
               Cancel edit
@@ -117,7 +153,7 @@ export default function NoticesManager({ onCountChange = null, className = '' })
           )}
         </div>
         <p className="text-xs text-slate-500">
-          Publishes instantly to your website <strong>Notices</strong> page (exam, result, activity &amp; circulars).
+          Publishes instantly to your website <strong>{copy.board_label}</strong> page — {copy.intro}
         </p>
 
         <div>
@@ -126,7 +162,7 @@ export default function NoticesManager({ onCountChange = null, className = '' })
             required
             value={noticeForm.title}
             onChange={(e) => setNoticeForm({ ...noticeForm, title: e.target.value })}
-            placeholder="e.g. Half-Yearly Exam Date Sheet (Classes VI–X)"
+            placeholder={`e.g. ${noticeTitleHint(copy, types)}`}
             className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
           />
         </div>
@@ -139,13 +175,9 @@ export default function NoticesManager({ onCountChange = null, className = '' })
               onChange={(e) => setNoticeForm({ ...noticeForm, category: e.target.value })}
               className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
             >
-              <option>Exam</option>
-              <option>Result</option>
-              <option>Event</option>
-              <option>Holiday</option>
-              <option>Admission</option>
-              <option>Circular</option>
-              <option>General</option>
+              {options.map((t) => (
+                <option key={t}>{t}</option>
+              ))}
             </select>
           </div>
           <div>
@@ -165,7 +197,7 @@ export default function NoticesManager({ onCountChange = null, className = '' })
             rows={4}
             value={noticeForm.body}
             onChange={(e) => setNoticeForm({ ...noticeForm, body: e.target.value })}
-            placeholder="Exam schedule, syllabus, reporting time, result link, activity instructions…"
+            placeholder={noticeBodyHint(category)}
             className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
           />
         </div>
@@ -248,7 +280,7 @@ export default function NoticesManager({ onCountChange = null, className = '' })
         </div>
         {notices.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
-            No notices published yet.
+            {copy.empty}
           </div>
         ) : (
           notices.map((n) => (
@@ -317,3 +349,40 @@ export default function NoticesManager({ onCountChange = null, className = '' })
     </div>
   );
 }
+
+const TITLE_HINTS = {
+  Deadline: 'GSTR-3B filing date for this month',
+  Compliance: 'New TDS threshold effective this quarter',
+  'Service Update': 'Year-end audit slots are filling up',
+  Batch: 'New morning batch starts Monday',
+  Timetable: 'Studio timings for this week',
+  OPD: 'Festival week OPD timings',
+  Camp: 'Free health check-up camp this Sunday',
+  Launch: 'New project launch this month',
+  'Site Visit': 'Site visits open daily',
+  Test: 'Weekly mock test schedule',
+  Exam: 'Half-Yearly Exam Date Sheet (Classes VI–X)',
+  Result: 'Term-I Result Declaration',
+  Event: 'Annual Sports Meet — Registration Open',
+  Offer: 'Refer a friend, both get a free month',
+  General: 'Holiday notice',
+  Update: 'We have a new website',
+};
+
+const BODY_HINTS = {
+  school: 'Exam schedule, syllabus, reporting time, result link, activity instructions…',
+  tax: 'Deadline, documents required, penalty note, reply steps…',
+  gym: 'Batch timing, coach, spots left, what to bring…',
+  hospital: 'Timings, doctor/OPD, camp location, registration steps…',
+  real_estate: 'Configuration, pricing range, site-visit window, payment plan…',
+};
+
+function noticeTitleHint(copy, types) {
+  const first = types?.[0];
+  return TITLE_HINTS[first] || `Your first ${String(copy?.board_label || 'notice').toLowerCase()}`;
+}
+
+function noticeBodyHint(category) {
+  return BODY_HINTS[String(category || '').toLowerCase()] || 'Schedule, deadline, venue or the next step for the reader…';
+}
+

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Blocks, Loader2, PackagePlus, Save, ShieldCheck, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../../api/client';
+import { SkeletonPanel } from '../ui/Loading';
 import { resolveFeatureIcon } from '../../lib/featureIcons';
 
 // Stable section order for the plugin grid — unknown groups keep DB sort order.
@@ -173,11 +174,7 @@ export default function ClientAccessPanel({ schoolId, mode = 'full' }) {
   };
 
   if (busy && !data) {
-    return (
-      <div className="flex items-center gap-2 text-xs text-gray-500 py-8 justify-center">
-        <Loader2 className="w-4 h-4 animate-spin" /> Loading access matrix…
-      </div>
-    );
+    return <SkeletonPanel lines={6} />;
   }
   if (error) {
     return (

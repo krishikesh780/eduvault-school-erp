@@ -18,7 +18,9 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
+from app.core.notice_copy import notice_copy_for
 from app.core.site_categories import CATEGORIES
+from app.core.staff_vocab import staff_vocab_for
 from app.models.models import FeatureModule, WebsiteCategory, WebsiteTheme
 from sqlalchemy.orm import Session
 
@@ -116,15 +118,39 @@ _STRUCTURE: Dict[str, Dict[str, Any]] = {
     "pharmacy": {
         "emoji": "💊",
         "edu": False,
-        "module_keys": [],
-        "module_labels": {"admissions": "Orders & Refills", "notices": "Announcements", "inquiries": "Enquiries"},
-        "module_groups": {},
+        "module_keys": ["inventory", "purchases", "sales", "catalog"],
+        "module_labels": {
+            "inventory": "Stock & Batches",
+            "purchases": "Purchase Bills",
+            "sales": "Sales Bills",
+            "catalog": "Public Price List",
+            "admissions": "Orders & Refills",
+            "notices": "Announcements",
+            "inquiries": "Enquiries",
+        },
+        "module_groups": {
+            "inventory": "Stock",
+            "purchases": "Stock",
+            "sales": "Billing",
+            "catalog": "Growth",
+        },
     },
     "pathology": {
         "emoji": "🔬",
         "edu": False,
         "module_keys": [],
         "module_labels": {"admissions": "Test Bookings", "notices": "Announcements", "inquiries": "Enquiries"},
+        "module_groups": {},
+    },
+    "local": {
+        "emoji": "🏪",
+        "edu": False,
+        "module_keys": [],
+        "module_labels": {
+            "admissions": "Bookings",
+            "notices": "Announcements",
+            "inquiries": "Enquiries",
+        },
         "module_groups": {},
     },
 }
@@ -158,7 +184,31 @@ def _row_to_dict(row: WebsiteCategory) -> Dict[str, Any]:
         "keywords": list(cfg.get("keywords") or []),
         "theme_brief": cfg.get("theme_brief") or "",
         "theme_noun": cfg.get("theme_noun") or "",
+        # Notice Board vocabulary: Super Admin can edit it per vertical.
+        "notice_types": list((cfg.get("notice_types") or notice_copy_for(row.key)["types"])),
+        "notice_copy": {**notice_copy_for(row.key), **(cfg.get("notice_copy") or {})},
+        # Staff & Roles vocabulary: role presets + permission labels for this vertical.
+        "staff_role_field_label": cfg.get("staff_role_field_label")
+        or staff_vocab_for(row.key)["role_field_label"],
+        "staff_roles": list(cfg.get("staff_roles") or staff_vocab_for(row.key)["roles"]),
+        "staff_permissions": _merged_permission_labels(row.key, cfg.get("staff_permissions")),
     }
+
+
+def _merged_permission_labels(category: str, overrides: Any) -> Dict[str, Dict[str, str]]:
+    """Built-in wording per code, with Super Admin overrides layered on top."""
+    builtin = staff_vocab_for(category)["permissions"]
+    rows = {code: dict(meta) for code, meta in builtin.items()}
+    if isinstance(overrides, dict):
+        for code, meta in overrides.items():
+            if code in rows and isinstance(meta, dict):
+                label = str(meta.get("label") or "").strip()
+                group = str(meta.get("group") or "").strip()
+                if label:
+                    rows[code]["label"] = label
+                if group:
+                    rows[code]["group"] = group
+    return rows
 
 
 def _seed_rows() -> List[Dict[str, Any]]:
@@ -184,6 +234,11 @@ def _seed_rows() -> List[Dict[str, Any]]:
                         "keywords": [],
                         "theme_brief": "",
                         "theme_noun": "",
+                        "notice_types": notice_copy_for(key)["types"],
+                        "notice_copy": {},
+                        "staff_role_field_label": staff_vocab_for(key)["role_field_label"],
+                        "staff_roles": staff_vocab_for(key)["roles"],
+                        "staff_permissions": {},
                     },
                     ensure_ascii=False,
                 ),
@@ -204,6 +259,57 @@ def seed_categories(db: Session) -> None:
     if added:
         db.commit()
         bump_catalog_cache()
+    _patch_seeded_modules(db)
+
+
+# One-time, marker-guarded upgrades for verticals that gained modules after the
+# category row already existed. The marker is stored in `config_json` so a Super
+# Admin who later removes a module is never overruled by a reboot.
+_SEED_PATCHES: Dict[str, Dict[str, Any]] = {
+    "pharmacy": {
+        "marker": "pharmacy_modules_v1",
+        "module_keys": ["inventory", "purchases", "sales", "catalog"],
+        "module_labels": {
+            "inventory": "Stock & Batches",
+            "purchases": "Purchase Bills",
+            "sales": "Sales Bills",
+            "catalog": "Public Price List",
+        },
+        "module_groups": {"inventory": "Stock", "purchases": "Stock", "sales": "Billing", "catalog": "Growth"},
+    },
+}
+
+
+def _patch_seeded_modules(db: Session) -> None:
+    changed = False
+    for key, patch in _SEED_PATCHES.items():
+        row = db.query(WebsiteCategory).filter(WebsiteCategory.key == key).first()
+        if not row:
+            continue
+        try:
+            cfg = json.loads(row.config_json or "{}")
+        except (TypeError, ValueError):
+            cfg = {}
+        if not isinstance(cfg, dict):
+            cfg = {}
+        applied = list(cfg.get("seed_patches") or [])
+        if patch["marker"] in applied:
+            continue
+        cfg["module_keys"] = list(dict.fromkeys([*(cfg.get("module_keys") or []), *patch["module_keys"]]))
+        labels = dict(cfg.get("module_labels") or {})
+        for k, v in patch["module_labels"].items():
+            labels.setdefault(k, v)
+        cfg["module_labels"] = labels
+        groups = dict(cfg.get("module_groups") or {})
+        for k, v in patch["module_groups"].items():
+            groups.setdefault(k, v)
+        cfg["module_groups"] = groups
+        cfg["seed_patches"] = [*applied, patch["marker"]]
+        row.config_json = json.dumps(cfg, ensure_ascii=False)
+        changed = True
+    if changed:
+        db.commit()
+        bump_catalog_cache()
 
 
 def _fallback_rows() -> List[Dict[str, Any]]:
@@ -219,6 +325,14 @@ def _fallback_rows() -> List[Dict[str, Any]]:
                 "keywords": [],
                 "theme_brief": "",
                 "theme_noun": "",
+                "notice_types": list(cfg.get("notice_types") or notice_copy_for(row["key"])["types"]),
+                "notice_copy": {**notice_copy_for(row["key"]), **(cfg.get("notice_copy") or {})},
+                "staff_role_field_label": cfg.get("staff_role_field_label")
+                or staff_vocab_for(row["key"])["role_field_label"],
+                "staff_roles": list(cfg.get("staff_roles") or staff_vocab_for(row["key"])["roles"]),
+                "staff_permissions": _merged_permission_labels(
+                    row["key"], cfg.get("staff_permissions")
+                ),
             }
         )
     return rows
@@ -290,6 +404,61 @@ def label_overrides(db: Session, category: Optional[str]) -> Dict[str, str]:
     """Per-industry module wording for one vertical (empty dict when unknown)."""
     row = catalog_map(db).get((category or "").strip().lower())
     return dict(row.get("module_labels") or {}) if row else {}
+
+
+def staff_vocab(db: Session, category: Optional[str]) -> Dict[str, Any]:
+    """Staff & Roles vocabulary for a tenant: built-ins + Super Admin edits.
+
+    Returns {role_field_label, default_role, roles, permissions, codes} and
+    filters every role's codes down to the codes this vertical may grant, so a
+    gym never offers `fees.collect` even if a custom role lists it.
+    """
+    from app.core.staff_vocab import staff_vocab_for
+
+    base = staff_vocab_for(category)
+    row = catalog_map(db).get((category or "").strip().lower()) or {}
+    allowed = set(base["codes"])
+    perm_rows = {code: meta for code, meta in base["permissions"].items() if code in allowed}
+    for code, meta in (row.get("staff_permissions") or {}).items():
+        if code in allowed and isinstance(meta, dict):
+            perm_rows[code] = {**perm_rows.get(code, {}), **meta}
+    base_by_key = {r["key"]: r for r in base["roles"]}
+    roles = []
+    for role in row.get("staff_roles") or base["roles"]:
+        key = role.get("key")
+        preset = base_by_key.get(key) or {}
+        codes = [c for c in (role.get("permissions") or []) if c in allowed]
+        roles.append({
+            "key": key,
+            "label": role.get("label") or role.get("key"),
+            "is_system": bool(role.get("is_system", True)),
+            "permissions": codes,
+            # Minimum role model: `essential` roles are the four job cards the
+            # client sees first; everything else sits under "More roles". A
+            # Super Admin save that only round-trips key/label/permissions must
+            # not demote them, so fall back to the built-in tier metadata.
+            "tier": "essential" if (role.get("tier") or preset.get("tier")) == "essential" else "extra",
+            "job_title": role.get("job_title") or preset.get("job_title") or "",
+            "caps": list(role.get("caps") or preset.get("caps") or []),
+        })
+    if not roles:
+        roles = list(base["roles"])
+    # The four minimum roles always exist, even if an older saved config never
+    # listed them: the client must never land on an empty picker.
+    present = {r["key"] for r in roles}
+    missing = [r for r in base["roles"] if r["tier"] == "essential" and r["key"] not in present]
+    if missing:
+        roles = missing + roles
+    keys = {r["key"] for r in roles}
+    default = base["default_role"] if base["default_role"] in keys else (roles[0]["key"] if roles else "member")
+    return {
+        "role_field_label": (row.get("staff_role_field_label") or base["role_field_label"]),
+        "default_role": default,
+        "roles": roles,
+        "minimum_roles": [r for r in roles if r["tier"] == "essential"],
+        "permissions": perm_rows,
+        "codes": sorted(allowed),
+    }
 
 
 def apply_module_labels(db: Session, category: Optional[str], items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

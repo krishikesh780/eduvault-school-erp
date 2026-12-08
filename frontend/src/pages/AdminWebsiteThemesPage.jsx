@@ -28,6 +28,7 @@ import { toast } from 'sonner';
 import { apiFetch, resolveMediaUrl } from '../api/client';
 import { useCatalog } from '../lib/catalog';
 import { scanCoverage, computeScore, validateThemeSections } from '../lib/themeSchema';
+import { SkeletonCards } from '../components/ui/Loading';
 import ThemeLivePreview from '../components/ThemeLivePreview';
 import CategoryManagerModal from '../components/CategoryManagerModal';
 
@@ -54,6 +55,8 @@ const EMPTY_FORM = {
   key: '',
   label: '',
   tag: '',
+  // Stable public number a client quotes ("theme #37"). Blank = next free one.
+  theme_no: null,
   layout: 'emerald',
   category: 'school',
   swatch: '#00703c',
@@ -1006,6 +1009,7 @@ export default function AdminWebsiteThemesPage() {
       key: theme.key,
       label: theme.label,
       tag: theme.tag || '',
+      theme_no: theme.theme_no || null,
       layout: theme.layout || 'emerald',
       category: theme.category || 'school',
       swatch: theme.swatch || '#00703c',
@@ -1040,6 +1044,7 @@ export default function AdminWebsiteThemesPage() {
     const payload = {
       label: form.label.trim(),
       tag: form.tag.trim(),
+      theme_no: form.theme_no ? Number(form.theme_no) : null,
       layout: form.layout,
       category: slugCategory(form.category),
       swatch: primaryHex,
@@ -1604,9 +1609,7 @@ export default function AdminWebsiteThemesPage() {
       )}
 
       {loading ? (
-        <div className="flex items-center gap-2 text-xs text-gray-500">
-          <Loader2 className="w-4 h-4 animate-spin" /> Loading themes…
-        </div>
+        <SkeletonCards count={6} />
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {filteredThemes.map((theme) => {
@@ -2369,6 +2372,24 @@ export default function AdminWebsiteThemesPage() {
                     value={form.tag}
                     onChange={(e) => setForm((f) => ({ ...f, tag: e.target.value }))}
                     placeholder="e.g. Theme 48 · CBSE"
+                    className="mt-1 w-full px-3 py-2 text-xs border border-gray-200 rounded-lg focus:outline-none focus:border-[#EE6330]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wide text-gray-500">
+                    Design number
+                    <span className="text-[9px] font-semibold normal-case text-gray-400">
+                      Clients quote this: “theme #37”
+                    </span>
+                  </span>
+                  <input
+                    type="number"
+                    min="1"
+                    value={form.theme_no ?? ''}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, theme_no: e.target.value === '' ? null : Number(e.target.value) }))
+                    }
+                    placeholder="Auto — next free number"
                     className="mt-1 w-full px-3 py-2 text-xs border border-gray-200 rounded-lg focus:outline-none focus:border-[#EE6330]"
                   />
                 </label>

@@ -14,8 +14,12 @@ import {
   LayoutGrid,
   Megaphone,
   MessageSquare,
+  Package,
+  QrCode,
+  ReceiptIndianRupee,
   Settings,
   Sparkles,
+  Truck,
   Users,
 } from 'lucide-react';
 
@@ -38,6 +42,10 @@ export const FEATURE_ICONS = {
   Sparkles,
   Megaphone,
   Inbox,
+  Package,
+  Truck,
+  ReceiptIndianRupee,
+  QrCode,
 };
 
 export function resolveFeatureIcon(name) {

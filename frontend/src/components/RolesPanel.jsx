@@ -2,25 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { Loader2, Plus, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
-
-const MODULE_LABELS = {
-  students: 'Students',
-  admissions: 'Admissions',
-  attendance: 'Attendance',
-  fees: 'Fees',
-  notices: 'Notices',
-  staff: 'Staff',
-  website: 'Website',
-  materials: 'Materials',
-  diary: 'Diary',
-  reports: 'Reports',
-  audit: 'Audit',
-};
+import { SkeletonPanel } from './ui/Loading';
 
 /** Custom roles for one tenant: a reusable bundle of permission codes. */
-export default function RolesPanel() {
+export default function RolesPanel({ onSaved }) {
   const [roles, setRoles] = useState([]);
   const [catalog, setCatalog] = useState([]);
+  const [minimumRoles, setMinimumRoles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState(null);
@@ -31,6 +19,7 @@ export default function RolesPanel() {
       const res = await apiFetch('/school/roles');
       setRoles(res?.items || []);
       setCatalog(res?.catalog || []);
+      setMinimumRoles(res?.minimum_roles || []);
     } catch (err) {
       toast.error(err.message || 'Could not load roles');
     } finally {
@@ -43,8 +32,9 @@ export default function RolesPanel() {
   }, [load]);
 
   const grouped = catalog.reduce((acc, row) => {
-    acc[row.module] = acc[row.module] || [];
-    acc[row.module].push(row);
+    const group = row.group || 'General';
+    acc[group] = acc[group] || [];
+    acc[group].push(row);
     return acc;
   }, {});
 
@@ -63,6 +53,7 @@ export default function RolesPanel() {
       toast.success(form.id ? 'Role updated' : 'Role created');
       setForm(null);
       await load();
+      onSaved?.();
     } catch (err) {
       toast.error(err.message || 'Could not save role');
     } finally {
@@ -89,10 +80,10 @@ export default function RolesPanel() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-1.5 text-sm font-bold text-slate-800">
-            <ShieldCheck className="h-4 w-4 text-brand-600" /> Custom roles
+            <ShieldCheck className="h-4 w-4 text-brand-600" /> Roles
           </h2>
           <p className="text-xs text-slate-500">
-            Bundle permission codes once, then reuse them. System roles stay read-only.
+            The minimum roles below are built in — add a custom one only when you need something extra.
           </p>
         </div>
         <button
@@ -135,10 +126,10 @@ export default function RolesPanel() {
             </label>
           </div>
           <div className="space-y-2">
-            {Object.entries(grouped).map(([module, rows]) => (
-              <div key={module}>
+            {Object.entries(grouped).map(([group, rows]) => (
+              <div key={group}>
                 <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
-                  {MODULE_LABELS[module] || module}
+                  {group}
                 </div>
                 <div className="grid grid-cols-1 gap-1 sm:grid-cols-2 lg:grid-cols-3">
                   {rows.map((row) => (
@@ -176,9 +167,35 @@ export default function RolesPanel() {
         </form>
       )}
 
+      {minimumRoles.length ? (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {minimumRoles.map((role) => (
+            <div key={role.key} className="rounded-lg border border-brand-100 bg-brand-50/40 p-2.5">
+              <div className="text-xs font-bold text-slate-800">{role.label}</div>
+              {role.job_title ? (
+                <div className="text-[11px] text-slate-500">{role.job_title}</div>
+              ) : null}
+              <div className="mt-1 flex flex-wrap gap-1">
+                {(role.caps || []).map((cap) => (
+                  <span
+                    key={cap}
+                    className="rounded-full bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+                  >
+                    {cap}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {loading ? (
-        <div className="flex items-center gap-2 text-sm text-slate-500">
-          <Loader2 className="h-4 w-4 animate-spin" /> Loading roles…
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+          <SkeletonPanel lines={2} />
+          <SkeletonPanel lines={2} />
+          <SkeletonPanel lines={2} />
+          <SkeletonPanel lines={2} />
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
@@ -189,6 +206,9 @@ export default function RolesPanel() {
                   <div className="truncate text-xs font-bold text-slate-800">{role.name}</div>
                   <div className="truncate text-[11px] text-slate-400">
                     {role.permissions.length} permission{role.permissions.length === 1 ? '' : 's'}
+                    {typeof role.staff_count === 'number'
+                      ? ` · ${role.staff_count} staff`
+                      : ''}
                     {role.is_system ? ' · system (read-only)' : ''}
                   </div>
                 </div>

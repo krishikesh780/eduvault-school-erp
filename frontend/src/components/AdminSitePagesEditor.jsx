@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch, resolveMediaUrl } from '../api/client';
+import { SkeletonPanel } from './ui/Loading';
 import { resizeGalleryImage } from '../lib/galleryPhotos';
 import { getThemeStock, themeImageSlots } from '../lib/themeImages';
 import { SLOT_KEYS } from '../lib/themeStockImages';
@@ -34,6 +35,7 @@ import { INLINE_MSG, getPath, setPath } from '../lib/inlineEditor';
 import { cleanSlug, makePage } from '../lib/sitePages';
 import { applyAiValues, aiFieldBatches, buildPageBlocks, suggestSections } from '../lib/pageBlueprint';
 import { editorTabs } from '../lib/siteEditorTabs';
+import { makeRemoval, describeRemoval, restoreEntry, withRemoval } from '../lib/siteRestore';
 import { siteCopy } from '../lib/siteCategoryCopy';
 import AdminThemeContentPanel from './AdminThemeContentPanel';
 
@@ -99,7 +101,7 @@ function RowShell({ children, onUp, onDown, onDelete }) {
   );
 }
 
-export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope = 'admin', bare = false, onCloseEdit, previewToken = '' }) {
+export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope = 'admin', bare = false, onCloseEdit, previewToken = '', previewTheme = '' }) {
   const isClient = scope === 'client';
   const copy = useMemo(
     () => siteCopy(website?.business_category || website?.category),
@@ -152,6 +154,22 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
   useEffect(() => {
     if (tabs.length && !tabs.some((t) => t.id === tab)) setTab(tabs[0].id);
   }, [tabs, tab]);
+
+  // The handler below is mounted once; read the current tabs through a ref.
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+
+  /**
+   * A console tab and a preview page are the same thing: pick a tab and the
+   * frame routes there (Home, About, Academics, Notices, a custom page…), so the
+   * client is looking at the page whose content they are about to edit.
+   */
+  const pickTab = (id) => {
+    setTab(id);
+    const row = tabs.find((t) => t.id === id);
+    if (!row || typeof row.section !== 'string') return;
+    postToFrame({ action: 'open-page', page: row.section || 'home' });
+  };
 
   useEffect(() => {
     let alive = true;
@@ -219,28 +237,74 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
   // through a ref instead of a stale closure value.
   const siteCategoryRef = useRef(siteCategory || 'school');
   siteCategoryRef.current = siteCategory || 'school';
-  // Which page the frame is showing ('' = home) — kept in state so the iframe
-  // src prop never snaps back to the home page after an unrelated re-render.
-  const [framePath, setFramePath] = useState('');
+  // Page the iframe should LOAD with ('' = home). Only initial mount and a
+  // client change touch this: once the frame is live, page switching happens
+  // inside it over postMessage, so the iframe is never reloaded and the open
+  // panel, the unsaved draft and the undo history all survive a page switch.
+  const [mountPath, setMountPath] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('page') || '';
+    } catch {
+      return '';
+    }
+  });
+  // The page the frame is currently showing ('' = home) — mirrors the frame so
+  // the console URL keeps `?page=` and a reload reopens the same page.
+  const [framePath, setFramePath] = useState(mountPath);
+  // Page list + active page, published by the site inside the frame (it is the
+  // only place that knows the theme's real navbar).
+  const [pageInfo, setPageInfo] = useState({ page: 'home', pages: [] });
+  // Read from message handlers, which are bound once — never a stale page.
+  const pageInfoRef = useRef(pageInfo);
+  pageInfoRef.current = pageInfo;
+  // Remember the page in the console URL so a reload keeps it.
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (framePath) url.searchParams.set('page', framePath);
+      else url.searchParams.delete('page');
+      window.history.replaceState(null, '', url.toString());
+    } catch {
+      /* no history in this context */
+    }
+  }, [framePath]);
   const slugRef = useRef('');
   slugRef.current = slug;
+  // Reset to Home when the *client* changes (slug/category), but never on the
+  // first render — that would throw away the page restored from `?page=`.
+  const siteKeyRef = useRef('');
   useEffect(() => {
+    const key = `${slug}|${siteCategory}`;
+    if (!siteKeyRef.current) {
+      siteKeyRef.current = key;
+      return;
+    }
+    if (siteKeyRef.current === key) return;
+    siteKeyRef.current = key;
     setFramePath('');
+    setMountPath('');
   }, [slug, siteCategory]);
   // Visual Editor loads the real published site in an iframe. `?edit=1` turns on
   // click-to-edit only inside an iframe, so a public visitor can never edit.
   const editSrc = useMemo(() => {
     if (!slug) return '';
     const base = siteHref(siteCategory, slug);
-    // The frame follows the page the client is editing, so a newly created page
-    // opens straight away instead of bouncing back to the home page on re-render.
-    const path = framePath ? `${base}/${framePath}` : base;
+    // The frame loads the page the client was editing. After mount, switching is
+    // done inside the frame (postMessage), so this must NOT follow `framePath` —
+    // changing the src would reload the iframe and close the editor panel.
+    const path = mountPath ? `${base}/${mountPath}` : base;
+    const q = new URLSearchParams({ edit: '1' });
+    if (bare) q.set('chrome', 'host');
     // A draft (unpublished) site only renders with the admin preview token.
-    const token = previewToken ? `&preview_token=${encodeURIComponent(previewToken)}` : '';
-    return bare
-      ? `${path}?edit=1&chrome=host${token}`
-      : `${path}?edit=1${token}`;
-  }, [siteCategory, slug, framePath, bare, previewToken]);
+    if (previewToken) q.set('preview_token', previewToken);
+    // Editing a design picked from the theme grid keeps that design AND the
+    // tenant's own data, exactly like the card thumbnail that opened it.
+    if (previewTheme) {
+      q.set('preview_theme', previewTheme);
+      q.set('own', '1');
+    }
+    return `${path}?${q.toString()}`;
+  }, [siteCategory, slug, mountPath, bare, previewToken, previewTheme]);
 
   // Same page without the edit flag — a real "view" URL that keeps the draft token.
   const viewSrc = useMemo(() => {
@@ -292,17 +356,91 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
       if (!msg || msg.type !== INLINE_MSG) return;
       if (frameRef.current && event.source && event.source !== frameRef.current.contentWindow) return;
       if (msg.action === 'update') {
-        persist(setPath(dataRef.current || {}, msg.key, msg.value));
+        // One write per change. `removal` rides along when the update is itself a
+        // deletion (a photo, list item, section or menu link), so the site JSON
+        // and its recovery ledger are stored in the same PUT.
+        const patched = setPath(dataRef.current || {}, msg.key, msg.value);
+        persist(msg.removal ? withRemoval(patched, makeRemoval(msg.removal)) : patched);
+      } else if (msg.action === 'page-state') {
+        // The site tells us which page is open and which pages exist, because
+        // only it knows the theme's real navbar. The switcher below mirrors it.
+        const pages = Array.isArray(msg.pages) ? msg.pages : [];
+        setPageInfo({ page: String(msg.page || 'home'), pages });
+        // Keep the console tab on the page the client is actually looking at.
+        const active = String(msg.page || 'home').toLowerCase();
+        const match = (tabsRef.current || []).find(
+          (t) => t.id === active || (typeof t.section === 'string' && String(t.section).toLowerCase() === active)
+        );
+        if (match) setTab((cur) => (cur === match.id ? cur : match.id));
+        // The row itself carries the URL segment — no need to parse hrefs.
+        const row = pages.find((p) => String(p.id) === active);
+        setFramePath(row ? String(row.section || '') : '');
+      } else if (msg.action === 'page-changed') {
+        // A nav click inside the site (already routed client-side) — keep the
+        // host's own page state in sync so a later re-render stays put.
+        const href = String(msg.href || '');
+        const base = siteHref(siteCategoryRef.current || 'school', slugRef.current || '');
+        const clean = href.split('?')[0].split('#')[0];
+        setFramePath(clean.startsWith(base) ? clean.slice(base.length).replace(/^\/+/, '') : '');
       } else if (msg.action === 'hide-item') {
         // Remove one element from the page (a stats card, a highlight, a single
-        // field). The theme row is untouched — Restore brings it back.
+        // field). The theme row is untouched — Restore brings it back. The
+        // element is gone from the DOM now, so the ledger is its only way home
+        // after a refresh; both writes share this one PUT.
         const path = String(msg.path || '').trim();
         const cur = dataRef.current || {};
         const rows = Array.isArray(cur.theme_controls?.hidden_items)
           ? cur.theme_controls.hidden_items
           : [];
         if (!path || rows.includes(path)) return;
-        persist(setPath(cur, 'theme_controls.hidden_items', [...rows, path]), `${msg.label || 'Element'} removed — Restore to bring it back`);
+        const entry = makeRemoval({
+          kind: String(msg.kind || 'element'),
+          label: msg.label,
+          section: msg.section,
+          page: msg.page || pageInfoRef.current?.page || 'home',
+          path,
+        });
+        persist(
+          withRemoval(
+            setPath(cur, 'theme_controls.hidden_items', [...rows, path]),
+            entry
+          ),
+          `${entry.label || 'Element'} removed — Restore to bring it back`
+        );
+      } else if (msg.action === 'record-removal') {
+        // Something that is deleted outright (section, page, menu link) — there
+        // is no hidden path to flip back, so the entry carries the removed value
+        // itself and Restore re-inserts it at the same index.
+        const entry = makeRemoval({
+          kind: msg.kind,
+          label: msg.label,
+          section: msg.section,
+          page: msg.page || pageInfoRef.current?.page || 'home',
+          path: msg.path,
+          index: msg.index,
+          payload: msg.payload,
+        });
+        persist(withRemoval(dataRef.current || {}, entry), `${entry.label || 'Element'} removed — Restore to bring it back`);
+      } else if (msg.action === 'restore-removed') {
+        // Re-insert one removed value from the ledger (one PUT, undoable).
+        const entry = msg.entry || {};
+        const label = String(entry.label || '').trim() || 'Element';
+        persist(restoreEntry(dataRef.current || {}, entry), `${label} restored`);
+      } else if (msg.action === 'restore-all-removed') {
+        // Restore the whole ledger, or just the entries the panel listed.
+        const wanted = Array.isArray(msg.entries) && msg.entries.length ? msg.entries : null;
+        const cur = dataRef.current || {};
+        const all = Array.isArray(cur.theme_controls?.removed_items)
+          ? cur.theme_controls.removed_items
+          : [];
+        const picked = wanted || all;
+        if (!picked.length) return;
+        let next = cur;
+        // Oldest first, so the stored indexes still line up with the arrays.
+        [...picked].reverse().forEach((entry) => {
+          next = restoreEntry(next, entry);
+        });
+        persist(next, `${picked.length} removed element${picked.length === 1 ? '' : 's'} restored`);
       } else if (msg.action === 'restore-item') {
         // Put this one element back exactly as the shared theme shipped it.
         (async () => {
@@ -396,9 +534,13 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
         const siteSlug = slugRef.current;
         if (pageSlug && siteSlug && frameRef.current) {
           setFramePath(pageSlug);
-          frameRef.current.src = `${siteHref(siteCategoryRef.current, siteSlug)}/${pageSlug}?edit=1${
-            previewToken ? `&preview_token=${encodeURIComponent(previewToken)}` : ''
-          }`;
+          const q = new URLSearchParams({ edit: '1' });
+          if (previewToken) q.set('preview_token', previewToken);
+          if (previewTheme) {
+            q.set('preview_theme', previewTheme);
+            q.set('own', '1');
+          }
+          frameRef.current.src = `${siteHref(siteCategoryRef.current, siteSlug)}/${pageSlug}?${q.toString()}`;
         }
       } else if (msg.action === 'page-add') {
         (async () => {
@@ -460,7 +602,28 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
         })();
       } else if (msg.action === 'page-remove') {
         const rows = Array.isArray(dataRef.current?.theme_controls?.pages) ? dataRef.current.theme_controls.pages : [];
-        persist(setPath(dataRef.current || {}, 'theme_controls.pages', rows.filter((p) => p?.id !== msg.id)), 'Page removed');
+        const index = rows.findIndex((p) => p?.id === msg.id);
+        const removed = index >= 0 ? rows[index] : null;
+        // Deleting a page destroys it — keep the row so it can be brought back
+        // from the Removed list (its sections live in `page_blocks`).
+        const next = setPath(dataRef.current || {}, 'theme_controls.pages', rows.filter((p) => p?.id !== msg.id));
+        persist(
+          removed
+            ? withRemoval(
+                next,
+                makeRemoval({
+                  kind: 'page',
+                  label: removed.label || removed.slug || 'Page',
+                  section: removed.slug || '',
+                  page: pageInfoRef.current?.page || 'home',
+                  path: 'theme_controls.pages',
+                  index,
+                  payload: removed,
+                })
+              )
+            : next,
+          removed ? `Page “${removed.label || removed.slug}” removed — Restore to bring it back` : 'Page removed'
+        );
       } else if (msg.action === 'ai') {
         (async () => {
           const reply = (payload) =>
@@ -721,7 +884,7 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
     { scope: 'images', label: 'Original images', hint: 'Hero, banners & photos' },
     { scope: 'texts', label: 'Original wording', hint: 'All overridden copy & labels' },
     { scope: 'sections', label: 'Show all sections', hint: 'Un-hide sections and cards' },
-    { scope: 'removed', label: 'Bring back removed elements', hint: 'Texts you deleted from the page' },
+    { scope: 'removed', label: 'Clear the removed list', hint: 'Un-hide everything deleted' },
     { scope: 'style', label: 'Original colours & font', hint: 'Brand colour, font, section skin' },
     { scope: 'all', label: 'Restore the whole theme', hint: 'Everything above (contact details are kept)' },
   ];
@@ -753,6 +916,15 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
     } finally {
       setRestoring('');
     }
+  }
+
+  // Bring back one deleted element from the removal ledger (one PUT, undoable —
+  // the same engine the in-frame panel uses).
+  async function restoreRemoval(entry) {
+    if (!entry) return;
+    const info = describeRemoval(entry);
+    setRestoreOpen(false);
+    await persist(restoreEntry(dataRef.current || {}, entry), `${info.label} restored`);
   }
 
   // Command the frame's inline editor (same channel the theme page uses).
@@ -787,8 +959,9 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
 
   if (loading) {
     return (
-      <div className="py-10 text-center text-xs text-gray-400">
-        <Loader2 className="w-4 h-4 mx-auto animate-spin mb-2" /> Loading website data…
+      <div className="space-y-3">
+        <SkeletonPanel lines={3} />
+        <SkeletonPanel lines={5} />
       </div>
     );
   }
@@ -839,6 +1012,20 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
             )}
             Editing
           </button>
+          {pageInfo.pages.length > 1 && (
+            <select
+              value={pageInfo.page}
+              onChange={(e) => postToFrame({ action: 'open-page', page: e.target.value })}
+              title="Switch the page you are editing"
+              className="max-w-[130px] cursor-pointer rounded-full bg-white/15 px-2 py-1 text-[10px] font-bold text-white outline-none"
+            >
+              {pageInfo.pages.map((row) => (
+                <option key={row.id} value={row.id} className="text-slate-900">
+                  {row.label}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             onClick={() => postToFrame({ action: 'undo' })}
@@ -933,7 +1120,7 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
           <span className="text-[9px] font-black uppercase tracking-widest text-gray-400">Editing</span>
           <select
             value={tab}
-            onChange={(e) => setTab(e.target.value)}
+            onChange={(e) => pickTab(e.target.value)}
             className="max-w-[220px] px-2 py-1 rounded-md border border-gray-200 bg-white text-[11px] font-bold text-[#1D2B4F] focus:outline-none focus:border-[#EE6330]"
           >
             {tabs.map((t) => (
@@ -969,6 +1156,49 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
                 <p className="px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-gray-400">
                   Back to the shipped design
                 </p>
+                {/* What this site actually deleted — a blind "bring everything
+                    back" cannot restore a photo or a page, so each row is listed. */}
+                {(() => {
+                  const rows = Array.isArray(data?.theme_controls?.removed_items)
+                    ? data.theme_controls.removed_items
+                    : [];
+                  if (!rows.length) return null;
+                  return (
+                    <div className="mb-1 rounded-lg border border-amber-200 bg-amber-50/70 p-1">
+                      <p className="px-1 pb-0.5 text-[9px] font-bold uppercase tracking-wide text-[#B45309]">
+                        Removed ({rows.length})
+                      </p>
+                      <div className="max-h-40 space-y-0.5 overflow-y-auto">
+                        {rows.map((entry, i) => {
+                          const info = describeRemoval(entry);
+                          return (
+                            <div
+                              key={entry.id || `${entry.kind}-${entry.path}-${entry.index}-${i}`}
+                              className="flex items-center gap-1 rounded-md bg-white/70 px-1 py-0.5"
+                            >
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[10px] font-semibold text-[#1D2B4F]">
+                                  {info.label}
+                                </span>
+                                <span className="block truncate text-[9px] text-gray-400">
+                                  {[info.section, info.when].filter(Boolean).join(' • ')}
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                disabled={!!restoring}
+                                onClick={() => restoreRemoval(entry)}
+                                className="shrink-0 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
+                              >
+                                Restore
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
                 {RESTORE_SCOPES.map((row) => (
                   <button
                     key={row.scope}

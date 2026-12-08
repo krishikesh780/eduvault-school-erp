@@ -1,19 +1,25 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import WebsiteNoticesPanel from './WebsiteNoticesPanel';
 import {
   ArrowRight,
-  Building2,
+  ChevronDown,
   ChevronLeft,
-  ChevronRight,
+  ChevronUp,
   ExternalLink,
+  Eye,
   Globe,
+  LayoutGrid,
   Loader2,
+  Pencil,
   RefreshCw,
   Save,
   Sparkles,
+  TrendingUp,
   Upload,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { PageSkeleton } from './ui/Loading';
 import { apiFetch, resolveMediaUrl } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import AiWebsitePreviewFrame from './AiWebsitePreviewFrame';
@@ -21,10 +27,18 @@ import WebsiteGalleryManager from './WebsiteGalleryManager';
 import WebsiteVideoManager from './WebsiteVideoManager';
 import WebsiteReviewsManager from './WebsiteReviewsManager';
 import AdminSitePagesEditor from './AdminSitePagesEditor';
+import AdminThemeContentPanel from './AdminThemeContentPanel';
+import UpgradeDialog from './UpgradeDialog';
+import ThemeLivePreview from './ThemeLivePreview';
 import { THEME_IMAGE_SLOTS } from '../lib/themeImages';
 import { galleryPhotosOf } from '../lib/galleryPhotos';
-import { mergeLiveSamples, normalizeSiteTheme, SITE_SAMPLE_THEMES, siteThemeById } from '../lib/siteThemes';
-import { FONT_CATALOG, FONT_SCOPES, FONT_WEIGHTS, resolveFontChoice } from '../lib/siteFonts';
+import {
+  defaultThemeForCategory,
+  mergeLiveSamples,
+  normalizeSiteTheme,
+  orderThemesForCategory,
+  SITE_SAMPLE_THEMES,
+} from '../lib/siteThemes';
 import { siteHref } from '../lib/siteRoutes';
 
 const INP =
@@ -67,9 +81,9 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
   const [uploadingSlot, setUploadingSlot] = useState('');
   const [device, setDevice] = useState('desktop');
   const [refreshKey, setRefreshKey] = useState(0);
-  const [font, setFont] = useState({ family: '', scope: 'all', weight: 'regular' });
-  const [fontSaving, setFontSaving] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [entitlements, setEntitlements] = useState(null);
+  const navigate = useNavigate();
   const logoRef = useRef(null);
 
   const set = (key, val) => setForm((prev) => ({ ...prev, [key]: val }));
@@ -99,8 +113,6 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
     });
     setThemeImages(data.theme_images && typeof data.theme_images === 'object' ? data.theme_images : {});
     setPhotos(galleryPhotosOf(data));
-    const f = data?.theme_controls?.font;
-    setFont(f && typeof f === 'object' ? { family: f.family || '', scope: f.scope || 'all', weight: f.weight || 'regular' } : { family: '', scope: 'all', weight: 'regular' });
   }
 
   async function load() {
@@ -111,14 +123,20 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
         apiFetch('/billing/me/entitlements').catch(() => null),
       ]);
       if (ent) setEntitlements(ent);
-      const myCat = account?.business_category || 'school';
+      // Category comes from the tenant record, not the (possibly stale) site row.
+      const myCat = account?.business_category || data?.category || 'school';
       const rawSamples = Array.isArray(sampleRes?.samples) ? sampleRes.samples : [];
-      const mine = rawSamples.filter((s) => (s.category || 'school') === myCat);
-      const usable = mine.length ? mine : rawSamples;
-      const liveSamples = usable.length ? mergeLiveSamples(usable) : SITE_SAMPLE_THEMES;
-      hydrate(data, liveSamples);
+      const liveSamples = rawSamples.length ? mergeLiveSamples(rawSamples) : SITE_SAMPLE_THEMES;
+      // Every theme stays visible; the client's own business category is first
+      // and is also the default selection when nothing was chosen yet.
+      const ordered = orderThemesForCategory(liveSamples, myCat);
+      const stored = String(data?.theme_color || '').trim().toLowerCase();
+      const page = ordered.some((t) => t.id === stored)
+        ? data
+        : { ...data, theme_color: defaultThemeForCategory(ordered, myCat) };
+      hydrate(page, ordered);
       if (data.exists && data.slug) setPreviewSlug(data.slug);
-      if (usable.length) setSamples(liveSamples);
+      setSamples(ordered);
       if ((!data.exists || !data.slug) && sampleRes?.preview_slug) setPreviewSlug(sampleRes.preview_slug);
     } catch (err) {
       toast.error(err.message || 'Could not load website');
@@ -131,26 +149,39 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
     load();
   }, []);
 
-  const activeTheme = useMemo(() => siteThemeById(form.theme_color, samples), [form.theme_color, samples]);
-  const fontChoice = resolveFontChoice({ font });
   const usingOwnSite = Boolean(site?.exists) && !!previewSlug && previewSlug === site?.slug;
   const slug = previewSlug || site?.slug || 'delhi-public-international-academy';
   const siteBase = site?.public_path || siteHref(site?.category || account?.business_category, slug);
   const previewSrc = `${siteBase}?preview_theme=${encodeURIComponent(form.theme_color)}${
     usingOwnSite ? '&own=1' : ''
   }&_v=${refreshKey}`;
-  const idx = Math.max(0, samples.findIndex((t) => t.id === form.theme_color));
-
+  // Same public address as Super Admin's theme card thumbnails, but with the
+  // client's own published data (`own=1`) and no cache buster per card.
+  const thumbSrc = (themeId) =>
+    `${siteBase}?preview_theme=${encodeURIComponent(themeId)}${usingOwnSite ? '&own=1' : ''}`;
   // Plan gate: themes outside the client's tier stay visible but locked.
   const allowedThemeIds = Array.isArray(entitlements?.allowed_themes) ? entitlements.allowed_themes : null;
   const themeLocked = (themeId) => Boolean(allowedThemeIds) && !allowedThemeIds.includes(themeId);
-  const canEditMoreThemes = (themeId) => {
+  // Theme customisation (colours, sections, navbar, fonts) is a paid capability.
+  // Picking another design stays part of the free website builder.
+  const themeEditorOn = entitlements ? Boolean(entitlements?.features?.theme_editor) : true;
+  const siteEditorOn = entitlements ? Boolean(entitlements?.features?.site_editor) : true;  const canEditMoreThemes = (themeId) => {
     if (!entitlements) return true;
     const cap = Number(entitlements?.limits?.theme_edits_per_month || 0);
     if (cap === 0) return true;
     if ((entitlements?.usage?.themes_edited || []).includes(themeId)) return true;
     return Number(entitlements?.usage?.theme_edits_used || 0) < cap;
   };
+
+  // Active design as a catalogue row, so Step 1 can show one summary card
+  // (label + swatch + industry) instead of repeating the whole grid.
+  const currentTheme =
+    samples.find((t) => t.id === form.theme_color) || {
+      id: form.theme_color || 'emerald',
+      label: form.theme_color || 'Default design',
+      hex: '#1e3a8a',
+      category: site?.category || account?.business_category || 'school',
+    };
 
   async function selectTheme(themeId) {
     if (themeId === form.theme_color) return;
@@ -169,48 +200,26 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
         method: 'PUT',
         body: JSON.stringify({ theme_color: themeId }),
       });
-      if (res?.website) hydrate(res.website);
+      if (res?.website) hydrate(res.website, samples);
     } catch (err) {
       toast.error(err.message || 'Could not change design');
     }
   }
 
-  function move(delta) {
-    if (!samples.length) return;
-    const usable = samples.filter((t) => !themeLocked(t.id));
-    const list = usable.length ? usable : samples;
-    const pos = Math.max(0, list.findIndex((t) => t.id === form.theme_color));
-    selectTheme(list[(pos + delta + list.length) % list.length].id);
-  }
-
-  async function persistFont(next) {
-    setFontSaving(true);
-    try {
-      const controls = { ...(site?.theme_controls || {}), font: next };
-      const res = await apiFetch('/website/me/theme-controls', {
-        method: 'PUT',
-        body: JSON.stringify({ theme_controls: controls }),
-      });
-      const saved = res?.theme_controls?.font || next;
-      setFont({ family: saved.family || '', scope: saved.scope || 'all', weight: saved.weight || 'regular' });
-      if (res?.website) setSite(res.website);
-      else setSite((prev) => (prev ? { ...prev, theme_controls: res?.theme_controls || controls } : prev));
-      setRefreshKey((k) => k + 1);
-      toast.success('Font applied — live on every theme');
-    } catch (err) {
-      toast.error(err.message || 'Could not save font');
-    } finally {
-      setFontSaving(false);
+  // Super Admin parity: "Edit" opens the client's own site full-screen with the
+  // floating editor pill, exactly like Clients -> View -> Edit.
+  function openEditor(themeId) {
+    if (themeLocked(themeId)) {
+      toast.error(`This design is not included in your ${entitlements?.plan?.name || 'current'} plan. Upgrade to unlock it.`);
+      return;
     }
-  }
-
-  function saveFontChoice() {
-    const choice = resolveFontChoice({ font });
-    return persistFont({ family: choice.family, scope: choice.scope, weight: choice.weight });
-  }
-
-  function resetFontChoice() {
-    return persistFont({ family: '', scope: 'all', weight: 'regular' });
+    if (!siteEditorOn) {
+      toast.error(
+        `The advanced site editor is not included in ${entitlements?.plan?.name || 'your current plan'}. Upgrade to edit your pages.`
+      );
+      return;
+    }
+    navigate(`/website/edit?theme=${encodeURIComponent(themeId)}`);
   }
 
   async function handleLogo(file) {
@@ -247,7 +256,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
         method: 'PUT',
         body: JSON.stringify({ ...form, theme_color: form.theme_color }),
       });
-      if (res?.website) hydrate(res.website);
+      if (res?.website) hydrate(res.website, samples);
       setRefreshKey((k) => k + 1);
       if (!silent) toast.success('Saved');
       return true;
@@ -265,10 +274,10 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
       const saved = await handleSave(true);
       if (!saved) return;
       const res = await apiFetch('/website/me/publish', { method: 'POST', body: JSON.stringify({}) });
-      if (res?.website) hydrate(res.website);
-      toast.success(res?.message || 'Website is live.');
+      if (res?.website) hydrate(res.website, samples);
+      toast.success('Your website is live. Share the link with parents.');
     } catch (err) {
-      toast.error(err.message || 'Could not publish');
+      toast.error(err.message || 'Could not make it live');
     } finally {
       setPublishing(false);
     }
@@ -313,7 +322,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
     await persistImages(next, 'Image reset');
   }
 
-  if (loading) return <div className="p-8 text-sm text-slate-500">Loading...</div>;
+  if (loading) return <PageSkeleton variant="panel" />;
 
   return (
     <div className="space-y-3">
@@ -321,135 +330,147 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
       {step === 'theme' && (
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
-            <h2 className="text-xs sm:text-sm font-black text-slate-900">My Website · Step 1 — Live website design</h2>
+            <h2 className="text-xs sm:text-sm font-black text-slate-900">Design</h2>
             <div className="flex items-center gap-2">
               {entitlements?.plan?.name && (
                 <span
                   className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600"
                   title="Theme edits are counted per distinct design each month."
                 >
-                  {entitlements.plan.name} · {entitlements.usage?.theme_edits_used ?? 0}/
-                  {Number(entitlements.limits?.theme_edits_per_month || 0) || '∞'} edits
+                  {themeEditorOn
+                    ? `${entitlements.plan.name} · ${entitlements.usage?.theme_edits_used ?? 0}/${
+                        Number(entitlements.limits?.theme_edits_per_month || 0) || '∞'
+                      } edits`
+                    : `${entitlements.plan.name} · editor not included`}
                 </span>
               )}
-              <span className="text-[10px] sm:text-[11px] font-black text-slate-500 tabular-nums">{idx + 1} / {samples.length}</span>
+              <span className="text-[10px] sm:text-[11px] font-black text-slate-500 tabular-nums">
+                {samples.filter((t) => t.ownCategory).length || samples.length} for you · {samples.length} designs
+              </span>
             </div>
           </div>
 
+          {/* Design summary — the full catalogue (search + category filter) lives
+              on its own page, so this step stays a light editing surface. */}
           <div className="p-2 sm:p-3">
-            <AiWebsitePreviewFrame src={previewSrc} device={device === 'mobile' ? 'mobile' : 'desktop'} height={device === 'mobile' ? 720 : 640} title="Website design" />
-          </div>
+            <div className="rounded-2xl border-2 border-brand-200 ring-2 ring-brand-50 overflow-hidden">
+              <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,320px)_1fr]">
+                <div className="relative bg-slate-100 border-b sm:border-b-0 sm:border-r border-slate-200 overflow-hidden">
+                  <ThemeLivePreview
+                    src={thumbSrc(form.theme_color)}
+                    title={`${currentTheme.label} live preview`}
+                    height={560}
+                  />
+                  <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5">
+                    <span className="w-3 h-3 rounded-full ring-2 ring-white shadow" style={{ backgroundColor: currentTheme.hex }} />
+                    <span className="px-1.5 py-0.5 rounded bg-slate-900/80 text-[9px] font-bold uppercase tracking-wide text-white backdrop-blur">
+                      {String(currentTheme.category || 'school').replace(/_/g, ' ')}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-brand-600 text-[9px] font-black uppercase tracking-wide text-white">
+                      Selected
+                    </span>
+                  </div>
+                </div>
 
-          <div className="px-2 sm:px-3 pb-3 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => move(-1)}
-              aria-label="Previous design"
-              className="w-10 h-10 shrink-0 rounded-full border border-slate-300 bg-white text-slate-700 flex items-center justify-center hover:bg-slate-50"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <div className="flex-1 flex items-center justify-center gap-1.5 min-w-0">
-              <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: activeTheme.hex }} />
-              <span className="text-xs sm:text-sm font-black text-slate-900 truncate">{activeTheme.label}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => move(1)}
-              aria-label="Next design"
-              className="w-10 h-10 shrink-0 rounded-full border border-slate-300 bg-white text-slate-700 flex items-center justify-center hover:bg-slate-50"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
+                <div className="p-3 sm:p-4 flex flex-col gap-2">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Current design</div>
+                    <div className="text-sm font-black text-slate-900">{currentTheme.label}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">{currentTheme.tag || currentTheme.desc || ''}</div>
+                  </div>
 
-          <div className="flex items-center justify-center gap-1.5 pb-3">
-            {samples.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => selectTheme(t.id)}
-                aria-label={t.label}
-                title={themeLocked(t.id) ? 'Upgrade to unlock this design' : t.label}
-                className={`h-1.5 rounded-full transition-all ${
-                  themeLocked(t.id)
-                    ? 'w-1.5 bg-slate-200 opacity-50 cursor-not-allowed'
-                    : t.id === form.theme_color
-                      ? 'w-6 bg-slate-900'
-                      : 'w-1.5 bg-slate-300 hover:bg-slate-400'
-                }`}
-              />
-            ))}
-          </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <Link
+                      to="/website-themes"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-brand-600 text-white text-[11px] font-bold hover:bg-brand-700"
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" /> Change design
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => openEditor(form.theme_color)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Pencil className="w-3.5 h-3.5" /> Edit design
+                    </button>
+                    <a
+                      href={thumbSrc(form.theme_color)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> View
+                    </a>
+                  </div>
 
-          {/* Typography — one font chooser that works on every theme & category */}
-          <div className="px-3 sm:px-4 pb-3 space-y-2">
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 sm:p-3 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-slate-900">
-                  Website font <span className="text-slate-400 font-semibold">· applies to every theme</span>
-                </span>
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${fontChoice.isDefault ? 'bg-white text-slate-500 border-slate-200' : 'bg-brand-50 text-brand-700 border-brand-200'}`}>
-                  {fontChoice.isDefault ? 'Theme default' : fontChoice.label}
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
-                <select
-                  value={fontChoice.family || 'default'}
-                  onChange={(e) => setFont((f) => ({ ...f, family: e.target.value }))}
-                  className="w-full px-2 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white"
-                  aria-label="Font family"
-                >
-                  {FONT_CATALOG.map((f) => (
-                    <option key={f.id} value={f.id}>{f.label}</option>
-                  ))}
-                </select>
-                <select
-                  value={fontChoice.scope}
-                  onChange={(e) => setFont((f) => ({ ...f, scope: e.target.value }))}
-                  className="w-full px-2 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white"
-                  aria-label="Apply font to"
-                >
-                  {FONT_SCOPES.map((s) => (
-                    <option key={s.id} value={s.id}>{s.label}</option>
-                  ))}
-                </select>
-                <select
-                  value={fontChoice.weight}
-                  onChange={(e) => setFont((f) => ({ ...f, weight: e.target.value }))}
-                  className="w-full px-2 py-1.5 text-[11px] border border-slate-300 rounded-lg bg-white"
-                  aria-label="Font weight"
-                >
-                  {FONT_WEIGHTS.map((w) => (
-                    <option key={w.id} value={w.id}>{w.label}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 bg-white text-[12px] font-bold text-slate-800 truncate"
-                  style={{ fontFamily: fontChoice.isDefault ? undefined : fontChoice.stack, fontWeight: Number(fontChoice.weightValue) }}
-                >
-                  Aa — {form.brand_name || 'Your business'} 123
-                </span>
-                <button
-                  type="button"
-                  onClick={saveFontChoice}
-                  disabled={fontSaving}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-brand-600 text-white text-[10px] font-bold hover:bg-brand-700 disabled:opacity-50"
-                >
-                  {fontSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />} Apply
-                </button>
-                <button
-                  type="button"
-                  onClick={resetFontChoice}
-                  disabled={fontSaving}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[10px] font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-                >
-                  Reset default
-                </button>
+                  <p className="text-[11px] text-slate-500 pt-1">
+                    Pick a design. Your pages, photos and text stay exactly as they are.
+                  </p>
+                  {entitlements?.plan?.name && (
+                    <span className="self-start rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                      {themeEditorOn
+                        ? `${entitlements.plan.name} · ${entitlements.usage?.theme_edits_used ?? 0}/${
+                            Number(entitlements.limits?.theme_edits_per_month || 0) || '∞'
+                          } theme edits`
+                        : `${entitlements.plan.name} · theme editor upgrade required`}
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
+          </div>
+
+          {/* Theme performance report (Growth) — views, leads and conversion for
+              each design this month vs. last month. */}
+          <ThemeReportCard enabled={Boolean(entitlements?.features?.theme_reports)} />
+
+          {/* Theme controls — the exact Super Admin panel (sections, navbar, labels,
+              texts, gallery mode and typography) writing to this client's own site. */}
+          <div className="px-2 sm:px-3 pb-3">
+            <button
+              type="button"
+              onClick={() => {
+                if (!themeEditorOn) {
+                  toast.error(
+                    `The website & theme editor is not included in ${entitlements?.plan?.name || 'your current plan'}. Upgrade to customise the design.`
+                  );
+                  return;
+                }
+                setControlsOpen((v) => !v);
+              }}
+              aria-disabled={!themeEditorOn}
+              className={`w-full flex items-center justify-between gap-2 rounded-xl border px-3 py-2 ${
+                themeEditorOn
+                  ? 'border-slate-200 bg-slate-50 hover:bg-slate-100'
+                  : 'border-dashed border-slate-300 bg-slate-50/60 hover:bg-slate-100'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-black text-slate-900">
+                <LayoutGrid className={`w-3.5 h-3.5 ${themeEditorOn ? 'text-brand-600' : 'text-slate-400'}`} />
+                Theme controls
+                <span className="text-slate-400 font-semibold">· sections, navbar, texts, gallery &amp; font</span>
+              </span>
+              {themeEditorOn ? (
+                controlsOpen ? <ChevronUp className="w-3.5 h-3.5 text-slate-500" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+              ) : (
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-amber-700">
+                  Upgrade
+                </span>
+              )}
+            </button>
+            {controlsOpen && themeEditorOn && (
+              <div className="mt-2">
+                <AdminThemeContentPanel
+                  website={site || {}}
+                  scope="client"
+                  onSaved={(next) => {
+                    if (!next) return;
+                    hydrate({ ...(site || {}), ...next }, samples);
+                    setRefreshKey((k) => k + 1);
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           <div className="px-3 sm:px-4 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
@@ -458,7 +479,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
               onClick={onBuildWithAi}
               className="text-[11px] font-bold text-slate-600 hover:text-slate-900"
             >
-              Build with AI
+              Let AI write it instead
             </button>
             <button
               type="button"
@@ -474,7 +495,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
       {step === 'images' && (
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200">
-            <h2 className="text-xs sm:text-sm font-black text-slate-900">My Website · Step 2 — Photos &amp; gallery</h2>
+            <h2 className="text-xs sm:text-sm font-black text-slate-900">Photos &amp; gallery</h2>
           </div>
 
           <div className="p-2 sm:p-3 grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
@@ -560,7 +581,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
       {step === 'content' && (
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
-            <h2 className="text-xs sm:text-sm font-black text-slate-900">My Website · Step 3 — Edit every page, section &amp; text</h2>
+            <h2 className="text-xs sm:text-sm font-black text-slate-900">Pages, sections &amp; text</h2>
             <button
               type="button"
               onClick={onBuildWithAi}
@@ -600,7 +621,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
       {step === 'reviews' && (
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200">
-            <h2 className="text-xs sm:text-sm font-black text-slate-900">My Website · Customer reviews</h2>
+            <h2 className="text-xs sm:text-sm font-black text-slate-900">Customer reviews</h2>
             <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5">
               Approve, hide or add reviews. Add the feedback your team has collected — only approved reviews go live on your website.
             </p>
@@ -630,7 +651,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
       {step === 'notices' && (
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200">
-            <h2 className="text-xs sm:text-sm font-black text-slate-900">My Website · Notices &amp; updates</h2>
+            <h2 className="text-xs sm:text-sm font-black text-slate-900">Notices &amp; updates</h2>
             <p className="text-[10px] sm:text-[11px] text-slate-500 mt-0.5">
               Exam, result, holiday and activity notices published straight to the website notice board.
             </p>
@@ -660,7 +681,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
       {step === 'review' && (
         <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
           <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2">
-            <h2 className="text-xs sm:text-sm font-black text-slate-900">My Website · Step 4 — Review &amp; publish changes</h2>
+            <h2 className="text-xs sm:text-sm font-black text-slate-900">Review &amp; go live</h2>
             <div className="flex items-center gap-1">
               {['mobile', 'tablet', 'desktop'].map((d) => (
                 <button
@@ -723,7 +744,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black hover:bg-emerald-700 disabled:opacity-60"
                 >
                   {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
-                  Publish website
+                  Make it live
                 </button>
               )}
             </div>
@@ -740,5 +761,119 @@ function Field({ label, children, className = '' }) {
       <span className="block text-[11px] font-bold text-slate-600 mb-1">{label}</span>
       {children}
     </label>
+  );
+}
+
+/**
+ * Growth-only theme performance report: page views, leads and conversion per
+ * design for this month vs. last month. The API is gated too, so the locked
+ * state below is only about showing an honest upgrade prompt.
+ */
+function ThemeReportCard({ enabled }) {
+  const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    setLoading(true);
+    apiFetch('/website/me/theme-report')
+      .then((data) => {
+        if (alive) setReport(data);
+      })
+      .catch(() => {
+        if (alive) setReport(null);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [enabled]);
+
+  if (!enabled) {
+    return (
+      <div className="mx-2 mb-3 sm:mx-3 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-3">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-1.5 text-xs font-black text-slate-900">
+              <TrendingUp className="w-3.5 h-3.5 text-brand-600" /> Theme performance report
+            </div>
+            <p className="text-[11px] text-slate-500 mt-1">
+              See which design brings the most views and enquiries. Available on the Growth plan.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setUpgradeOpen(true)}
+            className="shrink-0 rounded-xl bg-brand-600 px-3 py-2 text-[11px] font-bold text-white hover:bg-brand-700"
+          >
+            Upgrade
+          </button>
+        </div>
+        <UpgradeDialog open={upgradeOpen} onClose={() => setUpgradeOpen(false)} defaultPlan="growth" />
+      </div>
+    );
+  }
+
+  const themes = report?.themes || [];
+  const totals = report?.totals || { views: 0, leads: 0 };
+
+  return (
+    <div className="mx-2 mb-3 sm:mx-3 rounded-2xl border border-slate-200 bg-white p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-black text-slate-900">
+          <TrendingUp className="w-3.5 h-3.5 text-brand-600" /> Theme performance report
+        </div>
+        <span className="text-[10px] font-bold text-slate-500 tabular-nums">
+          {report?.period || ''}
+          {report?.previous_period ? ` · vs ${report.previous_period}` : ''}
+        </span>
+      </div>
+
+      {loading ? (
+        <div className="py-4 text-center text-[11px] text-slate-500">Loading report…</div>
+      ) : !themes.length ? (
+        <p className="text-[11px] text-slate-500 mt-2">
+          No traffic recorded yet this month. Views and enquiries appear here once visitors open the live site.
+        </p>
+      ) : (
+        <>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <div className="rounded-xl bg-slate-50 p-2">
+              <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Views</div>
+              <div className="text-sm font-black text-slate-900 tabular-nums">{totals.views}</div>
+            </div>
+            <div className="rounded-xl bg-slate-50 p-2">
+              <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Leads</div>
+              <div className="text-sm font-black text-slate-900 tabular-nums">{totals.leads}</div>
+            </div>
+          </div>
+          <div className="mt-2 divide-y divide-slate-100">
+            {themes.slice(0, 5).map((row) => (
+              <div key={row.theme_key} className="flex items-center justify-between gap-2 py-1.5">
+                <div className="min-w-0">
+                  <div className="truncate text-[11px] font-bold text-slate-800">{row.label || row.theme_key}</div>
+                  <div className="text-[10px] text-slate-500 tabular-nums">
+                    <Eye className="inline w-3 h-3 mr-0.5" />
+                    {row.current?.views ?? 0} views · {row.current?.leads ?? 0} leads · {row.current?.conversion ?? 0}%
+                  </div>
+                </div>
+                <span
+                  className={`shrink-0 text-[10px] font-black tabular-nums ${
+                    (row.trend || 0) >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                  }`}
+                >
+                  {(row.trend || 0) >= 0 ? '+' : ''}
+                  {row.trend || 0}
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
   );
 }

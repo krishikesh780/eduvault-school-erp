@@ -1,22 +1,22 @@
 import React from 'react';
 
-// "Build with AI" generates a brand-new website; "My Website" edits the live one.
-// The chips are worded differently so the two flows are never confused.
-// AI flow is conversational: the client chats, AI picks theme + photos and writes pages.
+// "Edit my website" refines the site you already have; "Describe it (AI)" writes
+// a fresh one. Both live inside the single "My Website" door, so the chips use
+// client words (Design · Photos · Pages) and never platform jargon.
 export const AI_BUILDER_STEPS = [
-  { id: 'chat', label: 'Tell AI' },
-  { id: 'theme', label: 'Theme & photos' },
-  { id: 'content', label: 'AI writes content' },
-  { id: 'review', label: 'Review & publish new site' },
+  { id: 'chat', label: 'Describe it' },
+  { id: 'theme', label: 'Pick a design' },
+  { id: 'content', label: 'AI writes your pages' },
+  { id: 'review', label: 'Go live' },
 ];
 
 export const MANAGE_STEPS = [
-  { id: 'theme', label: 'Live design' },
-  { id: 'images', label: 'Live photos' },
-  { id: 'content', label: 'Live content' },
-  { id: 'reviews', label: 'Customer reviews' },
-  { id: 'notices', label: 'Notices & updates' },
-  { id: 'review', label: 'Publish changes' },
+  { id: 'theme', label: 'Design' },
+  { id: 'images', label: 'Photos' },
+  { id: 'content', label: 'Pages' },
+  { id: 'reviews', label: 'Reviews' },
+  { id: 'notices', label: 'Updates' },
+  { id: 'review', label: 'Go live' },
 ];
 
 export const BUILDER_STEPS = MANAGE_STEPS;

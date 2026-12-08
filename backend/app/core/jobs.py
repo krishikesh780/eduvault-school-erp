@@ -291,6 +291,17 @@ def send_instant_ack(
     db = SessionLocal()
     try:
         school = db.query(School).filter(School.id == school_id).first() if school_id else None
+        # Plan entitlement: the free tier has no email sending, so nothing goes
+        # out — no acknowledgement, no owner alert and no drip enrollment.
+        # The platform's own lead capture (`school_id is None`) is never gated.
+        from app.core import plans as _plans
+
+        plan_limits = _plans.resolve_limits(db, school_id)[0] if school_id else {}
+        is_platform = school_id is None
+        if not is_platform and not (plan_limits.get("email_send") or plan_limits.get("email_automation")):
+            return {"status": "skipped", "reason": "email_not_in_plan"}
+        # Only the marketing tier enrolls the multi-step drip.
+        drip_enabled = bool(plan_limits.get("email_automation")) if school_id else True
         brand, reply_to = _brand_for(db, school)
         site_row = (
             db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school_id).first()
@@ -360,7 +371,7 @@ def send_instant_ack(
         contact = _contact_for(db, school_id, name, email, phone, source, source_id)
 
         enrollment = None
-        if sequence is not None:
+        if sequence is not None and drip_enabled:
             enrollment = (
                 db.query(LeadEnrollment)
                 .filter(
@@ -413,6 +424,7 @@ def send_instant_ack(
             "website_inquiry": "new_enquiry",
             "admission": "new_admission",
             "saas_demo": "new_demo_request",
+            "upgrade_request": "new_demo_request",
         }.get(str(source or ""), "")
         if event:
             send_platform_alert(

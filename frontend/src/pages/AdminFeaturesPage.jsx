@@ -22,6 +22,7 @@ import { toast } from 'sonner';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { SkeletonList } from '../components/ui/Loading';
 
 const ICON_OPTIONS = [
   'LayoutDashboard',
@@ -48,6 +49,8 @@ const PERM_OPTIONS = [
   { value: 'manage_fees', label: 'Fees permission' },
   { value: 'manage_attendance', label: 'Attendance permission' },
   { value: 'manage_website', label: 'Website permission' },
+  { value: 'manage_notices', label: 'Notice Board permission' },
+  { value: 'manage_inquiries', label: 'Enquiries permission' },
   { value: 'manage_materials', label: 'Materials permission' },
   { value: 'manage_diary', label: 'Diary permission' },
   { value: 'manage_staff', label: 'Staff permission' },
@@ -477,12 +480,13 @@ export default function AdminFeaturesPage({ embedded = false }) {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         {[
           { label: 'Total Modules', value: stats.total_modules ?? '—' },
           { label: 'Active', value: stats.active_modules ?? '—' },
           { label: 'Custom Features', value: stats.custom_modules ?? '—' },
           { label: 'Client Schools', value: stats.total_schools ?? '—' },
+          { label: 'Pharmacy Clients', value: stats.pharmacy_clients ?? '—' },
         ].map((s) => (
           <div key={s.label} className="rounded-2xl border border-orange-100 bg-white p-4">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">{s.label}</div>
@@ -523,9 +527,7 @@ export default function AdminFeaturesPage({ embedded = false }) {
       </div>
 
       {loading ? (
-        <div className="p-10 text-center text-xs text-gray-500 flex items-center justify-center gap-2">
-          <Loader2 className="w-4 h-4 animate-spin" /> Loading feature registry…
-        </div>
+        <SkeletonList rows={6} />
       ) : tab === 'modules' ? (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">

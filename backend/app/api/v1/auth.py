@@ -77,6 +77,9 @@ class RegisterSchoolIn(BaseModel):
     board: Optional[str] = "CBSE"
     affiliation_no: Optional[str] = ""
     business_category: Optional[str] = "school"
+    # Chosen on the pricing card. `free` activates immediately; a paid tier is a
+    # sales conversation, so the tenant waits for platform approval.
+    plan_code: Optional[str] = ""
 
 
 def _pick_category(value: Optional[str]) -> str:
@@ -128,7 +131,8 @@ def _team_out(m: AdminTeamMember) -> dict:
     }
 
 
-def _staff_out(m, s: School) -> dict:
+def _staff_out(m, s: School, actor: Optional[dict] = None) -> dict:
+    perms = (actor or {}).get("permissions") or parse_school_permissions(m.permissions_json, m.role_label)
     return {
         "id": s.id,
         "school_id": s.id,
@@ -149,7 +153,9 @@ def _staff_out(m, s: School) -> dict:
         "review_note": getattr(s, "review_note", "") or "",
         "account_type": "staff",
         "team_role": m.role_label or "teacher",
-        "permissions": parse_school_permissions(m.permissions_json, m.role_label),
+        "role_id": getattr(m, "role_id", None),
+        "permission_codes": list(sorted((actor or {}).get("perms") or ())),
+        "permissions": perms,
     }
 
 
@@ -167,12 +173,52 @@ def _site_hint(db, school_id) -> dict:
     }
 
 
+def _plan_hint(db, school_id) -> dict:
+    """Current plan code/name on the auth payload.
+
+    One cheap read so the client shell can show "Free plan · Upgrade" without a
+    second request. Entitlements themselves still come from /billing/me/entitlements.
+    """
+    if db is None or not school_id:
+        return {}
+    try:
+        from app.core import plans as _plans
+        from app.models.models import ClientSubscription
+
+        # Self-heal: every tenant must land on a plan. A session for a school
+        # with no subscription row gets the free tier provisioned here, so the
+        # dashboard never shows "No plan assigned" after a deleted/backfilled
+        # row. An existing plan (paid or free) is never touched.
+        has_sub = (
+            db.query(ClientSubscription.id)
+            .filter(ClientSubscription.school_id == int(school_id))
+            .first()
+        )
+        if not has_sub:
+            _plans.ensure_entry_plan(db, school_id)
+
+        limits, meta = _plans.resolve_limits(db, school_id)
+        if not meta.get("assigned"):
+            return {"plan_code": "", "plan_name": "", "plan_assigned": False}
+        return {
+            "plan_code": (meta.get("code") or "").strip().lower(),
+            "plan_name": meta.get("name") or "",
+            "plan_assigned": True,
+            "plan_features": {
+                key: bool(limits.get(key))
+                for key in ("email_send", "team_roles", "theme_reports", "email_automation")
+            },
+        }
+    except Exception:  # noqa: BLE001 - never break login on billing
+        return {}
+
+
 def _payload_from_actor(actor: dict, db=None) -> dict:
     kind = actor["kind"]
     if kind == "team":
         payload = _team_out(actor["member"])
     elif kind == "staff":
-        payload = _staff_out(actor["staff"], actor["school"])
+        payload = _staff_out(actor["staff"], actor["school"], actor)
     else:
         payload = _school_out(actor["school"])
     payload["permissions"] = legacy_perms_view(actor)
@@ -180,6 +226,7 @@ def _payload_from_actor(actor: dict, db=None) -> dict:
     payload["roles"] = actor.get("roles") or []
     school = actor.get("school")
     payload.update(_site_hint(db, school.id if school else None))
+    payload.update(_plan_hint(db, school.id if school else None))
     user = actor.get("user")
     payload["user_id"] = user.id if user else payload.get("id")
     payload["auth_provider"] = "firebase" if user and user.firebase_uid and not user.firebase_uid.startswith("legacy:") else "local"
@@ -286,6 +333,66 @@ def _link_legacy(db: Session, email: str, target, kind: str, password: str) -> A
     return user
 
 
+def issue_sandbox_token(
+    db: Session,
+    school: "School",
+    request: Optional[Request] = None,
+    ttl_seconds: int = 1800,
+) -> dict:
+    """Mint a scoped bearer token for a Plugins-console sandbox tenant.
+
+    Hard-refuses anything that is not a sandbox account: the console must never
+    be able to obtain a tenant token for a real client, so the sandbox check is
+    here (server-side) and not only in the caller.
+    """
+    from app.core.auth import _access_ttl  # local: avoids a circular import at module load
+    from app.core.plugin_registry import is_sandbox_school
+
+    if not is_sandbox_school(school):
+        raise HTTPException(status_code=403, detail="Only sandbox tenants can be previewed from the console.")
+    if not school.is_active:
+        raise HTTPException(status_code=403, detail="Sandbox tenant is disabled.")
+
+    email = (school.email or "").strip().lower()
+    user = db.query(AuthUser).filter(AuthUser.email == email).first()
+    if not user:
+        # Two panels opening at once must not race into a duplicate identity:
+        # the losing insert rolls back and reuses the winner's row.
+        from sqlalchemy.exc import IntegrityError
+
+        try:
+            user = _link_legacy(db, email, school, "school", secrets.token_urlsafe(18))
+        except IntegrityError:
+            db.rollback()
+            user = db.query(AuthUser).filter(AuthUser.email == email).first()
+            if not user:
+                raise HTTPException(status_code=409, detail="Sandbox identity could not be created. Retry.")
+    elif user.school_id != school.id:
+        user.school_id = school.id
+        db.commit()
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="Sandbox identity is disabled.")
+
+    from app.core.auth import create_access_token  # already imported above; kept explicit for clarity
+
+    access = create_access_token(
+        user.id,
+        _primary_role(db, user),
+        kind=_user_kind(user),
+        uid=user.firebase_uid,
+        school_id=user.school_id,
+        perms_version=user.perms_version or 1,
+    )
+    return {
+        "access_token": access,
+        "token_type": "bearer",
+        # Preview tokens are deliberately shorter than a real session.
+        "expires_in": min(int(ttl_seconds or 1800), _access_ttl()),
+        "school_id": school.id,
+        "email": email,
+    }
+
+
 def _firebase_should_fallback(code: str, email: str) -> bool:
     """Decide whether a Firebase sign-in failure should fall back to the legacy path.
 
@@ -295,6 +402,14 @@ def _firebase_should_fallback(code: str, email: str) -> bool:
     """
     if code in ("USER_DISABLED", "TOO_MANY_ATTEMPTS_TRY_LATER"):
         return False
+    # Sandbox tenants created by the Super Admin Plugins console are QA accounts
+    # whose password lives only in this database; never let an auth-provider
+    # identity shadow them.
+    from app.core.plugin_registry import SANDBOX_EMAIL_PREFIX
+
+    normalized = (email or "").strip().lower()
+    if normalized.startswith(SANDBOX_EMAIL_PREFIX) and normalized.endswith("@eduvault.in"):
+        return True
     if code in ("INVALID_LOGIN_CREDENTIALS", "INVALID_PASSWORD", "INVALID_EMAIL", "EMAIL_NOT_FOUND"):
         return fb.get_user_by_email(email) is None
     return True
@@ -623,6 +738,12 @@ def register_school(body: RegisterSchoolIn, request: Request, db: Session = Depe
     ):
         raise HTTPException(status_code=409, detail="This email is already registered.")
 
+    # Free is self-serve: the visitor clicked "Start free" on the pricing card, so
+    # the tenant must be usable the moment registration returns. Any paid tier is
+    # a sales conversation and keeps the platform-approval gate.
+    plan_code = (body.plan_code or "").strip().lower()
+    free_signup = plan_code in ("", "free")
+
     school = School(
         school_name=body.school_name.strip(),
         principal_name=body.principal_name.strip(),
@@ -634,12 +755,25 @@ def register_school(body: RegisterSchoolIn, request: Request, db: Session = Depe
         affiliation_no=(body.affiliation_no or "").strip(),
         business_category=_pick_category(body.business_category),
         role="school",
-        # Never grant production features on self-registration.
-        status="pending",
+        # Never grant production features on self-registration — except the free
+        # tier, which is a real plan and needs a usable account from minute one.
+        status="active" if free_signup else "pending",
+        approved_at=datetime.now(timezone.utc) if free_signup else None,
     )
     db.add(school)
     db.commit()
     db.refresh(school)
+
+    # Entry plan on a trial, so the studio's build button works from minute one.
+    # Never fatal: a tenant without a plan still logs in and is told plainly.
+    try:
+        from app.core import plans as _plans
+
+        _plans.ensure_entry_plan(db, school.id)
+    except Exception as exc:  # noqa: BLE001 - signup must not fail on billing setup
+        # Not fatal: `_plan_hint` provisions the free tier on the first login.
+        log.warning("free plan provisioning failed for school %s: %s", school.id, exc)
+        db.rollback()
 
     firebase_uid = fb.create_user(email, body.password) if fb.is_configured() else None
     user = AuthUser(
@@ -656,7 +790,30 @@ def register_school(body: RegisterSchoolIn, request: Request, db: Session = Depe
     tokens = _issue_tokens(db, user, request)
     _, ip = _client_meta(request)
     write_audit(db, "auth.register.school", actor_user_id=user.id, school_id=school.id,
-                target=email, ip=ip, meta={"school": school.school_name})
+                target=email, ip=ip, meta={"school": school.school_name, "plan_code": plan_code})
+
+    # Paid tiers are a sales conversation: record the intent so the desk can call.
+    # Free self-activates, so nothing is queued for it.
+    if not free_signup:
+        try:
+            from app.models.models import SaasDemoEnquiry
+
+            db.add(
+                SaasDemoEnquiry(
+                    name=(school.principal_name or school.school_name or "")[:140],
+                    school_name=(school.school_name or "")[:180],
+                    phone=(school.phone or "")[:40] or "—",
+                    email=(school.email or "")[:160],
+                    category=(school.business_category or "")[:40],
+                    plan_code=plan_code[:40],
+                    source="signup",
+                    status="new",
+                    notes=f"Requested {plan_code} at signup. Awaiting platform approval.",
+                )
+            )
+            db.commit()
+        except Exception:  # noqa: BLE001 - the lead row must never fail signup
+            db.rollback()
 
     # Data-receipt alert: the platform hears about every new client signup.
     import threading
@@ -671,7 +828,10 @@ def register_school(body: RegisterSchoolIn, request: Request, db: Session = Depe
                 "name": school.principal_name or school.school_name,
                 "brand": school.school_name,
                 "phone": school.phone or "",
-                "summary": f"New client signup from {school.city or 'unknown city'} ({school.board}).",
+                "summary": (
+                    f"New client signup from {school.city or 'unknown city'} ({school.board})."
+                    + (f" Plan: {plan_code}." if plan_code and not free_signup else " Plan: free.")
+                ),
             },
         ),
         daemon=True,

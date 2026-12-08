@@ -24,6 +24,7 @@ import {
 import { toast } from 'sonner';
 import { apiFetch, getToken } from '../api/client';
 import FeeConfigPanel from '../components/FeeConfigPanel';
+import { SkeletonTable } from '../components/ui/Loading';
 
 function inr(n) {
   return `₹${Number(n || 0).toLocaleString('en-IN')}`;
@@ -520,7 +521,7 @@ export default function FeesPage() {
           </div>
 
           {loading ? (
-            <div className="p-10 text-center text-xs text-slate-500">Loading class-wise fee report...</div>
+            <SkeletonTable rows={5} cols={4} className="rounded-none border-0" />
           ) : classes.length === 0 ? (
             <div className="p-12 text-center text-xs text-slate-500">
               No enrolled classes yet. Enroll students via Admissions to start tracking class-wise fees.
@@ -645,7 +646,7 @@ export default function FeesPage() {
 
           <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-xs">
             {loading ? (
-              <div className="p-10 text-center text-xs text-slate-500">Loading student fee ledger...</div>
+              <SkeletonTable rows={6} cols={5} className="rounded-none border-0" />
             ) : (data.student_ledger || []).length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-500">No students match this filter.</div>
             ) : (
@@ -802,7 +803,7 @@ export default function FeesPage() {
       {view === 'invoices' && (
         <div className="no-print bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-xs">
           {loading ? (
-            <div className="p-10 text-center text-xs text-slate-500">Loading fee register...</div>
+            <SkeletonTable rows={6} cols={6} className="rounded-none border-0" />
           ) : data.items.length === 0 ? (
             <div className="p-10 text-center text-xs text-slate-500">No fee invoices match this filter.</div>
           ) : (

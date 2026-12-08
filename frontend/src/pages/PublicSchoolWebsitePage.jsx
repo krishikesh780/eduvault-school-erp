@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -45,6 +45,8 @@ import NoticeBoard from '../components/themes/NoticeBoard';
 import ReviewsSection from '../components/themes/ReviewsSection';
 import { INLINE_MSG } from '../lib/inlineEditor';
 import { onEditorEvent } from '../lib/editorBus';
+import { editorPages as buildEditorPages } from '../lib/siteEditorPages';
+import { PageSkeleton } from '../components/ui/Loading';
 
 const CLASSES = [
   'Nursery', 'LKG', 'UKG', 'Class I', 'Class II', 'Class III', 'Class IV', 'Class V',
@@ -387,33 +389,24 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
     }
   }
 
-  if (loading) {
-    return <div className="min-h-screen flex items-center justify-center bg-white text-sm text-neutral-500">Loading website...</div>;
-  }
-
-  if (notFound || !data?.website) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-white p-6 text-center space-y-3">
-        <GraduationCap className="w-10 h-10 text-neutral-400" />
-        <h1 className="text-xl font-bold text-neutral-900">Website Not Found</h1>
-        <p className="text-xs text-neutral-500">This website has not been published yet.</p>
-        <Link to="/" className="px-4 py-2 bg-neutral-900 text-white text-xs font-semibold">Back to Home</Link>
-      </div>
-    );
-  }
-
+  // Every hook below runs on every render, including the loading and not-found
+  // renders, so the early returns live AFTER the last hook (see below).
+  const site = data?.website || null;
   const isDraftPreview = Boolean(searchParams.get('pv_name') || searchParams.get('pv_draft'));
   // `own=1` means "preview another design with MY data" — real copy, no demo text.
   const sampleMode = Boolean(previewTheme) && !ownPreview;
-  const w = sampleMode
-    ? (isDraftPreview ? draftIdentity(data.website, searchParams) : sampleIdentity(data.website))
-    : data.website;
-  const notices = data.notices || [];
+  const w = site
+    ? sampleMode
+      ? (isDraftPreview ? draftIdentity(site, searchParams) : sampleIdentity(site))
+      : site
+    : null;
+  const notices = data?.notices || [];
+  const noticeMeta = data?.notice_meta || null;
   const controls = getThemeControls(w);
-  const pal = buildThemePalette(brandColorOverride(controls) || w.theme_swatch || w.theme_color);
+  const pal = buildThemePalette(brandColorOverride(controls) || w?.theme_swatch || w?.theme_color);
   // Client-added pages (Add → Page): a real URL segment resolves to the page by
   // slug/id, so /school/{slug}/{page-slug} renders inside every theme family.
-  const matchedPage = section && !PAGE_KEYS.includes(section) ? findPage(controls, section) : null;
+  const matchedPage = site && section && !PAGE_KEYS.includes(section) ? findPage(controls, section) : null;
   const customPage = matchedPage || null;
   const currentPage = customPage ? customPage.id : activePage;
   const { editMode, ed, edImg, edLogo, t, ts, tn } = useSiteInlineEdit(w);
@@ -427,14 +420,164 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
   if (searchParams.get('chrome') === 'host') qsParams.set('chrome', 'host');
   const qs = qsParams.toString() ? `?${qsParams.toString()}` : '';
   // Industry namespace for every internal link: `/tax/kumar-tax`, `/gym/iron-house`.
-  const siteBase = siteBasePath(data.website?.category || w.category, slug);
+  const siteBase = siteBasePath(site?.category || w?.category, slug);
   siteBaseRef.current = siteBase;
 
   // Every theme carries its own navbar (Tax → Services / Individuals, University
   // → Programmes / Placements) — the same one the Design Portfolio preview shows.
-  const navLinks =
-    themeNavItems(w.theme_content, slug, qs, w.theme_design, '', w, getThemeControls(w), canonicalPrefix) ||
-    siteNav(getThemeControls(w), slug, qs, canonicalPrefix);
+  const navLinks = site
+    ? themeNavItems(w.theme_content, slug, qs, w.theme_design, '', w, getThemeControls(w), canonicalPrefix) ||
+      siteNav(getThemeControls(w), slug, qs, canonicalPrefix)
+    : [];
+  // Pharmacy stores publish a QR price list; surface it in the live site navbar
+  // (never on subdomain hosting, where only website routes exist).
+  const isPharmacySite = String(site?.category || w?.category || '').toLowerCase() === 'pharmacy';
+  if (isPharmacySite && !slugOverride && site) {
+    navLinks.push({ id: 'price_list', label: 'Price List', to: `/pharmacy/${slug}/catalog` });
+  }
+
+  // ── Editor bridge: which page is open, and which pages exist ────────────────
+  // The console editor needs to know the page list to offer a switcher, and the
+  // in-frame panel needs the current page to list that page's elements. Both are
+  // published on <body> only in edit mode, so a visitor's DOM is unchanged.
+  const editorPages = useMemo(() => {
+    const rows = buildEditorPages({ navLinks, controls });
+    return rows.map((row) => ({
+      id: row.id,
+      label: row.label,
+      // For a single-page (AI) layout the page is a section anchor, not a URL.
+      section: row.section,
+      anchor: row.mode === 'anchor' ? row.section : '',
+      href: row.to,
+      hidden: row.hidden,
+    }));
+  }, [navLinks, controls]);
+
+  useEffect(() => {
+    if (!editMode) return undefined;
+    document.body.dataset.sitePage = currentPage || 'home';
+    document.body.dataset.sitePages = JSON.stringify(editorPages);
+    // The removal ledger, so the in-frame panel can list (and restore) everything
+    // this site deleted without a second API call. Written only when it changes,
+    // because this effect also runs on every re-render.
+    const removedJson = JSON.stringify(
+      Array.isArray(controls?.removed_items) ? controls.removed_items : []
+    );
+    if (document.body.dataset.siteRemoved !== removedJson) {
+      document.body.dataset.siteRemoved = removedJson;
+    }
+    // Tell the console which page is open and which pages exist, so its switcher
+    // mirrors this theme's real navbar (no hardcoded page lists anywhere).
+    try {
+      window.parent?.postMessage(
+        {
+          type: INLINE_MSG,
+          action: 'page-state',
+          page: currentPage || 'home',
+          pages: editorPages.map(({ id, label, section, anchor, href }) => ({ id, label, section, anchor, href })),
+        },
+        '*'
+      );
+    } catch {
+      /* cross-origin parent — nothing to do */
+    }
+    return undefined;
+  }, [editMode, currentPage, editorPages, controls]);
+
+  // The in-frame panel asks to switch page (chips) — same router call as a nav
+  // click, so nothing in the editor reloads.
+  useEffect(() => {
+    if (!editMode) return undefined;
+    const onLocalPage = (event) => {
+      const wanted = String(event?.detail?.page || '').trim();
+      if (!wanted) return;
+      const row = editorPages.find((r) => r.id === wanted || r.section === wanted);
+      if (!row) return;
+      if (row.anchor) {
+        document.getElementById(row.anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      if (row.href) navigate(row.href);
+    };
+    window.addEventListener('site:open-page', onLocalPage);
+    return () => window.removeEventListener('site:open-page', onLocalPage);
+  }, [editMode, editorPages, navigate]);
+
+  // Let the panel know the page changed so it re-scans that page's elements.
+  useEffect(() => {
+    if (!editMode) return undefined;
+    window.dispatchEvent(new CustomEvent('site:page-changed', { detail: { page: currentPage || 'home' } }));
+    return undefined;
+  }, [editMode, currentPage]);
+
+  // The console (or the in-frame panel) asks for a page: route there client-side
+  // and, for the single-page AI layout, scroll to the matching section instead.
+  useEffect(() => {
+    if (!editMode) return undefined;
+    const onHostPage = (event) => {
+      const msg = event.data;
+      if (!msg || msg.type !== INLINE_MSG || msg.action !== 'open-page') return;
+      const wanted = String(msg.page || '').trim();
+      if (!wanted) return;
+      const row = editorPages.find((r) => r.id === wanted || r.section === wanted);
+      if (!row) return;
+      if (row.anchor) {
+        document.getElementById(row.anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+      if (row.href) navigate(row.href);
+    };
+    window.addEventListener('message', onHostPage);
+    return () => window.removeEventListener('message', onHostPage);
+  }, [editMode, editorPages, navigate]);
+
+  // In the editor, a nav click must NOT reload the frame: a reload closes the
+  // panel, drops the unsaved draft and loses the undo history. Only plain
+  // left-clicks on links that stay inside this site are rerouted; forms, the
+  // WhatsApp/help CTAs, downloads, new tabs and external links are untouched.
+  useEffect(() => {
+    if (!editMode) return undefined;
+    const onClick = (event) => {
+      if (event.defaultPrevented) return;
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = event.target?.closest?.('a[href]');
+      if (!anchor) return;
+      if (anchor.target && anchor.target !== '_self') return;
+      if (anchor.hasAttribute('download')) return;
+      const href = anchor.getAttribute('href') || '';
+      if (!href.startsWith('/') || href.startsWith('//')) return;
+      const base = siteBaseRef.current;
+      if (!base || !(href === base || href.startsWith(`${base}/`) || href.startsWith(`${base}?`))) return;
+      event.preventDefault();
+      navigate(href);
+      try {
+        window.parent?.postMessage({ type: INLINE_MSG, action: 'page-changed', href }, '*');
+      } catch {
+        /* cross-origin parent — nothing to do */
+      }
+    };
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, [editMode, navigate]);
+
+  // ── Early returns AFTER every hook ─────────────────────────────────────────
+  // A hook may never sit below a conditional `return`: the first paint is the
+  // loading state, so the hook list would grow on the second render and React
+  // throws "Rendered more hooks than during the previous render".
+  if (loading) {
+    return <PageSkeleton variant="site" />;
+  }
+
+  if (notFound || !site) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-white p-6 text-center space-y-3">
+        <GraduationCap className="w-10 h-10 text-neutral-400" />
+        <h1 className="text-xl font-bold text-neutral-900">Website Not Found</h1>
+        <p className="text-xs text-neutral-500">This website has not been published yet.</p>
+        <Link to="/" className="px-4 py-2 bg-neutral-900 text-white text-xs font-semibold">Back to Home</Link>
+      </div>
+    );
+  }
 
   const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
     student_name: p.caption || `School Photo ${i + 1}`,
@@ -454,6 +597,10 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
     `Hello ${w.brand_name}, I would like information about admissions for ${admissionSession(w)}.`,
   );
 
+  // Plan gate: the free tier has no enquiry form, so every form is replaced by
+  // the phone / WhatsApp fallback and the API rejects posts anyway.
+  const inquiriesEnabled = data?.inquiries_enabled !== false;
+
   const themeKey = (w.theme_layout || w.theme_color || '').toLowerCase();
   const sharedThemeProps = {
     slug,
@@ -464,6 +611,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
     customPage,
     w,
     notices,
+    noticeMeta,
     pal,
     waHref,
     isSample: sampleMode,
@@ -482,7 +630,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
     sendingAdmInquiry,
     mapUrl: mapEmbedUrl(w.google_maps_url),
     navItems: navLinks,
-    hasAdmissionForm: true,
+    hasAdmissionForm: inquiriesEnabled,
     hasEnquiryForm: false,
   };
 
@@ -1099,23 +1247,41 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
             <div style={{ backgroundColor: pal.s600 }} className="text-white py-12 px-5">
               <div className="max-w-4xl mx-auto">
                 <p className="text-xs font-bold uppercase tracking-widest text-white/80">
-                  Session {admissionSession(w)} · {w.admissions_open ? 'Admissions Open' : 'Closed'}
+                  {et(controls, 'admissions_kicker', `Session ${admissionSession(w)} · ${w.admissions_open ? 'Admissions Open' : 'Closed'}`)}
                 </p>
                 <h1 className="text-2xl sm:text-4xl font-black uppercase tracking-tight mt-1">
                   {t(controls, 'admissions_page_title', 'Admission Enquiry')}
                 </h1>
                 {w.classes_offered && (
-                  <p className="text-xs sm:text-sm text-white/85 mt-2">{w.classes_offered}</p>
+                  <p className="text-xs sm:text-sm text-white/85 mt-2">{et(controls, 'classes_offered', w.classes_offered)}</p>
                 )}
               </div>
             </div>
 
             <section className="max-w-4xl mx-auto px-5 py-12 space-y-6">
-              {w.admissions_open ? (
+              {!inquiriesEnabled ? (
+                <div className="border border-neutral-200 p-8 text-center text-sm text-neutral-600 space-y-3">
+                  <p>Online enquiries are not available on this website.</p>
+                  <p className="font-semibold text-neutral-900">
+                    {w.phone ? <a href={`tel:${w.phone}`} className="hover:underline">{w.phone}</a> : 'Please visit the campus office.'}
+                  </p>
+                  {waHref && (
+                    <a
+                      href={waHref}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex px-5 py-2.5 text-white text-xs font-bold uppercase tracking-wider items-center gap-2"
+                      style={{ backgroundColor: pal.s600 }}
+                    >
+                      <MessageCircle className="w-4 h-4" /> {t(controls, 'contact_whatsapp_cta', 'WhatsApp Desk')}
+                    </a>
+                  )}
+                </div>
+              ) : w.admissions_open ? (
                 <form onSubmit={handleAdmissionInquirySubmit} className="bg-white border border-neutral-200 p-6 sm:p-8 space-y-5">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Your Name *</label>
+                      <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_name', 'Your Name *')}</label>
                       <input
                         required
                         value={admInquiry.name}
@@ -1124,7 +1290,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-600 mb-1">Phone / Mobile Number *</label>
+                      <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_phone', 'Phone / Mobile Number *')}</label>
                       <input
                         required
                         type="tel"
@@ -1135,12 +1301,12 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">Your Inquiry</label>
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_inquiry', 'Your Inquiry')}</label>
                     <textarea
                       rows={4}
                       value={admInquiry.message}
                       onChange={(e) => setAdmInquiry({ ...admInquiry, message: e.target.value })}
-                      placeholder="Class, session, fee structure or anything you want to ask…"
+                      placeholder={t(controls, 'form_inquiry_placeholder', 'Class, session, fee structure or anything you want to ask…')}
                       className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none"
                     />
                   </div>
@@ -1151,7 +1317,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                     style={{ backgroundColor: pal.s600 }}
                   >
                     <Send className="w-4 h-4" />
-                    {sendingAdmInquiry ? 'Submitting...' : 'Submit Inquiry'}
+                    {sendingAdmInquiry ? t(controls, 'btn_sending', 'Submitting...') : t(controls, 'btn_submit_inquiry', 'Submit Inquiry')}
                   </button>
                 </form>
               ) : (
@@ -1169,7 +1335,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
             <div style={{ backgroundColor: pal.s600 }} className="text-white py-12 px-5">
               <div className="max-w-5xl mx-auto">
                 <h1 className="text-2xl sm:text-4xl font-black uppercase tracking-tight">{t(controls, 'academics_page_title', 'Academics')}</h1>
-                {w.classes_offered && <p className="text-xs sm:text-sm text-white/85 mt-1">{w.classes_offered}</p>}
+                {w.classes_offered && <p className="text-xs sm:text-sm text-white/85 mt-1">{et(controls, 'academics_page_classes', w.classes_offered)}</p>}
               </div>
             </div>
             <section className="max-w-5xl mx-auto px-5 py-14">
@@ -1194,7 +1360,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
             <div style={{ backgroundColor: pal.s600 }} className="text-white py-12 px-5">
               <div className="max-w-6xl mx-auto">
                 <h1 className="text-2xl sm:text-4xl font-black uppercase tracking-tight">{t(controls, 'gallery_page_title', 'Gallery')}</h1>
-                <p className="text-xs sm:text-sm text-white/85 mt-1">Student achievers and campus highlights</p>
+                <p className="text-xs sm:text-sm text-white/85 mt-1">{t(controls, 'gallery_page_subtitle', 'Student achievers and campus highlights')}</p>
               </div>
             </div>
 
@@ -1277,9 +1443,9 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
             <section className="max-w-4xl mx-auto px-5 py-14 space-y-8">
               <p className="text-sm text-neutral-700 leading-7">{ed('about_description', w.about_description, 'longtext')}</p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">Board</span><strong className="text-neutral-900 mt-1 block">{w.board || 'CBSE'}</strong></div>
-                <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">Affiliation No.</span><strong className="text-neutral-900 mt-1 block">{w.affiliation_no || 'Verified'}</strong></div>
-                <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">School Code</span><strong className="text-neutral-900 mt-1 block">{w.school_code || 'Verified'}</strong></div>
+                <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">{t(controls, 'board_label', 'Board')}</span><strong className="text-neutral-900 mt-1 block">{et(controls, 'board_value', w.board || 'CBSE')}</strong></div>
+                <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">{t(controls, 'affiliation_label', 'Affiliation No.')}</span><strong className="text-neutral-900 mt-1 block">{et(controls, 'affiliation_value', w.affiliation_no || 'Verified')}</strong></div>
+                <div className="p-4 border border-neutral-200"><span className="text-neutral-500 block">{t(controls, 'school_code_label', 'School Code')}</span><strong className="text-neutral-900 mt-1 block">{et(controls, 'school_code_value', w.school_code || 'Verified')}</strong></div>
               </div>
               {(w.principal_message || w.leader_name) && (
                 <div className="p-7 text-white grid sm:grid-cols-[auto,1fr] gap-5 items-start" style={{ backgroundColor: pal.s600 }}>
@@ -1294,15 +1460,15 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                   )}
                   <div className="space-y-2">
                     <p className="text-xs font-bold uppercase tracking-widest text-white/75">
-                      {w.leader_designation ? `${w.leader_designation}'s Message` : "Principal's Message"}
+                      {w.leader_designation ? `${w.leader_designation}'s Message` : t(controls, 'principal_message_title', "Principal's Message")}
                     </p>
-                    {w.principal_message && <p className="text-base italic leading-relaxed">"{w.principal_message}"</p>}
-                    {w.leader_quote && <p className="text-xs font-semibold text-white/85">{w.leader_quote}</p>}
+                    {w.principal_message && <p className="text-base italic leading-relaxed">"{ed('principal_message', w.principal_message, 'longtext')}"</p>}
+                    {w.leader_quote && <p className="text-xs font-semibold text-white/85">{ed('leader_quote', w.leader_quote)}</p>}
                     {(w.leader_name || w.principal_name) && (
                       <p className="text-xs font-bold pt-2">
-                        — {w.leader_name || w.principal_name}
+                        — {ed('leader_name', w.leader_name || w.principal_name)}
                         {w.leader_designation ? `, ${w.leader_designation}` : ', Principal'}
-                        {w.leader_experience ? ` · ${w.leader_experience}` : ''}
+                        {w.leader_experience ? ` · ${ed('leader_experience', w.leader_experience)}` : ''}
                       </p>
                     )}
                   </div>
@@ -1314,7 +1480,16 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
 
         {/* -------- NOTICES / UPDATES PAGE -------- */}
         {activePage === 'notices' && (
-          <NoticeBoard notices={notices} pal={pal} brand={w.brand_name} site={w} />
+          <NoticeBoard
+            notices={notices}
+            pal={pal}
+            brand={w.brand_name}
+            site={w}
+            controls={controls}
+            copy={noticeMeta?.copy}
+            category={noticeMeta?.category}
+            sample={sampleMode}
+          />
         )}
 
         {/* -------- CONTACT PAGE -------- */}
@@ -1327,7 +1502,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
             </div>
             <section className="max-w-5xl mx-auto px-5 py-14 space-y-8">
               <div className="border border-neutral-200 p-6 space-y-4">
-                <h2 className="text-sm font-extrabold uppercase tracking-wider text-neutral-900">Campus Office</h2>
+                <h2 className="text-sm font-extrabold uppercase tracking-wider text-neutral-900">{t(controls, 'contact_office_title', 'Campus Office')}</h2>
                 <div className="space-y-3 text-sm text-neutral-600">
                   {w.address && (
                     <p className="flex items-start gap-2.5">
@@ -1350,7 +1525,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                     className="inline-flex px-5 py-2.5 text-white text-xs font-bold uppercase tracking-wider items-center justify-center gap-2"
                     style={{ backgroundColor: pal.s600 }}
                   >
-                    <MessageCircle className="w-4 h-4" /> WhatsApp Desk
+                    <MessageCircle className="w-4 h-4" /> {t(controls, 'contact_whatsapp_cta', 'WhatsApp Desk')}
                   </a>
                 )}
               </div>

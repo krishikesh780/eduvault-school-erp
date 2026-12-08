@@ -52,6 +52,7 @@ class PlanIn(BaseModel):
     price_minor: Optional[int] = None
     billing_cycle: str = "monthly"
     features: Optional[List[str]] = None
+    not_included: Optional[List[str]] = None
     limits: Optional[Dict[str, Any]] = None
     # Module entitlement: `modules` applies to every category, `modules_by_category`
     # overrides one vertical. Empty → the category's built-in modules.
@@ -746,22 +747,31 @@ def list_plans(
 ):
     rows = db.query(BillingPlan).order_by(BillingPlan.sort_order.asc(), BillingPlan.id.asc()).all()
     return {
-        "plans": [B.plan_out(plan) for plan in rows],
+        "plans": [B.plan_out(plan, db) for plan in rows],
         "cycles": B.CYCLES,
         "catalog": P.catalog_out(),
     }
 
 
 @router.get("/public/plans")
-def public_plans(db: Session = Depends(get_db)):
-    """Pricing page data — public, active plans only, limits included."""
+def public_plans(category: str = "", db: Session = Depends(get_db)):
+    """Pricing page data — public, active plans only.
+
+    The cards are category-neutral on purpose: no module chips are advertised
+    unless the caller explicitly asks for a vertical (`?category=school`), because
+    each tenant gets its own category's modules after signup.
+    """
     rows = (
         db.query(BillingPlan)
         .filter(BillingPlan.is_active.is_(True), BillingPlan.is_public.is_(True))
         .order_by(BillingPlan.sort_order.asc(), BillingPlan.id.asc())
         .all()
     )
-    return {"plans": [B.plan_out(plan) for plan in rows], "catalog": P.catalog_out()}
+    cat = (category or "").strip().lower()
+    return {
+        "plans": [B.plan_out(plan, db, cat) for plan in rows],
+        "catalog": P.catalog_out(),
+    }
 
 
 @router.get("/billing/me/entitlements")
@@ -780,7 +790,160 @@ def my_entitlements(
     )
     data = P.entitlements_out(db, school.id, category, theme_rows)
     data["category"] = category
+    # Whether the CTA can actually charge a card right now.
+    try:
+        from app.core import payments
+
+        data["payments"] = payments.config_out()
+    except Exception:  # noqa: BLE001
+        data["payments"] = {"configured": False, "code": "payments_disabled"}
     return data
+
+
+class UpgradeRequestIn(BaseModel):
+    plan_code: str = ""
+    phone: Optional[str] = ""
+    note: Optional[str] = ""
+
+
+@router.post("/billing/me/upgrade-request")
+def request_plan_upgrade(
+    body: UpgradeRequestIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_school_actor),
+):
+    """Tenant asks to move up a tier. Stored as a sales lead and emailed to the desk.
+
+    Self-serve tenants cannot assign themselves a paid plan, so this is the polite
+    hand-off: the platform team sees the request in Automation → Demo requests and
+    hears about it by email immediately.
+    """
+    from app.models.models import SaasDemoEnquiry
+
+    school = actor["school"]
+    code = (body.plan_code or "").strip().lower()
+    if not code:
+        raise HTTPException(status_code=400, detail="Choose a plan first.")
+    plan = (
+        db.query(BillingPlan)
+        .filter(BillingPlan.code == code, BillingPlan.is_active.is_(True))
+        .first()
+    )
+    if plan is None:
+        raise HTTPException(status_code=404, detail="Plan not found.")
+
+    phone = (body.phone or "").strip()[:40] or (school.phone or "")[:40] or "—"
+    row = SaasDemoEnquiry(
+        name=((school.principal_name or school.school_name) or "")[:140],
+        school_name=(school.school_name or "")[:180],
+        phone=phone,
+        email=(school.email or "")[:160],
+        category=(school.business_category or "")[:40],
+        plan_code=code[:40],
+        source="upgrade_request",
+        status="new",
+        notes=(body.note or "").strip()[:2000],
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    try:
+        from app.core.jobs import notify_async
+
+        notify_async(
+            None,
+            name=row.name,
+            email=row.email,
+            phone=row.phone,
+            source="upgrade_request",
+            source_id=row.id,
+            summary=f"Upgrade request · {school.school_name} · plan {plan.name} ({code})",
+        )
+    except Exception:  # noqa: BLE001 - the lead row is what matters
+        pass
+
+    _audit(
+        db,
+        "billing.upgrade.requested",
+        actor,
+        target=f"plan:{code}",
+        request=request,
+        school_id=school.id,
+        meta={"lead": row.id},
+    )
+    return {
+        "ok": True,
+        "id": row.id,
+        "plan": plan.name,
+        "message": "Request sent. Our team will call you to activate this plan.",
+    }
+
+
+@router.get("/billing/payment-config")
+def payment_config():
+    """Public, secret-free payment state for the pricing and upgrade UI."""
+    from app.core import payments
+
+    return payments.config_out()
+
+
+@router.post("/billing/checkout/{plan_code}")
+def start_checkout(
+    plan_code: str,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_school_actor),
+):
+    """Create a gateway checkout for this tenant. Disabled by default."""
+    from app.core import payments
+
+    school = actor["school"]
+    result = payments.create_checkout(db, school.id, plan_code)
+    if not result.get("configured"):
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "message": "Online payment is not enabled yet. Send an upgrade request and our team will activate the plan.",
+                "code": "payments_disabled",
+            },
+        )
+    return result
+
+
+@router.post("/billing/webhook/{provider_name}")
+async def payment_webhook(provider_name: str, request: Request, db: Session = Depends(get_db)):
+    """Gateway callback: signature-verified and idempotent.
+
+    Never trusts the body for the tenant or the plan — the reference a checkout
+    handed out is the only thing read from the payload.
+    """
+    from app.core import payments
+
+    body = await request.body()
+    signature = request.headers.get("x-razorpay-signature") or request.headers.get("X-Razorpay-Signature") or ""
+    if not payments.verify_webhook(provider_name, body, signature):
+        raise HTTPException(status_code=401, detail="Invalid payment signature.")
+
+    event = payments.parse_event(body)
+    payment = ((event.get("payload") or {}).get("payment") or {}).get("entity") or {}
+    notes = payment.get("notes") or {}
+    ref = notes.get("reference") or payment.get("receipt") or ""
+    parsed = payments.decode_reference(ref)
+    if not parsed:
+        return {"ok": False, "reason": "no_reference"}
+
+    status = (payment.get("status") or event.get("event") or "").lower()
+    if "captured" not in status and "paid" not in status and "succeeded" not in status:
+        return {"ok": False, "reason": "not_paid"}
+
+    result = payments.activate_paid_plan(
+        db,
+        int(parsed["school_id"]),
+        parsed["plan_code"],
+        provider_ref=payment.get("id") or "",
+    )
+    return {"ok": bool(result.get("ok")), **result}
 
 
 @router.get("/admin/billing/catalog")
@@ -832,6 +995,9 @@ def create_plan(
         currency="INR",
         billing_cycle=B.normalize_cycle(body.billing_cycle),
         features_json=json.dumps([str(f).strip() for f in (body.features or []) if str(f).strip()]),
+        not_included_json=json.dumps(
+            [str(f).strip() for f in (body.not_included or []) if str(f).strip()]
+        ),
         limits_json=P.dump_limits(
             P.normalize_limits(
                 body.limits,
@@ -865,6 +1031,20 @@ def update_plan(
     plan = db.query(BillingPlan).filter(BillingPlan.id == plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="Plan not found.")
+    # The free tier is the signup contract: every new tenant is provisioned onto
+    # it, so it cannot be renamed away or switched off from the console.
+    if (plan.code or "").strip().lower() == P.ENTRY_PLAN_CODE:
+        wanted_code = (body.code or "").strip().lower().replace(" ", "-")[:40]
+        if wanted_code and wanted_code != P.ENTRY_PLAN_CODE:
+            raise HTTPException(
+                status_code=400,
+                detail="The Free plan is the default entry tier and its code cannot be changed.",
+            )
+        if not body.is_active:
+            raise HTTPException(
+                status_code=400,
+                detail="The Free plan is the default entry tier and cannot be deactivated.",
+            )
     if body.name.strip():
         plan.name = body.name.strip()[:120]
     if body.code and body.code.strip() and body.code.strip().lower() != plan.code:
@@ -880,6 +1060,10 @@ def update_plan(
     plan.billing_cycle = B.normalize_cycle(body.billing_cycle)
     if body.features is not None:
         plan.features_json = json.dumps([str(f).strip() for f in body.features if str(f).strip()])
+    if body.not_included is not None:
+        plan.not_included_json = json.dumps(
+            [str(f).strip() for f in body.not_included if str(f).strip()]
+        )
     if body.limits is not None:
         plan.limits_json = P.dump_limits(
             P.normalize_limits(body.limits, P.parse_limits(plan.limits_json, P.default_limits_for_code(plan.code)))
@@ -919,6 +1103,11 @@ def delete_plan(
     plan = db.query(BillingPlan).filter(BillingPlan.id == plan_id).first()
     if not plan:
         raise HTTPException(status_code=404, detail="Plan not found.")
+    if (plan.code or "").strip().lower() == P.ENTRY_PLAN_CODE:
+        raise HTTPException(
+            status_code=400,
+            detail="The Free plan is the default entry tier and cannot be deleted.",
+        )
     in_use = db.query(ClientSubscription).filter(ClientSubscription.plan_id == plan.id).count()
     if in_use:
         raise HTTPException(
@@ -1166,8 +1355,9 @@ def save_subscription(
 
     db.commit()
     db.refresh(sub)
-    # Assigning a plan is what turns its modules on in the client sidebar.
-    applied = P.apply_plan_entitlements(db, school.id)
+    # Assigning a plan is what turns its modules on in the client sidebar — and a
+    # downgrade turns the ones the new tier does not include back off.
+    applied = P.apply_plan_entitlements(db, school.id, revoke=True)
     _audit(
         db,
         "billing.subscription.saved",
@@ -1180,9 +1370,13 @@ def save_subscription(
             "status": sub.status,
             "renews_on": sub.renews_on,
             "modules": applied.get("enabled_modules", []),
+            "disabled_modules": applied.get("disabled_modules", []),
         },
     )
-    return _subscription_out(db, school, sub)
+    out = _subscription_out(db, school, sub)
+    out["enabled_modules"] = applied.get("enabled_modules", [])
+    out["disabled_modules"] = applied.get("disabled_modules", [])
+    return out
 
 
 @router.delete("/admin/billing/clients/{school_id}/subscription")

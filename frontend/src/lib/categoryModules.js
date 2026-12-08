@@ -18,7 +18,7 @@ const MATRIX = {
   tax: ['fees', ...BASE],
   digital_marketing: [...BASE],
   real_estate: [...BASE],
-  pharmacy: [...BASE],
+  pharmacy: ['inventory', 'purchases', 'sales', 'catalog', ...BASE],
   pathology: [...BASE],
 };
 
@@ -50,6 +50,10 @@ export function categoryModules(category, modules = []) {
     attendance: id === 'gym' ? 'Class-wise attendance register with bulk marking.' : 'Class-wise daily attendance register with bulk marking.',
     fees: id === 'gym' ? 'Membership billing, receipts and installment collection.' : 'Fee register, receipts and installment collection.',
     automation: 'Automated payment reminders over email and WhatsApp.',
+    inventory: 'Medicine stock with batch numbers, expiry and low-stock alerts.',
+    purchases: 'Supplier bills — upload a PDF, review the extracted rows, save.',
+    sales: 'Counter sales bills that draw stock down from the chosen batch.',
+    catalog: 'Publish a draft price list to your website and share it as a QR code.',
     website: `AI website builder — pick a theme, generate every ${entity} page in 1 click.`,
     notices: `Publish updates, offers & announcements to the ${entity} website.`,
     inquiries: `${copy.admissions} inbox — every lead from the public website, with 1-click convert.`,

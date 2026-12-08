@@ -389,6 +389,9 @@ def init_db():
     # Demo leads are captured nation-wise: store the business category + country.
     _ensure_column("saas_demo_enquiries", "category", "VARCHAR(40) DEFAULT ''")
     _ensure_column("saas_demo_enquiries", "country", "VARCHAR(60) DEFAULT ''")
+    # Which plan the visitor asked about (Free excluded — that one self-activates).
+    _ensure_column("saas_demo_enquiries", "plan_code", "VARCHAR(40) DEFAULT ''")
+    _ensure_column("saas_demo_enquiries", "source", "VARCHAR(40) DEFAULT ''")
     # New tables added after the initial schema (website enquiry inbox).
     try:
         from app.models.models import WebsiteInquiry
@@ -421,8 +424,19 @@ def init_db():
     _ensure_column("website_themes", "schema_score", "INTEGER DEFAULT 0")
     _ensure_column("website_themes", "schema_status", "VARCHAR(20) DEFAULT 'draft'")
     _ensure_column("website_themes", "schema_checked_at", "TIMESTAMP")
+    # Human-facing design number a client quotes ("theme #37").
+    _ensure_column("website_themes", "theme_no", "INTEGER")
+    # Client design requests: ranked 1..3 choices + fulfilment state.
+    try:
+        from app.models.models import WebsiteDesignRequest
+
+        WebsiteDesignRequest.__table__.create(bind=engine, checkfirst=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not ensure website_design_requests table: %s", exc)
     # Plan entitlements: quotas/features per plan + per-client overrides + usage.
     _ensure_column("billing_plans", "limits_json", "TEXT DEFAULT '{}'")
+    # Pricing-card copy: what the tier excludes (Free's two omissions).
+    _ensure_column("billing_plans", "not_included_json", "TEXT DEFAULT '[]'")
     # Plan → module entitlement per business category.
     _ensure_column("billing_plans", "modules_json", "TEXT DEFAULT '{}'")
     _ensure_column("billing_plans", "custom_price", "BOOLEAN DEFAULT FALSE")
@@ -503,6 +517,34 @@ def init_db():
             _model.__table__.create(bind=engine, checkfirst=True)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure lead automation tables: %s", exc)
+    # Pharmacy vertical tables (stock, bills, imports, published catalog).
+    try:
+        from app.models.models import (
+            PharmacyBatch,
+            PharmacyCatalogPublication,
+            PharmacyCatalogSetting,
+            PharmacyImportJob,
+            PharmacyProduct,
+            PharmacyPurchase,
+            PharmacyPurchaseItem,
+            PharmacySale,
+            PharmacySaleItem,
+        )
+
+        for _model in (
+            PharmacyProduct,
+            PharmacyPurchase,
+            PharmacyBatch,
+            PharmacyPurchaseItem,
+            PharmacySale,
+            PharmacySaleItem,
+            PharmacyImportJob,
+            PharmacyCatalogSetting,
+            PharmacyCatalogPublication,
+        ):
+            _model.__table__.create(bind=engine, checkfirst=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not ensure pharmacy tables: %s", exc)
     # Public notice board: exam/result/activity details with image + file attachment.
     _ensure_column("school_notices", "event_date", "VARCHAR(20) DEFAULT ''")
     _ensure_column("school_notices", "image_url", "VARCHAR(500) DEFAULT ''")
@@ -511,6 +553,9 @@ def init_db():
     _ensure_column("school_notices", "is_pinned", "BOOLEAN DEFAULT FALSE")
     _ensure_column("school_notices", "updated_at", "TIMESTAMP")
     _ensure_column("school_notices", "is_default", "BOOLEAN DEFAULT FALSE")
+    # Staff & Roles: bind staff to a real Role row + store canonical permission codes.
+    _ensure_column("school_staff_members", "role_id", "INTEGER")
+    _ensure_column("school_staff_members", "permission_codes_json", "TEXT DEFAULT '[]'")
 
     db = SessionLocal()
     try:
@@ -531,11 +576,13 @@ def init_db():
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not seed lead sequences: %s", exc)
             db.rollback()
-        # Default plan catalogue — only fills an empty table, never overwrites.
+        # Default plan catalogue — fills an empty table, then adds any tier whose
+        # code is missing (the free plan) without touching priced rows.
         try:
-            from app.core.billing import backfill_plan_flags, seed_billing_plans
+            from app.core.billing import backfill_plan_flags, ensure_seed_plan_codes, seed_billing_plans
 
             seed_billing_plans(db)
+            ensure_seed_plan_codes(db)
             backfill_plan_flags(db)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not seed billing plans: %s", exc)

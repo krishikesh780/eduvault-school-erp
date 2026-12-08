@@ -29,7 +29,8 @@ PROVIDER_LABELS = {
 SYSTEM_PROMPT = (
     "You are an expert website copywriter for Indian and US businesses and institutions — "
     "schools, coaching institutes, universities, digital agencies, real-estate firms, "
-    "pharmacies, pathology labs, tax & accounting firms, gyms and hospitals/clinics. "
+    "pharmacies, pathology labs, tax & accounting firms, gyms, hospitals/clinics and local "
+    "businesses (restaurants, salons, retail, law firms, travel, photography, home services). "
     "Write warm, professional, factually plausible website content for the business category "
     "given in the brief. Never invent contact details that were not provided. "
     "Reply with valid JSON only."
@@ -54,12 +55,41 @@ SCHEMA_HINT = """{
   "transport_note": "1 line about school transport",
   "school_hours": "e.g. Mon – Sat · 8:00 AM – 2:30 PM",
   "footer_note": "1 short publish-ready line used in the website footer",
-  "theme": "one of royal | emerald | crimson | indigo",
+  "theme": "exactly one of the allowed theme keys listed below",
   "seo": {"title": "SEO page title (max 60 chars)", "description": "meta description (max 155 chars)"},
   "highlights": ["4 to 6 short trust highlights, max 8 words each"],
   "programs": [{"title": "Programme name", "description": "1 sentence"}],
   "gallery": [{"student_name": "First name only", "class_or_batch": "Class X · 2025", "achievement": "short achievement", "category": "Board Topper | Olympiad | Sports | Arts", "quote": "student quote"}],
   "faqs": [{"question": "parent question", "answer": "1-2 sentence answer"}]
+}"""
+
+# Non-education categories get their own field contract: asking a restaurant for
+# "board" or a law firm for "principal" is what produced CBSE leakage before.
+SCHEMA_HINT_BUSINESS = """{
+  "tagline": "short business tagline (max 12 words)",
+  "hero_title": "powerful hero heading (max 14 words)",
+  "hero_subtitle": "2 sentence hero description",
+  "board": "certification, accreditation or licence (or blank)",
+  "admission_notice": "1 sentence booking / enquiry / season announcement",
+  "classes_offered": "services or packages offered, comma separated",
+  "admission_fee_note": "1 short line about pricing, booking or consultation",
+  "about_title": "About <business name>",
+  "about_description": "2-3 sentence business introduction",
+  "principal_message": "2 sentence message from the owner / founder / director",
+  "leader_name": "owner / founder / director full name",
+  "leader_designation": "Owner / Founder / Director / Managing Partner",
+  "leader_experience": "e.g. 12 years in this business",
+  "leader_quote": "1 short quote from the owner",
+  "years_excellence": "e.g. 12 Years Serving the Neighbourhood",
+  "transport_note": "1 line about delivery, home visit, service area or visit note",
+  "school_hours": "e.g. Mon – Sat · 9:00 AM – 8:00 PM",
+  "footer_note": "1 short publish-ready line used in the website footer",
+  "theme": "exactly one of the allowed theme keys listed below",
+  "seo": {"title": "SEO page title (max 60 chars)", "description": "meta description (max 155 chars)"},
+  "highlights": ["4 to 6 short trust highlights, max 8 words each"],
+  "programs": [{"title": "Service or package name", "description": "1 sentence"}],
+  "gallery": [{"student_name": "Customer first name", "class_or_batch": "Service · period", "achievement": "short result", "category": "Service | Result | Review", "quote": "customer quote"}],
+  "faqs": [{"question": "customer question", "answer": "1-2 sentence answer"}]
 }"""
 
 
@@ -70,13 +100,11 @@ def default_endpoint(provider: str) -> Tuple[str, str]:
 def _category_meta(brief: Dict[str, Any]) -> Tuple[str, str]:
     """(category key, human label) from the brief — defaults to school."""
     try:
-        from app.core import site_categories
+        from app.core import category_detect
 
-        key = str(brief.get("category") or "school").strip().lower()
-        if key not in site_categories.CATEGORY_KEYS:
-            key = "school"
-        row = site_categories.CATEGORY_BY_KEY.get(key) or {}
-        return key, str(row.get("label") or "Schools")
+        key = str(brief.get("category") or "school").strip().lower() or "school"
+        label = category_detect.label_for(key) or key.replace("_", " ").title()
+        return key, label
     except Exception:
         return "school", "Schools"
 
@@ -99,6 +127,7 @@ def build_brief_text(brief: Dict[str, Any]) -> str:
         "tagline": "Existing tagline",
         "theme": "Preferred theme",
         "language": "Content language",
+        "usp": "What makes this business the obvious choice (USP)",
         "extra_notes": "Additional notes",
     }
     for key, label in labels.items():
@@ -133,6 +162,16 @@ def build_prompt(brief: Dict[str, Any]) -> str:
     tone = str(brief.get("tone") or "warm, professional").strip()
     language = str(brief.get("language") or "English").strip() or "English"
     vocab = _category_vocabulary(key)
+    usp = re.sub(r"\s+", " ", str(brief.get("usp") or "")).strip()[:240]
+    # The studio and the theme catalogue share one allowlist: a generated site
+    # must be able to use any design the client's plan actually unlocks, not
+    # just the four legacy keys.
+    themes = [str(t).strip() for t in (brief.get("allowed_themes") or []) if str(t).strip()]
+    theme_hint = (
+        "one of " + " | ".join(themes)
+        if themes
+        else "one of royal | emerald | crimson | indigo"
+    )
     if key == "school":
         rules = (
             "Create complete website content for this school using ONLY the details below.\n\n"
@@ -160,6 +199,12 @@ def build_prompt(brief: Dict[str, Any]) -> str:
     quality = (
         f"- Tone: {tone}. Language: {language}.\n"
         + (f"- Use this industry vocabulary for inspiration, never copy it verbatim: {vocab}.\n" if vocab else "")
+        + (
+            f"- The client's differentiator (the reason people choose them): {usp}. Build the hero "
+            "headline, about and at least two highlights around this promise.\n"
+            if usp
+            else ""
+        )
         + "- Every headline must be specific to this business; no generic filler like 'Welcome to our website'.\n"
         "- Mention the city naturally in at least one section when it is known.\n"
         "- Never invent a phone number, email or address that is not in the brief; leave them blank instead.\n"
@@ -168,13 +213,14 @@ def build_prompt(brief: Dict[str, Any]) -> str:
         "principal_message, admission_notice, footer_note, seo, highlights, programs, gallery, faqs "
         "must ALL be present and non-empty.\n"
     )
+    schema = SCHEMA_HINT if key == "school" else SCHEMA_HINT_BUSINESS
     return (
         f"{rules}{quality}\n{build_brief_text(brief)}\n\n"
         "- Keep every text field concise and ready to publish.\n"
         "- If no 'Preferred theme' is given, pick the single best theme for this positioning "
-        "(royal = premium legacy, emerald = modern growth, crimson = traditional, indigo = STEM/tech) "
-        "and return it in `theme`.\n"
-        f"- Return JSON exactly in this shape:\n{SCHEMA_HINT}"
+        f"and return it in `theme`.\n"
+        "- Allowed theme keys (return exactly one of these): " + theme_hint + "\n"
+        f"- Return JSON exactly in this shape:\n{schema}"
     )
 
 
@@ -206,6 +252,7 @@ async def call_ai(
     timeout: float = 90.0,
     max_tokens: int = 2200,
     system: Optional[str] = None,
+    json_mode: bool = True,
 ) -> str:
     url = base_url.rstrip("/") + "/chat/completions"
     headers = {
@@ -218,12 +265,13 @@ async def call_ai(
         "model": model,
         "temperature": 0.7,
         "max_tokens": max_tokens,
-        "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system or SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
         ],
     }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
     # Industry-grade resilience: retry transient provider failures with backoff.
     last_error = "AI provider error"
     async with httpx.AsyncClient(timeout=timeout) as client:
@@ -297,7 +345,11 @@ async def generate_site_content(
         raise RuntimeError(
             f"AI response could not be parsed as JSON. Try another model. (chars={len(raw)})"
         )
-    data = normalize_site_content(data, brief)
+    data = normalize_site_content(
+        data,
+        brief,
+        [str(t) for t in (brief.get("allowed_themes") or []) if str(t).strip()] or None,
+    )
     _cache_put(prompt, data)
     return json.loads(json.dumps(data))
 
@@ -351,7 +403,11 @@ def _clean_rows(items: Any, keys: List[str], limit: int) -> List[Dict[str, str]]
     return rows
 
 
-def normalize_site_content(data: Dict[str, Any], brief: Dict[str, Any]) -> Dict[str, Any]:
+def normalize_site_content(
+    data: Dict[str, Any],
+    brief: Dict[str, Any],
+    theme_keys: Optional[List[str]] = None,
+) -> Dict[str, Any]:
     """Make any provider's output publish-safe: fixed shape, sane lengths, no ghosts."""
     out: Dict[str, Any] = dict(data or {})
     brand = _s(brief.get("school_name") or brief.get("brand_name"), 120)
@@ -407,8 +463,11 @@ def normalize_site_content(data: Dict[str, Any], brief: Dict[str, Any]) -> Dict[
     )
     out["faqs"] = _clean_rows(out.get("faqs"), ["question", "answer"], 8)
 
-    theme = _s(out.get("theme"), 20).lower()
-    out["theme"] = theme if theme in ("royal", "emerald", "crimson", "indigo") else ""
+    theme = _s(out.get("theme"), 40).lower()
+    allowed = [str(k).strip().lower() for k in (theme_keys or []) if str(k).strip()]
+    if not allowed:
+        allowed = ["royal", "emerald", "crimson", "indigo"]
+    out["theme"] = theme if theme in allowed else ""
     return out
 
 
@@ -420,8 +479,22 @@ _STAGE_LABELS = [
     ("pages", "Filling FAQs, gallery and contact"),
     ("polish", "Checking everything before review"),
 ]
+# Labels stay in one place: the stream and the checklist must not drift apart.
+_STAGE_TEXT = dict(_STAGE_LABELS)
 
-_PARTIAL_KEYS = ("tagline", "hero_title", "hero_subtitle", "about_title", "admission_notice")
+_PARTIAL_KEYS = (
+    "theme",
+    "tagline",
+    "hero_title",
+    "hero_subtitle",
+    "about_title",
+    "about_description",
+    "principal_message",
+    "admission_notice",
+    "classes_offered",
+    "school_hours",
+    "footer_note",
+)
 
 
 def _partial_fields(buffer: str) -> Dict[str, str]:
@@ -457,9 +530,10 @@ async def stream_site_content(
         yield {"event": "stage", "stage": "cache", "pct": 96}
         yield {"event": "done", "data": json.loads(json.dumps(cached)), "cached": True}
         return
-
-    for i, (stage, label) in enumerate(_STAGE_LABELS):
-        yield {"event": "stage", "stage": stage, "label": label, "pct": 8 + i * 16}
+    # One truthful starting point. The rest of the stages are emitted from inside
+    # the token loop at the moment the corresponding content exists — never all at
+    # once up front, which made an 8 % → 72 % jump look like a fake progress bar.
+    yield {"event": "stage", "stage": "brief", "label": _STAGE_TEXT["brief"], "pct": 8}
 
     url = base_url.rstrip("/") + "/chat/completions"
     headers = {
@@ -481,6 +555,11 @@ async def stream_site_content(
     buffer: List[str] = []
     seen: Dict[str, str] = {}
     streamed_any = False
+    chars = 0
+    last_pct = 8
+    theme_done = False
+    copy_done = False
+    pages_done = False
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream("POST", url, headers=headers, json=payload) as resp:
@@ -508,14 +587,69 @@ async def stream_site_content(
                         continue
                     streamed_any = True
                     buffer.append(str(piece))
-                    found = _partial_fields("".join(buffer))
+                    chars += len(str(piece))
+                    joined = "".join(buffer)
+                    found = _partial_fields(joined)
+                    # Milestones follow real content: the design is settled as soon
+                    # as the model commits to a theme, copy starts on that same
+                    # first delta, and the remaining sections appear later.
+                    if not theme_done and found.get("theme"):
+                        theme_done = True
+                        yield {
+                            "event": "stage",
+                            "stage": "theme",
+                            "label": _STAGE_TEXT["theme"],
+                            "pct": 18,
+                        }
+                        last_pct = 18
+                    if not copy_done:
+                        copy_done = True
+                        yield {
+                            "event": "stage",
+                            "stage": "copy",
+                            "label": _STAGE_TEXT["copy"],
+                            "pct": 24,
+                        }
+                        last_pct = 24
+                    if not pages_done and ('"faqs"' in joined or '"programmes"' in joined):
+                        pages_done = True
+                        yield {
+                            "event": "stage",
+                            "stage": "pages",
+                            "label": _STAGE_TEXT["pages"],
+                            "pct": max(last_pct, 74),
+                        }
+                        last_pct = max(last_pct, 74)
+                    # Progress is a function of bytes actually received (a full
+                    # build is 4–8k chars), throttled to ~3 % so it never floods
+                    # the stream with frames the browser cannot show.
+                    pct = 24 + int(64 * min(1.0, chars / 6000.0))
+                    if pct >= last_pct + 3:
+                        last_pct = pct
+                        yield {
+                            "event": "stage",
+                            "stage": "pages" if pages_done else "copy",
+                            "label": (
+                                "Filling FAQs, gallery and contact"
+                                if pages_done
+                                else "Writing headlines, about and programmes"
+                            ),
+                            "pct": pct,
+                        }
                     for key, value in found.items():
+                        # A half-parsed design key would swap the canvas to a
+                        # theme the client cannot publish; only forward a plausible
+                        # key and let `normalize_site_content` be the real gate.
+                        if key == "theme" and not re.fullmatch(r"[a-z0-9_-]{3,40}", value.strip().lower()):
+                            continue
                         if seen.get(key) != value and value.strip():
                             seen[key] = value
                             yield {"event": "field", "key": key, "value": value}
     except httpx.HTTPError as exc:
         raise RuntimeError(f"AI provider unreachable: {exc}") from exc
 
+    # Reached only after the provider finishes sending, so this is not a timer.
+    yield {"event": "stage", "stage": "polish", "label": _STAGE_TEXT["polish"], "pct": 90}
     raw = "".join(buffer)
     data = _extract_json(raw) if raw else {}
     if not data:
@@ -523,7 +657,11 @@ async def stream_site_content(
             data = await generate_site_content(api_key, base_url, model, brief)
         else:
             raise RuntimeError("AI stream finished but the content was not valid JSON. Please retry.")
-    data = normalize_site_content(data, brief)
+    data = normalize_site_content(
+        data,
+        brief,
+        [str(t) for t in (brief.get("allowed_themes") or []) if str(t).strip()] or None,
+    )
     _cache_put(prompt, data)
     yield {"event": "done", "data": json.loads(json.dumps(data))}
 
@@ -589,6 +727,99 @@ def rewrite_prompt(section: str, current_text: str, tone: str, brief: Dict[str, 
     )
 
 
+def _clean_rewrite(raw: str) -> str:
+    """Turn a model reply into the one line of copy the section needs.
+
+    Reasoning-tuned models occasionally answer with their thinking instead of the
+    rewrite ("The user wants a rewrite of a hero_title text..."). Publishing that
+    into a hero would be worse than not rewriting at all, so meta lines are
+    dropped and only the actual copy survives.
+    """
+    text = (raw or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
+        text = re.sub(r"```$", "", text).strip()
+
+    # Some models wrap the rewrite in JSON.
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            for val in parsed.values():
+                if isinstance(val, str) and val.strip():
+                    text = val.strip()
+                    break
+        elif isinstance(parsed, str) and parsed.strip():
+            text = parsed.strip()
+    except Exception:
+        pass
+
+    META = re.compile(
+        r"^(the user|user wants|we need|we should|i need|i will|i'll|let me|sure[!,]|okay[!,]|"
+        r"certainly[!,]|here(?:'s| is)|note:|output:|rewritten(?: text)?:|current text:|"
+        r"keep the same|return only|tone:|section:|hmm|wait[,.!]|actually[,.!]|thinking|"
+        r"this is|we are asked|task:)",
+        re.I,
+    )
+    lines = [ln.strip() for ln in text.splitlines()]
+    keep = [ln for ln in lines if ln and not META.match(ln) and "current text" not in ln.lower()]
+    cleaned = " ".join(keep).strip().strip('"').strip()
+    if not cleaned:
+        cleaned = " ".join(ln for ln in lines if ln).strip().strip('"')
+    # A model that echoed the prompt ends with the actual rewrite in the last
+    # paragraph; take that instead of fusing the old copy with the new one.
+    if any(re.match(r"^current text:?$", ln.strip(), re.I) for ln in lines):
+        paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+        if len(paras) > 1:
+            cleaned = paras[-1].strip().strip('"')
+    # "Bold, punchy: \"Shaping…" — drop a short label the model prepended and the
+    # dangling quote it opened.
+    label = re.match(r"^([A-Za-z][A-Za-z ,'+-]{1,28}):\s*(.+)$", cleaned, re.S)
+    if label and len(label.group(1).split()) <= 3:
+        cleaned = label.group(2).strip()
+    cleaned = cleaned.strip().strip('"').strip()
+    if cleaned.count('"') % 2:
+        cleaned = cleaned.replace('"', "").strip()
+    # Still talking about the task instead of writing the copy: refuse it. The
+    # caller turns an empty rewrite into a retryable error, which is far better
+    # than publishing the model's thinking into a hero heading.
+    if re.search(
+        r"\b(system prompt|the user wants|as an ai|instruction|we need to|rewrite this|"
+        r"current text|i cannot|i can't)\b",
+        cleaned,
+        re.I,
+    ):
+        return ""
+    return re.sub(r"\s{2,}", " ", cleaned)[:900]
+
+
+# Sections that must land as one short line, so reasoning leakage is obvious.
+SHORT_SECTIONS = {"tagline", "hero_title", "hero_subtitle", "about_title"}
+SHORT_WORDS = 18
+
+
+def _valid_rewrite(text: str, section: str) -> bool:
+    if not text:
+        return False
+    # Reasoning/instruction echoes ("Write warm friendly version, keep facts: …").
+    if re.search(
+        r"->|=>|\bmaybe\b|sure thing|i think|\bwe need\b|^write\b|^rewrite\b|keep (the )?(same )?facts|"
+        r"keep (the )?meaning|current text|the user|as an ai|instruction",
+        text,
+        re.I,
+    ):
+        return False
+    if section in SHORT_SECTIONS:
+        return len(text.split()) <= SHORT_WORDS and len(text) <= 160
+    return len(text) <= 900
+
+
+REWRITE_SYSTEM = (
+    "You are a senior copy editor for a company website. "
+    "You rewrite exactly the one line you are given and reply with the finished copy only: "
+    "no options, no quotes, no labels, no notes, no explanation, never JSON."
+)
+
+
 async def rewrite_section(
     api_key: str,
     base_url: Optional[str],
@@ -601,36 +832,37 @@ async def rewrite_section(
     if not api_key:
         raise RuntimeError("AI API key is not configured.")
     resolved_model = (model or "").strip() or "gpt-4o-mini"
-    prompt = rewrite_prompt(section, current_text, tone, brief)
-    raw = await call_ai(
-        api_key,
-        base_url or "https://api.openai.com/v1",
-        resolved_model,
-        prompt,
-        timeout=90.0,
-        max_tokens=2500,
+    strict = (
+        "Rewrite this {section} text for {school} in a {tone} tone.\n"
+        "Answer with the finished copy only — no quotes, no options, no explanation, "
+        "no reasoning, at most {limit} words.\n\n"
+        "Current text:\n{text}"
     )
-    text = (raw or "").strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-zA-Z]*\n?", "", text)
-        text = re.sub(r"```$", "", text).strip()
-
-    # Some models ignore "plain text only" and wrap the rewrite in JSON.
-    try:
-        parsed = json.loads(text)
-        if isinstance(parsed, dict):
-            for val in parsed.values():
-                if isinstance(val, str) and val.strip():
-                    return val.strip()[:900]
-        elif isinstance(parsed, str) and parsed.strip():
-            return parsed.strip()[:900]
-    except Exception:
-        pass
-    match = re.search(r'"\s*:\s*"([^"]{3,})"', text)
-    if match and text.startswith("{"):
-        return match.group(1).strip()[:900]
-
-    return text.strip().strip('"').strip()[:900]
+    base_prompt = rewrite_prompt(section, current_text, tone, brief)
+    strict_prompt = strict.format(
+        section=section,
+        school=str(brief.get("school_name") or "the school").strip(),
+        tone=(tone or "warm, professional").strip(),
+        limit=14 if section in SHORT_SECTIONS else 70,
+        text=current_text.strip()[:1200],
+    )
+    # A reasoning model sometimes answers with its thinking; one stricter retry
+    # is cheaper than publishing gibberish, and an honest error beats both.
+    for attempt, prompt in enumerate((base_prompt, strict_prompt), start=1):
+        raw = await call_ai(
+            api_key,
+            base_url or "https://api.openai.com/v1",
+            resolved_model,
+            prompt,
+            timeout=90.0,
+            max_tokens=2500 if attempt == 1 else 400,
+            system=REWRITE_SYSTEM,
+            json_mode=False,
+        )
+        cleaned = _clean_rewrite(raw)
+        if _valid_rewrite(cleaned, section):
+            return cleaned
+    raise RuntimeError("The AI did not return usable copy for this section. Please try again.")
 
 
 # ================= AI FIELD COPY (Write with AI / Fill with AI inside the visual editor) =================
@@ -638,7 +870,8 @@ async def rewrite_section(
 FIELD_SYSTEM_PROMPT = (
     "You are a senior conversion copywriter and brand strategist for Indian and US businesses: "
     "schools, coaching institutes, universities, digital marketing agencies, real-estate brands, "
-    "pharmacies, pathology labs, tax & accounting firms, gyms and hospitals/clinics. "
+    "pharmacies, pathology labs, tax & accounting firms, gyms, hospitals/clinics and local "
+    "businesses (restaurants, salons, retail, law firms, travel, home services). "
     "You write publish-ready website copy for ONE field at a time, tuned to the business category, "
     "the page section and the exact purpose of that field. "
     "Never invent phone numbers, emails, prices, addresses, staff names or awards. "
@@ -911,7 +1144,8 @@ async def compose_field_copy(
 THEME_SYSTEM_PROMPT = (
     "You are a senior product designer and brand strategist for Indian and US businesses: schools, "
     "coaching institutes, universities, marketing agencies, real-estate brands, pharmacies, "
-    "diagnostic labs, tax & accounting firms, gyms and hospitals/clinics. You design complete website themes: section layout, colour tokens, "
+    "diagnostic labs, tax & accounting firms, gyms, hospitals/clinics and local businesses "
+    "(restaurants, salons, retail, law firms, travel, home services). You design complete website themes: section layout, colour tokens, "
     "typography pairing and publish-ready copy. Colours must be accessible (WCAG AA contrast on "
     "white). Reply with valid JSON only."
 )
@@ -928,6 +1162,7 @@ CATEGORY_PALETTE_HINT: Dict[str, str] = {
     "tax": "deep navy or charcoal with a restrained gold accent; add a green or amber CTA for refund/deadline urgency",
     "gym": "near-black charcoal or deep forest with a high-energy amber/lime accent; bold and high contrast",
     "hospital": "clinical blue or healing teal with a warm orange/amber accent for emergency and appointment CTAs; clean, calm, high-trust",
+    "local": "warm charcoal or deep forest with an amber/brick accent; friendly and human, never corporate blue",
 }
 
 CATEGORY_PRESETS: Dict[str, Dict[str, str]] = {
@@ -1001,12 +1236,19 @@ CATEGORY_PRESETS: Dict[str, Dict[str, str]] = {
         "tone": "calm, clinical, reassuring, accreditation-led",
         "sample_brand": "Your Hospital or Clinic",
     },
+    "local": {
+        "label": "Local & Professional Business",
+        "audience": "neighbourhood customers comparing local businesses, prices and reviews",
+        "sections": "hero, trust-stats, programmes, gallery, about, testimonials, faq, contact",
+        "tone": "friendly, plain-spoken, trustworthy",
+        "sample_brand": "Your Local Business",
+    },
 }
 
 THEME_SCHEMA_HINT = """{
   "label": "<Theme N · a fresh, category-appropriate design name you invent>",
   "tag": "<Theme N · short category tag>",
-  "category": "<one of: school, coaching, university, digital_marketing, real_estate, pharmacy, pathology, tax, gym, hospital>",
+  "category": "<one of: school, coaching, university, digital_marketing, real_estate, pharmacy, pathology, tax, gym, hospital, local>",
   "design": {
     "layout": "<one of: emerald, crimson, royal, indigo>",
     "hero_style": "<one of: split, full-image, gradient, minimal>",

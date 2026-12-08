@@ -24,32 +24,47 @@ import AdminAiStudioPage from './pages/AdminAiStudioPage';
 import AdminAutomationPage from './pages/AdminAutomationPage';
 import AdminBillingPage from './pages/AdminBillingPage';
 import AdminWebsiteThemesPage from './pages/AdminWebsiteThemesPage';
+import AdminWebsiteRequestsPage from './pages/AdminWebsiteRequestsPage';
+import AdminPluginsPage from './pages/AdminPluginsPage';
+import AdminPluginDetailPage from './pages/AdminPluginDetailPage';
+import PluginPreviewStartPage from './pages/PluginPreviewStartPage';
 import AdminClientsPage from './pages/AdminClientsPage';
 import AdminClientSiteEditorPage from './pages/AdminClientSiteEditorPage';
+import ClientSiteEditorPage from './pages/ClientSiteEditorPage';
+import ClientThemesPage from './pages/ClientThemesPage';
 import StaffPage from './pages/StaffPage';
 import FeatureModulePage from './pages/FeatureModulePage';
 import PublicSchoolWebsitePage from './pages/PublicSchoolWebsitePage';
+import PublicPharmacyCatalogPage from './pages/PublicPharmacyCatalogPage';
+import InventoryPage from './pages/pharmacy/InventoryPage';
+import PurchasesPage from './pages/pharmacy/PurchasesPage';
+import ImportReviewPage from './pages/pharmacy/ImportReviewPage';
+import SalesPage from './pages/pharmacy/SalesPage';
+import CatalogPage from './pages/pharmacy/CatalogPage';
 import ThemePreviewPage from './pages/ThemePreviewPage';
 import PendingApprovalPage from './pages/PendingApprovalPage';
 import { tenantSlug, appLoginUrl, isCustomHost, resolveCustomHost } from './lib/tenantHost';
 import { homePathFor } from './lib/homePath';
 import { isPublicPrefix } from './lib/siteRoutes';
 import { useBrandName } from './lib/brandName';
+import { LoadingNote, PageSkeleton } from './components/ui/Loading';
 
 function AppLoading() {
   const brandName = useBrandName();
-  return (
-    <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">
-      Loading {brandName}...
-    </div>
-  );
+  // The real product name under the mark beats a grey bar: the shell has nothing
+  // else to identify it while the session resolves.
+  return <PageSkeleton variant="splash" label={brandName} />;
 }
 
 function TenantLoginRedirect() {
   useEffect(() => {
     window.location.replace(appLoginUrl());
   }, []);
-  return <div className="min-h-screen flex items-center justify-center text-sm text-neutral-500">Redirecting to login…</div>;
+  return (
+    <div className="min-h-screen flex items-center justify-center text-sm text-neutral-500">
+      <LoadingNote>Redirecting to login…</LoadingNote>
+    </div>
+  );
 }
 
 /**
@@ -93,7 +108,7 @@ function HomeRoute() {
 function GuestOnly({ children }) {
   const { school, loading } = useAuth();
   if (loading) {
-    return <div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Checking your session...</div>;
+    return <PageSkeleton variant="splash" />;
   }
   if (school) return <Navigate to={homePathFor(school)} replace />;
   return children;
@@ -161,7 +176,9 @@ export default function App() {
           <Route path="/fees" element={<Protected><FeatureGuard moduleKey="fees"><FeesPage /></FeatureGuard></Protected>} />
           <Route path="/automation" element={<Protected><FeatureGuard moduleKey="automation"><AutomationPage /></FeatureGuard></Protected>} />
           <Route path="/website-setup" element={<Protected><FeatureGuard moduleKey="website"><AiWebsiteBuilderPage defaultTab="manage" /></FeatureGuard></Protected>} />
-          <Route path="/ai-website-builder" element={<Protected><FeatureGuard moduleKey="website"><AiWebsiteBuilderPage /></FeatureGuard></Protected>} />
+          <Route path="/website/edit" element={<ClientSiteEditorPage />} />
+          <Route path="/website-themes" element={<Protected><FeatureGuard moduleKey="website"><ClientThemesPage /></FeatureGuard></Protected>} />
+          <Route path="/ai-website-builder" element={<Navigate to="/website-setup?tab=ai" replace />} />
           <Route path="/ai-website-builder/preview" element={<Protected><FeatureGuard moduleKey="website"><PreviewPage /></FeatureGuard></Protected>} />
           <Route path="/admin/saas-website" element={<Protected><AdminSaasSitePage /></Protected>} />
           <Route path="/admin/clients" element={<Protected><AdminClientsPage /></Protected>} />
@@ -171,10 +188,22 @@ export default function App() {
           <Route path="/admin/client-access" element={<Navigate to="/admin/clients" replace />} />
           <Route path="/admin/ai-studio" element={<Protected><AdminAiStudioPage /></Protected>} />
           <Route path="/admin/themes" element={<Protected><AdminWebsiteThemesPage /></Protected>} />
+          <Route path="/admin/website-requests" element={<Protected><AdminWebsiteRequestsPage /></Protected>} />
+          <Route path="/admin/plugins" element={<Protected><AdminPluginsPage /></Protected>} />
+          <Route path="/admin/plugins/:moduleKey" element={<Protected><AdminPluginDetailPage /></Protected>} />
+          {/* Deliberately outside <Protected>: the preview bootstrap must not
+              mount the admin shell, it opens the real tenant app instead. */}
+          <Route path="/preview/start/:moduleKey" element={<PluginPreviewStartPage />} />
           <Route path="/admin/automation" element={<Protected><AdminAutomationPage /></Protected>} />
           <Route path="/admin/billing" element={<Protected><AdminBillingPage /></Protected>} />
           <Route path="/admin/features" element={<Navigate to="/admin/clients" replace />} />
           <Route path="/module/:moduleKey" element={<Protected><FeatureModulePage /></Protected>} />
+          <Route path="/pharmacy/inventory" element={<Protected><FeatureGuard moduleKey="inventory"><InventoryPage /></FeatureGuard></Protected>} />
+          <Route path="/pharmacy/purchases" element={<Protected><FeatureGuard moduleKey="purchases"><PurchasesPage /></FeatureGuard></Protected>} />
+          <Route path="/pharmacy/imports/:jobId" element={<Protected><FeatureGuard moduleKey="purchases"><ImportReviewPage /></FeatureGuard></Protected>} />
+          <Route path="/pharmacy/sales" element={<Protected><FeatureGuard moduleKey="sales"><SalesPage /></FeatureGuard></Protected>} />
+          <Route path="/pharmacy/catalog" element={<Protected><FeatureGuard moduleKey="catalog"><CatalogPage /></FeatureGuard></Protected>} />
+          <Route path="/pharmacy/:slug/catalog" element={<PublicPharmacyCatalogPage />} />
           <Route path="/school/:slug" element={<PublicSchoolWebsitePage />} />
           <Route path="/school/:slug/:section" element={<PublicSchoolWebsitePage />} />
           <Route path="/theme-preview/:key" element={<ThemePreviewPage />} />

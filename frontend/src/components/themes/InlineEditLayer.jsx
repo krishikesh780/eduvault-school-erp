@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, Blocks, BookOpen, Building2, Check,
@@ -14,6 +14,7 @@ import { cleanSlug } from '../../lib/sitePages';
 import { PAGE_SECTIONS, suggestSections } from '../../lib/pageBlueprint';
 import { escapeHtml, htmlToText, sanitizeRichHtml } from '../../lib/richText';
 import { BLOCK_KINDS, groupPathFor, makeBlock } from '../../lib/themeControls';
+import { describeRemoval } from '../../lib/siteRestore';
 import {
   FONT_CATALOG, FONT_WEIGHTS, SECTION_COLOR_TOKENS, SECTION_FONT_TOKENS,
 } from '../../lib/siteFonts';
@@ -474,7 +475,36 @@ export default function InlineEditLayer({ enabled }) {
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [hint, setHint] = useState('');
-  const [panel, setPanel] = useState(false);
+  const [panel, setPanel] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('panel') === '1';
+    } catch {
+      return false;
+    }
+  });
+  // Which page of this site the panel is editing, and which pages exist. Both
+  // come from the site itself (`data-site-page` / `data-site-pages`), so the
+  // panel always mirrors the theme's real navbar instead of a fixed list.
+  const [sitePage, setSitePage] = useState('home');
+  const [sitePages, setSitePages] = useState([]);
+  // Removal ledger, published by the site (`data-site-removed`). Every deleted
+  // text, photo, section, page or menu link is listed here with a Restore, so a
+  // refresh no longer makes a removal permanent.
+  const [removedItems, setRemovedItems] = useState([]);
+  const [removedOpen, setRemovedOpen] = useState(false);
+  const [removedFilter, setRemovedFilter] = useState('page');
+  // Keep the open/closed panel in the frame URL, so a reload (or the console
+  // re-mounting the iframe) does not throw the client back to a closed panel.
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (panel) url.searchParams.set('panel', '1');
+      else url.searchParams.delete('panel');
+      window.history.replaceState(null, '', url.toString());
+    } catch {
+      /* no history in this context */
+    }
+  }, [panel]);
   const [tab, setTab] = useState('fields');
   // Manual Save: auto-save still runs, this just cross-checks what the server stored.
   const [saveState, setSaveState] = useState('idle');
@@ -573,6 +603,30 @@ export default function InlineEditLayer({ enabled }) {
       const next = readSiteStyle();
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
     });
+    // Page list + active page (published by the site in edit mode).
+    const pageRows = (() => {
+      try {
+        const raw = document.body?.dataset?.sitePages;
+        const rows = raw ? JSON.parse(raw) : [];
+        return Array.isArray(rows) ? rows.filter((r) => r && r.id) : [];
+      } catch {
+        return [];
+      }
+    })();
+    setSitePages((prev) => (JSON.stringify(prev) === JSON.stringify(pageRows) ? prev : pageRows));
+    // Removal ledger (same publish mechanism, so no second fetch is needed).
+    const ledger = (() => {
+      try {
+        const raw = document.body?.dataset?.siteRemoved;
+        const rows = raw ? JSON.parse(raw) : [];
+        return Array.isArray(rows) ? rows.filter((r) => r && r.kind) : [];
+      } catch {
+        return [];
+      }
+    })();
+    setRemovedItems((prev) => (JSON.stringify(prev) === JSON.stringify(ledger) ? prev : ledger));
+    const current = String(document.body?.dataset?.sitePage || 'home');
+    setSitePage((prev) => (prev === current ? prev : current));
     setPlacements((prev) => {
       const next = [...document.querySelectorAll('[data-insert-slot]')].map((el) => ({
         id: String(el.getAttribute('data-insert-slot') || ''),
@@ -615,6 +669,10 @@ export default function InlineEditLayer({ enabled }) {
       }
     });
     const onReposition = () => refresh();
+    // The site routed to another page inside this iframe — re-scan the elements
+    // and move the page chips to the new page (no reload, nothing lost).
+    const onSitePage = () => refresh();
+    window.addEventListener('site:page-changed', onSitePage);
     window.addEventListener('scroll', onReposition, true);
     window.addEventListener('resize', onReposition);
     const onClick = (event) => {
@@ -659,6 +717,9 @@ export default function InlineEditLayer({ enabled }) {
         setBusy(false);
         // Re-read the page so the panel mirrors what the site now shows.
         window.setTimeout(() => refresh(), 60);
+        // The removal ledger is published by the site after it re-renders, which
+        // can land after the first read — one later pass keeps the count honest.
+        window.setTimeout(() => refresh(), 800);
         // Only a text commit closes the editor — a toolbar click (bold, size…)
         // must keep it open so several styles can be applied in a row.
         if (closeOnSaveRef.current) {
@@ -740,12 +801,22 @@ export default function InlineEditLayer({ enabled }) {
       offBus();
       window.removeEventListener('scroll', onReposition, true);
       window.removeEventListener('resize', onReposition);
+      window.removeEventListener('site:page-changed', onSitePage);
       document.removeEventListener('click', onClick, true);
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('message', onMessage);
     };
   }, [enabled]);
 
+  // What the "Removed" card lists: this page by default (a section removed on
+  // Gallery belongs there, not on Home), with an All-pages escape hatch.
+  const removedList = useMemo(
+    () =>
+      removedItems.filter(
+        (row) => removedFilter === 'all' || String(row.page || 'home') === String(sitePage || 'home')
+      ),
+    [removedItems, removedFilter, sitePage]
+  );
   const groups = useMemo(() => {
     const map = new Map();
     fields.forEach((f) => {
@@ -1045,6 +1116,33 @@ export default function InlineEditLayer({ enabled }) {
     }, 1200);
   };
 
+  /**
+   * Switch the page being edited. A route page is navigated client-side by the
+   * site (it owns the router) so the panel, the draft and the undo history all
+   * survive; an anchor page is simply scrolled into view.
+   */
+  const goToPage = (row) => {
+    const next = typeof row === 'string' ? sitePages.find((r) => r.id === row) : row;
+    if (!next) return;
+    // Keep an unsaved text edit instead of silently dropping what was typed.
+    if (target && draft != null && String(draft) !== String(target.value ?? '')) {
+      commit(draft);
+    } else {
+      setTarget(null);
+    }
+    if (next.anchor) {
+      document.getElementById(next.anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      setOpenSection(next.anchor);
+      setSitePage(next.id);
+      return;
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('site:open-page', { detail: { page: next.id } }));
+    } catch {
+      /* no window (SSR) */
+    }
+  };
+
   // Logical path of the element being edited (`stats.1` for a stats card, else
   // the field key). `data-edit-path` is set by useSiteInlineEdit for theme copy,
   // so Remove can hide a whole row instead of one word.
@@ -1055,13 +1153,25 @@ export default function InlineEditLayer({ enabled }) {
   };
 
   // ---------- Add / remove: lists, menu links, whole sections ----------
-  const saveKey = (path, value) => {
+  // `removal` (optional) records the deleted value in the recovery ledger, so
+  // the same PUT both applies the change and remembers how to undo it.
+  const saveKey = (path, value, removal) => {
     markEdit();
-    postToParent({ action: 'update', key: path, value });
+    postToParent({ action: 'update', key: path, value, removal: removal || null });
   };
 
-  const removeListItem = (list, index) =>
-    saveKey(list.key, list.items.filter((_v, i) => i !== index));
+  const removeListItem = (list, index) => {
+    const item = list.items[index];
+    saveKey(list.key, list.items.filter((_v, i) => i !== index), {
+      kind: 'list_item',
+      label: String(item || '').slice(0, 80),
+      section: sectionOf(list.key),
+      path: list.key,
+      index,
+      payload: item,
+      page: sitePage,
+    });
+  };
   const moveListItem = (list, index, delta) => {
     const to = index + delta;
     if (to < 0 || to >= list.items.length) return;
@@ -1072,16 +1182,28 @@ export default function InlineEditLayer({ enabled }) {
 
   // ---------- Photos: WordPress-style gallery (add / remove / reorder) ----------
   const photoList = photoLists[0] || null;
-  const savePhotos = (rows) => {
+  const savePhotos = (rows, removal) => {
     if (!photoList) return;
     saveKey(
       photoList.path,
-      rows.map((row) => ({ url: row.url, caption: row.caption || '' }))
+      rows.map((row) => ({ url: row.url, caption: row.caption || '' })),
+      removal
     );
   };
   const deletePhoto = (index) => {
     if (!photoList) return;
-    savePhotos(photoList.items.filter((_r, i) => i !== index));
+    const row = photoList.items[index] || { url: '', caption: '' };
+    // The URL is the only copy of an uploaded photo (it lives in /uploads), so
+    // the removed row is kept verbatim and re-inserted at the same index.
+    savePhotos(photoList.items.filter((_r, i) => i !== index), {
+      kind: 'photo',
+      label: String(row.caption || '').trim() || 'Gallery photo',
+      section: 'Gallery',
+      path: photoList.path,
+      index,
+      payload: { url: row.url, caption: row.caption || '' },
+      page: sitePage,
+    });
   };
   const movePhoto = (index, delta) => {
     const to = index + delta;
@@ -1106,14 +1228,44 @@ export default function InlineEditLayer({ enabled }) {
     }
     const hidden = new Set(galleryTiles.hidden || []);
     hidden.add(index);
-    saveKey(galleryTiles.path, [...hidden].sort((a, b) => a - b));
+    const tile = (galleryTiles.tiles || []).find((t) => Number(t.i) === Number(index));
+    // A stock tile is only hidden by index, so the ledger stores that index —
+    // restoring means dropping it from `hidden_*` again.
+    saveKey(galleryTiles.path, [...hidden].sort((a, b) => a - b), {
+      kind: 'tile',
+      label: String(tile?.alt || '').trim() || 'Gallery photo',
+      section: 'Gallery',
+      path: galleryTiles.path,
+      index,
+      payload: { index },
+      page: sitePage,
+    });
   };
   const restoreTiles = () => saveKey(galleryTiles.path, []);
 
-  const saveNav = (rows) => {
+  // ---------- Removed list: put back what was deleted earlier ----------
+  // The removed element is already gone from the DOM, so the host replays the
+  // ledger entry (lib/siteRestore) and saves once; the site re-renders from it.
+  const restoreRemoved = (entry) => {
+    if (!entry) return;
+    markEdit();
+    postToParent({ action: 'restore-removed', entry });
+    setHint(`Restoring “${describeRemoval(entry).label}”…`);
+    window.setTimeout(refresh, 900);
+  };
+  const restoreAllRemoved = () => {
+    markEdit();
+    // Restore exactly what the card lists (this page, or every page).
+    postToParent({ action: 'restore-all-removed', entries: removedList });
+    setHint('Bringing back every removed element…');
+    window.setTimeout(refresh, 1400);
+  };
+
+  const saveNav = (rows, removal) => {
     saveKey(
       'theme_controls.nav',
-      rows.map((row, index) => ({ ...row, order: index, visible: row.visible !== false }))
+      rows.map((row, index) => ({ ...row, order: index, visible: row.visible !== false })),
+      removal
     );
     // The panel mirrors the live navbar, so re-read it once the parent has saved
     // and the menu re-rendered — otherwise the row numbers look stale.
@@ -1136,6 +1288,20 @@ export default function InlineEditLayer({ enabled }) {
   };
   const removeMenuItem = (rows, id) => {
     const row = rows.find((r) => r.id === id);
+    const index = rows.findIndex((r) => r.id === id);
+    // Kept for the "Removed" list — a custom link is deleted outright, so this
+    // row is the only copy left anywhere.
+    const removal = row
+      ? {
+          kind: 'nav',
+          label: String(row.label || '').trim() || 'Menu link',
+          section: 'Navbar & menu',
+          path: 'theme_controls.nav',
+          index: Math.max(0, index),
+          payload: row,
+          page: sitePage,
+        }
+      : null;
     // Clicking the bin on an already-removed row brings it back.
     if (row && row.visible === false) {
       saveNav(rows.map((r) => (r.id === id ? { ...r, visible: true } : r)));
@@ -1147,11 +1313,11 @@ export default function InlineEditLayer({ enabled }) {
     // only be hidden, so it is marked `visible:false` instead of being dropped
     // (dropping it made the delete look broken — the link simply came back).
     if (String(id).startsWith('nav_custom_')) {
-      saveNav(rows.filter((r) => r.id !== id));
+      saveNav(rows.filter((r) => r.id !== id), removal);
       setHint('Link deleted.');
       return;
     }
-    saveNav(rows.map((r) => (r.id === id ? { ...r, visible: false } : r)));
+    saveNav(rows.map((r) => (r.id === id ? { ...r, visible: false } : r)), removal);
     setHint('Removed from the menu. Click the bin (or the eye) to bring it back.');
   };
 
@@ -1244,7 +1410,16 @@ export default function InlineEditLayer({ enabled }) {
   };
   const removeBlock = (index) => {
     const { rows, path } = readBlocks();
-    saveKey(path, rows.filter((_b, i) => i !== index));
+    const row = rows[index] || null;
+    saveKey(path, rows.filter((_b, i) => i !== index), {
+      kind: 'block',
+      label: String(row?.title || row?.heading || row?.kind || 'Section').slice(0, 80),
+      section: 'Added sections',
+      path,
+      index,
+      payload: row,
+      page: sitePage,
+    });
   };
 
   // ---------- Pages: Add / Remove / Reorder (WordPress-style, id-addressed) ----------
@@ -1494,6 +1669,29 @@ export default function InlineEditLayer({ enabled }) {
                 </button>
               ))}
             </div>
+            {/* Page switcher: one chip per page this site really has (Home,
+                About, Academics, Notices, custom pages…), so every page can be
+                edited the same way Home is. Hidden when the theme is a single
+                page, because then there is nothing to switch to. */}
+            {sitePages.length > 1 && (
+              <div className="mt-1 flex gap-1 overflow-x-auto pb-0.5">
+                {sitePages.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    onClick={() => goToPage(row)}
+                    title={`Edit the ${row.label} page`}
+                    className={`shrink-0 rounded-md px-1.5 py-1 text-[9px] font-bold transition ${
+                      row.id === sitePage
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {row.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           {tab === 'add' ? (
             <div className="flex-1 overflow-y-auto p-2 space-y-2.5">
@@ -1864,6 +2062,96 @@ export default function InlineEditLayer({ enabled }) {
                   )}
                 </div>
               </section>
+              )}
+
+              {/* REMOVED — every element this client deleted, with a Restore.
+                  Lives here because the element itself is gone: this list is the
+                  only place left to click, and it survives a page refresh. */}
+              {removedItems.length > 0 && (
+                <section className="overflow-hidden rounded-xl border border-amber-200">
+                  <button
+                    type="button"
+                    onClick={() => setRemovedOpen((v) => !v)}
+                    className="flex w-full items-center justify-between gap-1 bg-amber-50 px-2.5 py-1.5 text-left"
+                  >
+                    <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-[#B45309]">
+                      <RotateCcw className="w-3 h-3" /> Removed ({removedItems.length})
+                    </span>
+                    {removedOpen ? (
+                      <ChevronUp className="w-3 h-3 text-amber-700" />
+                    ) : (
+                      <ChevronDown className="w-3 h-3 text-amber-700" />
+                    )}
+                  </button>
+                  {removedOpen && (
+                    <div className="space-y-1 p-2">
+                      {sitePages.length > 1 && (
+                        <div className="flex gap-1">
+                          {[
+                            { id: 'page', label: 'This page' },
+                            { id: 'all', label: 'All pages' },
+                          ].map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => setRemovedFilter(f.id)}
+                              className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold transition ${
+                                removedFilter === f.id
+                                  ? 'bg-amber-600 text-white'
+                                  : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                              }`}
+                            >
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {removedList.length === 0 ? (
+                        <p className="px-0.5 py-1 text-[9px] text-slate-400">
+                          Nothing removed on this page — switch to All pages to see the rest.
+                        </p>
+                      ) : (
+                        <ul className="space-y-1">
+                          {removedList.map((entry, i) => {
+                            const info = describeRemoval(entry);
+                            return (
+                              <li
+                                key={entry.id || `${entry.kind}-${entry.path}-${entry.index}-${i}`}
+                                className="flex items-center gap-1 rounded-md border border-slate-100 px-1.5 py-1"
+                              >
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-[10px] font-semibold text-slate-700">
+                                    {info.label}
+                                  </span>
+                                  <span className="block truncate text-[9px] text-slate-400">
+                                    {[info.section, info.when].filter(Boolean).join(' • ')}
+                                  </span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => restoreRemoved(entry)}
+                                  title="Bring this back where it was"
+                                  className="shrink-0 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700 hover:bg-emerald-100"
+                                >
+                                  Restore
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                      {removedList.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={restoreAllRemoved}
+                          className="w-full rounded-md border border-amber-300 bg-white px-2 py-1 text-[9px] font-bold text-[#B45309] hover:bg-amber-50"
+                        >
+                          Restore all {removedFilter === 'all' ? 'on every page' : 'on this page'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </section>
               )}
             </div>
           ) : tab === 'theme' ? (
@@ -2705,7 +2993,14 @@ export default function InlineEditLayer({ enabled }) {
                   const path = targetPath();
                   if (!path) return;
                   setTarget(null);
-                  postToParent({ action: 'hide-item', path: groupPathFor(path), label: fieldLabel(key) });
+                  postToParent({
+                    action: 'hide-item',
+                    path: groupPathFor(path),
+                    label: fieldLabel(key),
+                    section: sectionOf(key),
+                    page: sitePage,
+                    kind: target?.kind === 'image' || target?.kind === 'icon' ? target.kind : 'element',
+                  });
                 }}
                 title="Remove this element from the page — restorable any time"
                 className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2 py-1 text-[10px] font-semibold text-red-600 hover:bg-red-50"
