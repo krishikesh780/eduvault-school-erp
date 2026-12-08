@@ -65,3 +65,9 @@ backend/test_*.py
 # Local QA scratchpad (probe scripts, captured output, findings) - never shipped.
 qa/
 frontend/e2e/.artifacts/
+
+# Playwright: reports, traces, locally downloaded browsers
+frontend/e2e/.report/
+frontend/.pw-browsers/
+frontend/playwright-report/
+frontend/test-results/

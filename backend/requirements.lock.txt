@@ -48,6 +48,8 @@ pypdf==6.6.2
 pdfplumber==0.11.11
 pdfminer.six==20260107
 pypdfium2==5.15.2
+# `pdf_text()` prefers PyMuPDF and only falls back to pypdf, so it must ship.
+pymupdf==1.26.3
 firebase-admin==7.3.0
 google-cloud-firestore==2.25.0
 google-api-python-client==2.190.0

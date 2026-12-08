@@ -1,0 +1,20 @@
+# Default owner for everything in the repo.
+*                                   @eduvault/maintainers
+
+# Never let a change to the pipeline be reviewed by someone who does not own it.
+/.github/                           @eduvault/maintainers
+/.github/workflows/                 @eduvault/maintainers @eduvault/platform
+
+# Schema is production-critical: every migration needs a platform review.
+/backend/alembic/                   @eduvault/maintainers @eduvault/platform
+/backend/requirements.lock.txt      @eduvault/maintainers @eduvault/platform
+/backend/app/db/database.py         @eduvault/maintainers @eduvault/platform
+/Dockerfile                         @eduvault/maintainers @eduvault/platform
+
+# Auth, tenancy and RBAC — the security boundary.
+/backend/app/core/auth.py           @eduvault/maintainers @eduvault/security
+/backend/app/core/secrets_store.py  @eduvault/maintainers @eduvault/security
+/backend/app/api/v1/auth.py         @eduvault/maintainers @eduvault/security
+
+# Client-facing surface.
+/frontend/                          @eduvault/maintainers @eduvault/frontend

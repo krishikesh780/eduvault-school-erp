@@ -23,14 +23,42 @@ npm run dev
 # GCP project: eduvault-school-erp (billing <billing-account-id>)
 # Supabase project: <your-supabase-project> -> <your-supabase-project> (ap-south-1 Mumbai)
 
-# Deploy (builds frontend, copies to backend/static, deploys Cloud Run)
+# Deploy (dispatches deploy.yml on GitHub: builds the SPA inside the Docker image,
+# runs migrations, deploys Cloud Run, then Firebase hosting)
 cd D:\School-Management
 .\deploy-cloudrun.ps1
 
+# ---------------------------------------------------------------------------
+# CI/CD (GitHub Actions) — the normal path; the script above is the escape hatch
+# ---------------------------------------------------------------------------
+# Merge to main -> staging deploy (auto) -> production approval -> prod deploy
+# Gate that runs on every PR: lint + lock parity + unit + postgres/alembic + build
+# Local pre-push equivalent:
+cd D:\School-Management\backend
+python -m ruff check app alembic scripts/check_lock.py
+python scripts\check_lock.py
+$env:DATABASE_URL="sqlite:///./prepush.db"; python -m alembic upgrade head; python scripts\check_schema_parity.py
+
+# Workflows
+gh run list --workflow=ci.yml --limit 5
+gh run list --workflow=deploy.yml --limit 5
+gh run watch                                   # follow the running deploy
+
+# Rollback traffic to a previous revision (migration guard included)
+gh workflow run rollback.yml -f revision=eduvault-api-00042-abc -f verify=true
+
+# Required secrets/variables (Settings -> Secrets and variables -> Actions)
+#   secrets:     GCP_WORKLOAD_IDENTITY_PROVIDER, GCP_SERVICE_ACCOUNT
+#   vars:        GCP_PROJECT, GCP_REGION, SERVICE_NAME, AR_REPO, AR_HOST,
+#                PROD_URL, STAGING_URL, STAGING_SERVICE_NAME (optional)
+#   Secret Manager: DATABASE_URL, SECRET_KEY, MASTER_KEY, FIREBASE_CREDENTIALS,
+#                   FIREBASE_API_KEY, STAGING_DATABASE_URL
+
 # Verify production
 cd D:\School-Management\backend
-$env:SMOKE_BASE="https://eduvault-api-<project-number>.asia-south1.run.app"; python scripts\smoke_test_supabase.py
-$env:SMOKE_BASE="https://eduvault-api-<project-number>.asia-south1.run.app"; python scripts\smoke_test_upload.py
+$env:SMOKE_BASE="https://smartweb.selectionaim.com"; python scripts\smoke_test_supabase.py
+$env:SMOKE_BASE="https://smartweb.selectionaim.com"; python scripts\smoke_test_upload.py
+$env:SMOKE_BASE="https://smartweb.selectionaim.com"; python scripts\verify_website_requests.py
 
 # Logs
 gcloud run services logs read eduvault-api --project=eduvault-school-erp --region=asia-south1 --limit=50

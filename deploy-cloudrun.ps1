@@ -1,4 +1,4 @@
-# One-click deploy for EduVault School ERP.
+﻿# One-click deploy for EduVault School ERP.
 #
 #   .\deploy-cloudrun.ps1                 -> triggers GitHub Actions "Deploy Production" and watches it
 #   .\deploy-cloudrun.ps1 -SkipTests      -> same, bypassing the CI gate (emergency)
@@ -33,9 +33,28 @@ if ($Rollback) {
 }
 
 # --------------------------------------------------------------------------
+# Shared preflight: the key-encryption key for rotatable signing keys
+# --------------------------------------------------------------------------
+# MASTER_KEY must exist BEFORE the workflow runs: deploy.yml now mounts it
+# unconditionally, so a missing secret makes the new revision refuse to start.
+# Creating it is safe at any time — app/core/secrets_store.py tries every KEK
+# candidate on read (MASTER_KEY, then the SECRET_KEY-derived KEK, then the local
+# file), so switching MASTER_KEY on cannot orphan keys that were already saved.
+function Ensure-MasterKey {
+    cmd /c "gcloud secrets describe MASTER_KEY --project=$Project >nul 2>&1"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Creating MASTER_KEY secret (first run)..." -ForegroundColor Cyan
+        $mk = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 56 | ForEach-Object { [char]$_ })
+        $mk | gcloud secrets create MASTER_KEY --project=$Project --replication-policy=automatic --data-file=- --quiet
+        if ($LASTEXITCODE -ne 0) { throw "could not create MASTER_KEY secret" }
+    }
+}
+
+# --------------------------------------------------------------------------
 # Default: one-click through GitHub Actions (auditable, reproducible)
 # --------------------------------------------------------------------------
 if (-not $Local) {
+    Ensure-MasterKey
     Write-Host "Triggering 'Deploy Production' on $GitHubRepo ..." -ForegroundColor Cyan
     $ghArgs = @("workflow", "run", "deploy.yml", "--repo", $GitHubRepo, "--ref", "main")
     if ($SkipTests) { $ghArgs += @("--field", "skip_tests=true") }
@@ -100,11 +119,7 @@ if ($LASTEXITCODE -eq 0) { $secrets = "$secrets,FIREBASE_API_KEY=FIREBASE_API_KE
 # Key-encryption key for the rotatable signing keys (Super Admin -> Security & Keys).
 # Created once with a random value, then mounted on every revision so keys stored
 # in the database survive redeploys and cold starts.
-cmd /c "gcloud secrets describe MASTER_KEY --project=$Project >nul 2>&1"
-if ($LASTEXITCODE -ne 0) {
-    $mk = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 56 | ForEach-Object { [char]$_ })
-    $mk | gcloud secrets create MASTER_KEY --project=$Project --replication-policy=automatic --data-file=- --quiet
-} 
+Ensure-MasterKey
 $secrets = "$secrets,MASTER_KEY=MASTER_KEY:latest"
 
 gcloud run deploy $Service `

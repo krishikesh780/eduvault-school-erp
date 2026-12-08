@@ -14,4 +14,5 @@ cryptography>=42.0.0
 # Pharmacy module: supplier bill PDFs + QR images
 pypdf>=4.0
 pdfplumber>=0.11
+pymupdf>=1.26
 qrcode>=7.4

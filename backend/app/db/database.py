@@ -299,7 +299,14 @@ logger = logging.getLogger("eduvault.db")
 
 
 def _ensure_column(table: str, column: str, ddl: str) -> None:
-    """Additive, dialect-safe column add. Safe to run on every boot."""
+    """Additive, dialect-safe column add — local SQLite only.
+
+    Production schema is owned exclusively by Alembic. Running this on
+    PostgreSQL is what created `website_themes.theme_no` before revision 0024
+    did, so the migration crashed with `DuplicateColumn` and the deploy failed.
+    """
+    if not IS_SQLITE:
+        return
     try:
         with engine.begin() as conn:
             cols = {c["name"] for c in inspect(conn).get_columns(table)}
@@ -307,6 +314,13 @@ def _ensure_column(table: str, column: str, ddl: str) -> None:
                 conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure %s.%s: %s", table, column, exc)
+
+
+def _create_table(model) -> None:
+    """Create one table if missing — local SQLite only (Alembic owns Postgres)."""
+    if not IS_SQLITE:
+        return
+    model.__table__.create(bind=engine, checkfirst=True)
 
 
 def _sqlite_ai_builder_columns() -> None:
@@ -369,7 +383,7 @@ def init_db():
     from app.core.auth import hash_password
 
     seed_enabled = os.getenv("RUN_DB_SEED", "1" if IS_SQLITE else "0") == "1"
-    if IS_SQLITE or seed_enabled:
+    if IS_SQLITE:
         Base.metadata.create_all(bind=engine)
     _sqlite_ai_builder_columns()
     # Tenant approval workflow: schools self-register as `pending` and stay
@@ -396,7 +410,7 @@ def init_db():
     try:
         from app.models.models import WebsiteInquiry
 
-        WebsiteInquiry.__table__.create(bind=engine, checkfirst=True)
+        _create_table(WebsiteInquiry)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure website_inquiries table: %s", exc)
     _ensure_column("school_websites", "theme_controls_json", "TEXT DEFAULT '{}'")
@@ -416,7 +430,7 @@ def init_db():
     try:
         from app.models.models import WebsiteReview
 
-        WebsiteReview.__table__.create(bind=engine, checkfirst=True)
+        _create_table(WebsiteReview)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure website_reviews table: %s", exc)
     _ensure_column("schools", "business_category", "VARCHAR(40) DEFAULT 'school'")
@@ -424,13 +438,11 @@ def init_db():
     _ensure_column("website_themes", "schema_score", "INTEGER DEFAULT 0")
     _ensure_column("website_themes", "schema_status", "VARCHAR(20) DEFAULT 'draft'")
     _ensure_column("website_themes", "schema_checked_at", "TIMESTAMP")
-    # Human-facing design number a client quotes ("theme #37").
-    _ensure_column("website_themes", "theme_no", "INTEGER")
     # Client design requests: ranked 1..3 choices + fulfilment state.
     try:
         from app.models.models import WebsiteDesignRequest
 
-        WebsiteDesignRequest.__table__.create(bind=engine, checkfirst=True)
+        _create_table(WebsiteDesignRequest)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure website_design_requests table: %s", exc)
     # Plan entitlements: quotas/features per plan + per-client overrides + usage.
@@ -445,7 +457,7 @@ def init_db():
     try:
         from app.models.models import PlanUsage
 
-        PlanUsage.__table__.create(bind=engine, checkfirst=True)
+        _create_table(PlanUsage)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure plan_usage table: %s", exc)
     try:
@@ -465,8 +477,8 @@ def init_db():
     try:
         from app.models.models import PlatformSetting, PlatformSigningKey
 
-        PlatformSigningKey.__table__.create(bind=engine, checkfirst=True)
-        PlatformSetting.__table__.create(bind=engine, checkfirst=True)
+        _create_table(PlatformSigningKey)
+        _create_table(PlatformSetting)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure platform security tables: %s", exc)
 
@@ -514,7 +526,7 @@ def init_db():
             BillingPayment,
             AutomationProviderConfig,
         ):
-            _model.__table__.create(bind=engine, checkfirst=True)
+            _create_table(_model)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure lead automation tables: %s", exc)
     # Pharmacy vertical tables (stock, bills, imports, published catalog).
@@ -542,7 +554,7 @@ def init_db():
             PharmacyCatalogSetting,
             PharmacyCatalogPublication,
         ):
-            _model.__table__.create(bind=engine, checkfirst=True)
+            _create_table(_model)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure pharmacy tables: %s", exc)
     # Public notice board: exam/result/activity details with image + file attachment.
