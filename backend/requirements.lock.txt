@@ -40,7 +40,7 @@ typing-extensions==4.15.0
 typing-inspection==0.4.2
 python-dotenv==1.2.1
 python-multipart==0.0.22
-pillow==11.3.0
+pillow==13.0.0
 qrcode==8.2
 # Pharmacy bill PDF import (`app/core/pharmacy_pdf.py`) imports these lazily;
 # without them the web image fails only at runtime.
