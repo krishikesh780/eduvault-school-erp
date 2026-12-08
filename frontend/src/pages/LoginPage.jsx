@@ -81,12 +81,18 @@ export default function LoginPage() {
     }
   }, [params]);
 
-  function goToDashboard(account) {
+  function goToDashboard(account, { freshSignup = false } = {}) {
     if (account.role === 'super_admin') {
       const p = account.permissions || {};
       if (account.account_type !== 'team' || p.manage_saas_website) navigate('/admin/saas-website', { replace: true });
       else if (p.manage_schools) navigate('/admin/clients', { replace: true });
       else navigate('/admin/settings', { replace: true });
+      return;
+    }
+    // A brand-new account already has a generated website, so land on it
+    // pre-filled instead of an empty overview.
+    if (freshSignup) {
+      navigate('/website-setup', { replace: true });
       return;
     }
     navigate('/dashboard', { replace: true });
@@ -108,7 +114,7 @@ export default function LoginPage() {
             ? `Welcome, ${account.school_name}! Your Free plan is active.`
             : `Welcome, ${account.school_name}!`,
         );
-        goToDashboard(account);
+        goToDashboard(account, { freshSignup: true });
       }
     } catch (err) {
       toast.error(err.message || (mode === 'login' ? 'Sign in failed' : 'Registration failed'));

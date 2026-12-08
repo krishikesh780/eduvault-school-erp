@@ -26,9 +26,11 @@ import { DEFAULT_SAAS_SITE_CONTENT, mergeSaasSiteContent } from '../lib/saasSite
 import { categoryLabelFor, useCatalog } from '../lib/catalog';
 import { SkeletonPanel } from '../components/ui/Loading';
 import { siteHref } from '../lib/siteRoutes';
+import AdminSaasSectionsPanel from './AdminSaasSectionsPanel';
 
 const TABS = [
   { id: 'home', label: 'Home', icon: Home },
+  { id: 'sections', label: 'Sections', icon: Layers },
   { id: 'features', label: 'Features', icon: Layers },
   { id: 'websites', label: 'Portfolio', icon: Globe },
   { id: 'pricing', label: 'Pricing', icon: IndianRupee },
@@ -786,6 +788,11 @@ export default function AdminSaasSitePage() {  const { school, hasPermission } =
                     (including the Try Demo portal). Save &amp; Publish to update all of them.
                   </p>
                 </div>
+                <Input
+                  label="Eyebrow (small badge above the headline)"
+                  value={content.home.eyebrow || ''}
+                  onChange={(v) => setField('home', 'eyebrow', v)}
+                />
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <Input
                     label="Headline Prefix"
@@ -862,6 +869,85 @@ export default function AdminSaasSitePage() {  const { school, hasPermission } =
               {/* Hero metrics are computed live from the theme/client catalog
                   (/public/website-samples) — nothing to configure here. */}
 
+              {/* Hero proof stats — the three numbers under the CTAs */}
+              <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-[#1D2B4F]">Hero Proof Stats</h2>
+                  <button
+                    type="button"
+                    onClick={() => addListItem('home', 'trust_stats', { value: '0', label: 'New stat' })}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-xs font-semibold transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Stat
+                  </button>
+                </div>
+                <p className="text-[11px] text-gray-500 -mt-1">
+                  Three numbers shown in a strip under the hero buttons.
+                </p>
+                <div className="space-y-2">
+                  {(content.home.trust_stats || []).map((stat, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={stat.value || ''}
+                        onChange={(e) => updateListItem('home', 'trust_stats', i, { value: e.target.value })}
+                        placeholder="40+"
+                        className="w-20 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-center"
+                      />
+                      <input
+                        type="text"
+                        value={stat.label || ''}
+                        onChange={(e) => updateListItem('home', 'trust_stats', i, { label: e.target.value })}
+                        placeholder="Label"
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeListItem('home', 'trust_stats', i)}
+                        className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* One-click console copy — the interactive hero demo */}
+              <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
+                <h2 className="text-sm font-bold text-[#1D2B4F]">One-Click Console Copy</h2>
+                <p className="text-[11px] text-gray-500 -mt-1">
+                  Wording inside the live build demo in the hero.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[
+                    ['category_label', 'Category picker label'],
+                    ['build_label', 'Build button'],
+                    ['briefing_label', 'Brief phase label'],
+                    ['drafting_label', 'Drafting phase label'],
+                    ['ready_label', 'Ready label'],
+                    ['live_badge', 'Live badge'],
+                    ['pages_label', 'Pages counter label'],
+                    ['replay_label', 'Replay button'],
+                  ].map(([key, label]) => (
+                    <div key={key}>
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">{label}</label>
+                      <input
+                        type="text"
+                        value={content.home.one_click?.[key] || ''}
+                        onChange={(e) =>
+                          setField('home', 'one_click', {
+                            ...(content.home.one_click || {}),
+                            [key]: e.target.value,
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               {/* Campus Trust Strip */}
               <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
                 <div className="flex items-center justify-between">
@@ -910,6 +996,11 @@ export default function AdminSaasSitePage() {  const { school, hasPermission } =
             <>
               <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-4 shadow-sm">
                 <h2 className="text-sm font-bold text-[#1D2B4F]">Features Section Header</h2>
+                <Input
+                  label="Eyebrow (small label above the heading)"
+                  value={content.features.eyebrow || ''}
+                  onChange={(v) => setField('features', 'eyebrow', v)}
+                />
                 <Input
                   label="Section Heading"
                   value={content.features.heading}
@@ -978,6 +1069,75 @@ export default function AdminSaasSitePage() {  const { school, hasPermission } =
                         type="button"
                         onClick={() => removeListItem('features', 'steps', i)}
                         className="sm:col-span-1 p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg justify-self-end"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                      <input
+                        type="text"
+                        value={step.detail || ''}
+                        onChange={(e) => updateListItem('features', 'steps', i, { detail: e.target.value })}
+                        placeholder="Panel detail — one sentence shown when this step is selected"
+                        className="sm:col-span-12 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                      />
+                      <input
+                        type="text"
+                        value={(step.points || []).join(', ')}
+                        onChange={(e) =>
+                          updateListItem('features', 'steps', i, {
+                            points: e.target.value
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                        placeholder="Bullet points, comma separated"
+                        className="sm:col-span-12 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-600"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white border border-orange-100 rounded-2xl p-5 space-y-3 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-[#1D2B4F]">Guarantees Strip</h2>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      addListItem('features', 'guarantees', {
+                        title: 'New guarantee',
+                        desc: 'One short supporting line.',
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-xs font-semibold transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Guarantee
+                  </button>
+                </div>
+                <p className="text-[11px] text-gray-500 -mt-1">
+                  Four short promises shown under the platform steps.
+                </p>
+                <div className="space-y-2">
+                  {(content.features.guarantees || []).map((item, i) => (
+                    <div key={i} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={item.title || ''}
+                        onChange={(e) => updateListItem('features', 'guarantees', i, { title: e.target.value })}
+                        placeholder="Title"
+                        className="w-1/3 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold"
+                      />
+                      <input
+                        type="text"
+                        value={item.desc || ''}
+                        onChange={(e) => updateListItem('features', 'guarantees', i, { desc: e.target.value })}
+                        placeholder="Description"
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeListItem('features', 'guarantees', i)}
+                        className="p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1873,6 +2033,10 @@ export default function AdminSaasSitePage() {  const { school, hasPermission } =
                 )}
               </div>
             </>
+          )}
+
+          {activeTab === 'sections' && (
+            <AdminSaasSectionsPanel content={content} setContent={setContent} />
           )}
         </div>
       )}

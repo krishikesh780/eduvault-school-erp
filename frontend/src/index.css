@@ -106,6 +106,63 @@ html {
   }
 }
 
+/* Hero build console: page chips settling in, and a slow sheen across the
+   "live" preview. Both are decorative — the component still works if these
+   never run. */
+@keyframes pageIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes draftBar {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+@keyframes sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.animate-page-in {
+  animation: pageIn 0.24s ease-out both;
+}
+
+.animate-draft-bar {
+  background-size: 200% 100%;
+  animation: draftBar 1.1s linear infinite;
+}
+
+.animate-sweep {
+  animation: sweep 2.6s ease-in-out infinite;
+}
+
+/* Respect the OS setting: no typing, stagger, shake or sheen. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 .animate-school-marquee {
   display: inline-flex;
   white-space: nowrap;

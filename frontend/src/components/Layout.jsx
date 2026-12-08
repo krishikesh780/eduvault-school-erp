@@ -32,7 +32,7 @@ import {
 import { resolveFeatureIcon } from '../lib/featureIcons';
 import { byKey, useCatalog } from '../lib/catalog';
 import { dashboardCopy } from '../lib/dashboardCopy';
-import { siteHref } from '../lib/siteRoutes';
+import { canPreviewOwnSite, ownPreviewUrl } from '../lib/sitePreview';
 import { useBrandName } from '../lib/brandName';
 import OnboardingTour from './OnboardingTour';
 import UpgradeDialog from './UpgradeDialog';
@@ -170,11 +170,13 @@ export default function Layout({ children }) {
       return undefined;
     }
     let alive = true;
-    apiFetch('/website/me')
-      .then((w) => {
+    Promise.all([apiFetch('/website/me'), apiFetch('/website/me/preview').catch(() => null)])
+      .then(([w, auth]) => {
         if (!alive) return;
-        if (w?.exists && w?.slug) {
-          setSiteUrl(w?.public_path || siteHref(w?.category, w?.slug));
+        // Draft sites 404 on the public route, so link with the owner token.
+        const mine = { ...(w || {}), exists: auth?.exists ?? w?.exists, slug: auth?.slug || w?.slug, is_published: auth?.is_published ?? w?.is_published };
+        if (canPreviewOwnSite(mine, auth)) {
+          setSiteUrl(ownPreviewUrl({ site: mine, owner: auth, own: true }) || '');
         }
         if (!w?.exists) setSiteStatus('Draft');
         else if (w?.is_published) setSiteStatus('Live');

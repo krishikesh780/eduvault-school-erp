@@ -39,7 +39,7 @@ import {
   orderThemesForCategory,
   SITE_SAMPLE_THEMES,
 } from '../lib/siteThemes';
-import { siteHref } from '../lib/siteRoutes';
+import { canPreviewOwnSite, resolvePreviewUrl } from '../lib/sitePreview';
 
 const INP =
   'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-200 focus:border-brand-400';
@@ -73,7 +73,9 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
   const [themeImages, setThemeImages] = useState({});
   const [photos, setPhotos] = useState([]);
   const [samples, setSamples] = useState(SITE_SAMPLE_THEMES);
-  const [previewSlug, setPreviewSlug] = useState('');
+  // Signed owner preview for draft sites: the public route 404s until publish.
+  const [previewAuth, setPreviewAuth] = useState(null);
+  const [demoSlug, setDemoSlug] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -117,12 +119,16 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
 
   async function load() {
     try {
-      const [data, sampleRes, ent] = await Promise.all([
+      const [data, sampleRes, ent, auth] = await Promise.all([
         apiFetch('/website/me'),
         apiFetch('/public/website-samples').catch(() => null),
         apiFetch('/billing/me/entitlements').catch(() => null),
+        // Owner preview token: without it a draft site's preview 404s.
+        apiFetch('/website/me/preview').catch(() => null),
       ]);
       if (ent) setEntitlements(ent);
+      if (auth) setPreviewAuth(auth);
+      if (sampleRes?.preview_slug) setDemoSlug(sampleRes.preview_slug);
       // Category comes from the tenant record, not the (possibly stale) site row.
       const myCat = account?.business_category || data?.category || 'school';
       const rawSamples = Array.isArray(sampleRes?.samples) ? sampleRes.samples : [];
@@ -135,9 +141,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
         ? data
         : { ...data, theme_color: defaultThemeForCategory(ordered, myCat) };
       hydrate(page, ordered);
-      if (data.exists && data.slug) setPreviewSlug(data.slug);
       setSamples(ordered);
-      if ((!data.exists || !data.slug) && sampleRes?.preview_slug) setPreviewSlug(sampleRes.preview_slug);
     } catch (err) {
       toast.error(err.message || 'Could not load website');
     } finally {
@@ -149,16 +153,22 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
     load();
   }, []);
 
-  const usingOwnSite = Boolean(site?.exists) && !!previewSlug && previewSlug === site?.slug;
-  const slug = previewSlug || site?.slug || 'delhi-public-international-academy';
-  const siteBase = site?.public_path || siteHref(site?.category || account?.business_category, slug);
-  const previewSrc = `${siteBase}?preview_theme=${encodeURIComponent(form.theme_color)}${
-    usingOwnSite ? '&own=1' : ''
-  }&_v=${refreshKey}`;
-  // Same public address as Super Admin's theme card thumbnails, but with the
-  // client's own published data (`own=1`) and no cache buster per card.
-  const thumbSrc = (themeId) =>
-    `${siteBase}?preview_theme=${encodeURIComponent(themeId)}${usingOwnSite ? '&own=1' : ''}`;
+  // Own-site preview (published or tokenized draft) vs a published demo site.
+  const usingOwnSite = canPreviewOwnSite(site, previewAuth);
+  const previewSlugFor = (themeId, cacheBust = '') =>
+    resolvePreviewUrl({
+      site,
+      owner: previewAuth,
+      demoSlug,
+      category: site?.category || account?.business_category,
+      themeId,
+      own: usingOwnSite,
+      cacheBust,
+    });
+  const previewSrc = previewSlugFor(form.theme_color, refreshKey);
+  const thumbSrc = (themeId) => previewSlugFor(themeId);
+  // Where "View site" / "Open live site" goes: never a 404 for a draft tenant.
+  const liveSiteHref = previewSlugFor('');
   // Plan gate: themes outside the client's tier stay visible but locked.
   const allowedThemeIds = Array.isArray(entitlements?.allowed_themes) ? entitlements.allowed_themes : null;
   const themeLocked = (themeId) => Boolean(allowedThemeIds) && !allowedThemeIds.includes(themeId);
@@ -393,14 +403,16 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
                     >
                       <Pencil className="w-3.5 h-3.5" /> Edit design
                     </button>
-                    <a
-                      href={thumbSrc(form.theme_color)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-slate-700 hover:bg-slate-50"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" /> View
-                    </a>
+                    {thumbSrc(form.theme_color) ? (
+                      <a
+                        href={thumbSrc(form.theme_color)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" /> View
+                      </a>
+                    ) : null}
                   </div>
 
                   <p className="text-[11px] text-slate-500 pt-1">
@@ -595,6 +607,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
             <AdminSitePagesEditor
               scope="client"
               website={site || {}}
+              previewToken={site?.is_published ? '' : previewAuth?.preview_token || ''}
               onSaved={(next) => next && hydrate({ ...(site || {}), ...next }, samples)}
             />
           </div>
@@ -729,7 +742,7 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
               </button>
               {site?.is_published ? (
                 <a
-                  href={siteBase}
+                  href={liveSiteHref}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black hover:bg-emerald-700"
