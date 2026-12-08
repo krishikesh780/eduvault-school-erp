@@ -35,7 +35,11 @@ result = json.loads(urllib.request.urlopen(req, timeout=90).read())
 url = result["url"]
 print("uploaded:", url)
 
-fetched = urllib.request.urlopen(BASE + url, timeout=60).read()
+# GCS_PUBLIC_BASE makes this URL absolute in production
+# (https://storage.googleapis.com/<bucket>/...), so only prefix relative paths.
+fetched = urllib.request.urlopen(
+    url if url.startswith("http") else BASE + url, timeout=60
+).read()
 print("served bytes:", len(fetched), "non-empty:", len(fetched) > 0)
 assert (url.startswith("/uploads/") or url.startswith("http")) and len(fetched) > 0
 print("UPLOAD TEST PASSED")
