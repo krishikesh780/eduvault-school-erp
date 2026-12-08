@@ -318,6 +318,10 @@ jobs:
   deploy:
     name: deploy and verify
     needs: [build-push, migrate]
+    # Explicit condition, not implicit success(): `migrate` depends on the
+    # optional staging jobs, so those SKIPPED jobs are ancestors of this one and
+    # the implicit success() check makes it skip even though migrate passed.
+    if: ${{ always() && needs.build-push.result == 'success' && needs.migrate.result == 'success' }}
     runs-on: ubuntu-latest
     environment: production
     outputs:
@@ -456,7 +460,9 @@ jobs:
   smoke:
     name: production smoke
     needs: [deploy]
-    if: ${{ needs.deploy.result == 'success' }}
+    # always(): deploy's own ancestors include the optional staging jobs, so an
+    # implicit success() would skip this even when deploy passed.
+    if: ${{ always() && needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -491,7 +497,9 @@ jobs:
   prune:
     name: prune tags and revisions
     needs: [deploy]
-    if: ${{ needs.deploy.result == 'success' }}
+    # always(): deploy's own ancestors include the optional staging jobs, so an
+    # implicit success() would skip this even when deploy passed.
+    if: ${{ always() && needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -552,7 +560,9 @@ jobs:
   hosting:
     name: firebase hosting
     needs: deploy
-    if: ${{ needs.deploy.result == 'success' }}
+    # always(): deploy's own ancestors include the optional staging jobs, so an
+    # implicit success() would skip this even when deploy passed.
+    if: ${{ always() && needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -594,7 +604,7 @@ jobs:
   tag-release:
     name: tag release
     needs: [deploy, smoke]
-    if: ${{ github.event_name == 'push' && needs.deploy.result == 'success' && needs.smoke.result == 'success' }}
+    if: ${{ always() && github.event_name == 'push' && needs.deploy.result == 'success' && needs.smoke.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
