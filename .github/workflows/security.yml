@@ -62,12 +62,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
-      security-events: write
     steps:
       - uses: actions/checkout@v4
       - name: Scan dependencies, secrets and IaC
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -77,12 +75,16 @@ jobs:
           format: sarif
           output: trivy-fs.sarif
           exit-code: "0"
-      - name: Upload SARIF
+      - name: Upload the SARIF report
+        # `github/codeql-action/upload-sarif` needs code scanning enabled, which a
+        # private repo only gets with GitHub Code Security. Keep the report as an
+        # artifact instead so the scan still produces evidence.
         if: ${{ always() }}
-        uses: github/codeql-action/upload-sarif@v3
+        uses: actions/upload-artifact@v4
         with:
-          sarif_file: trivy-fs.sarif
-          category: trivy-fs
+          name: trivy-fs-sarif
+          path: trivy-fs.sarif
+          if-no-files-found: warn
 
   trivy-image:
     name: container image scan (trivy)
@@ -100,7 +102,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Scan the image
-        uses: aquasecurity/trivy-action@0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: image
           image-ref: eduvault-api:scan
@@ -114,10 +116,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # `actions: read` is required by codeql-action/analyze to read its own run;
-      # without it the upload step dies with "Resource not accessible by integration".
-      actions: read
-      security-events: write
     strategy:
       fail-fast: false
       matrix:
@@ -129,6 +127,19 @@ jobs:
           languages: ${{ matrix.language }}
           queries: security-and-quality
       - uses: github/codeql-action/autobuild@v3
-      - uses: github/codeql-action/analyze@v3
+      - name: Analyze
+        uses: github/codeql-action/analyze@v3
         with:
           category: "/language:${{ matrix.language }}"
+          # Code scanning is not enabled for this private repo (it needs GitHub
+          # Code Security), so uploading to the API would fail the job. Analyse
+          # locally and publish the SARIF as an artifact instead.
+          upload: never
+          output: codeql-results
+      - name: Upload the SARIF report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: codeql-${{ matrix.language }}-sarif
+          path: codeql-results
+          if-no-files-found: warn
