@@ -167,9 +167,13 @@ Backup chahiye                    -> gs://eduvault-uploads/backups/ (roz 2 AM IS
   Cloud Run       eduvault-api · asia-south1 · 0-5 instances · 512Mi
   Database        Supabase Postgres · ap-south-1 (Mumbai) · pooled 5432
   Uploads         gs://eduvault-uploads (served via /uploads/*)
-  Secrets         Secret Manager: DATABASE_URL, SECRET_KEY
+  Secrets         Secret Manager: DATABASE_URL, SECRET_KEY, MASTER_KEY,
+                  FIREBASE_CREDENTIALS, FIREBASE_API_KEY, STAGING_DATABASE_URL
   Cron            eduvault-keepalive (6h) · eduvault-nightly-backup (20:30 UTC)
-  Deploy          .\deploy-cloudrun.ps1  (build frontend + deploy Cloud Run)
+  Deploy          GitHub Actions (.github/workflows/deploy.yml) — see section 12
+  Routing         smartweb.selectionaim.com --CNAME--> eduvault-school-erp.web.app
+                  (Firebase Hosting) --rewrite--> Cloud Run eduvault-api
+                  Client domains map directly to Cloud Run (separate path)
 ===============================================================================
 
 ------------------------------------------------------------------------------
@@ -218,4 +222,74 @@ E. KEYS KAISE STORE HOTI HAIN (technical, but short)
 F. AUDIT
    Har rotation / retire / sign-out audit_logs me record hota hai aur page ke
    "Security activity" list me dikhta hai (kisne, kab, kya).
+===============================================================================
+
+------------------------------------------------------------------------------
+12. CI / CD — FULL AUTOMATIC (GitHub Actions)
+------------------------------------------------------------------------------
+FLOW (merge hone par, koi manual step nahi):
+  PR open
+    -> CI gate: lint (ruff + lock parity) · unit (sqlite) ·
+       postgres+alembic (upgrade / downgrade -1 / upgrade / schema parity) ·
+       frontend build
+    -> merge to main
+    -> SAME image build (ek hi baar) -> staging migrate -> staging deploy ->
+       staging smoke (API + upload + design-request)
+    -> PRODUCTION environment approval (GitHub UI me required reviewer)
+    -> production migrate -> deploy revision (0% traffic, tag sha-xxxxxxx)
+    -> /ready probe -> traffic shift -> real smoke (API + upload)
+    -> release tag -> stale sha-* tags prune + purane revisions delete
+
+BROWSER E2E — ABHI BAND HAI (jaan-boojh kar)
+  frontend/e2e/ me 7 specs + playwright.config.js repo me maujood hain, lekin
+  @playwright/test install NAHI hai, aur CI me koi e2e job nahi hai.
+  Kyun: specs aaj green nahi hain (39 me se 16 fail — colour-contrast a11y
+  violations aur networkidle timeouts), to wo koi suraksha nahi de rahe the;
+  aur Playwright sirf test tooling hai — Supabase/GCP se iska koi lena-dena
+  nahi, aur production image me ye kabhi jaata hi nahi (Dockerfile multi-stage
+  hai, sirf dist/ copy hota hai).
+  Chalana ho to (optional):
+    cd frontend
+    npm i -D @playwright/test @axe-core/playwright
+    npx playwright install chromium
+    $env:E2E_BASE_URL="http://localhost:5176"
+    $env:E2E_API_URL="http://127.0.0.1:8020/api/v1"
+    npx playwright test      # report: e2e/.report
+  Note: e2e:seed / e2e:purge scripts Playwright ke bina bhi chalte hain.
+
+FILE MAP
+  .github/workflows/ci.yml        gate (lint, unit, postgres, frontend)
+  .github/workflows/deploy.yml    staging -> approval -> production
+  .github/workflows/security.yml  pip-audit, npm audit, Trivy (fs + image), CodeQL
+  .github/workflows/rollback.yml  traffic rollback (schema mismatch guard)
+  .github/dependabot.yml          weekly grouped dependency PRs
+  .github/CODEOWNERS              migrations / lock / auth ke liye owner review
+  scripts/setup-branch-protection.ps1   `main` par protection lagane ke liye
+
+SCHEMA OWNERSHIP (important)
+  - Production schema 100% Alembic ka hai: `alembic upgrade head` (Cloud Run job).
+  - `init_db()` production me koi DDL nahi chalata; sirf SQLite par self-heal.
+  - Naya column = naya revision. `python scripts/check_schema_parity.py` CI me
+    fail karega agar model me column ho aur DB me na ho.
+  - `website_themes.theme_no` ab revision 0024 ka hai (pehle boot par banta tha,
+    isi se `DuplicateColumn` deploy fail hua tha).
+
+DEPENDENCY RULES
+  - backend/requirements.txt = input (jo tum edit karte ho)
+  - backend/requirements.lock.txt = jo image install karti hai (pin yahan)
+  - `python backend/scripts/check_lock.py` CI me fail karega agar input me
+    package ho aur lock me na ho (qrcode / pymupdf isi tarah chhoot gaye the).
+
+RUNBOOK
+  Staging DB pehli baar:   gcloud secrets create STAGING_DATABASE_URL --data-file=-
+  Production reviewer:     Settings -> Environments -> production -> required reviewers
+  Rollback (code only):    Actions -> Rollback -> revision + verify
+  Rollback ke baad schema: agar release me migration chala tha to
+                           `migration_ran` + `acknowledge_schema_risk` dono true
+                           karna padega (old code + new schema = 500 risk)
+  Failed migration:        Cloud Run job `eduvault-migrate` ka log dekho, forward-fix
+                           revision likho (downgrade production me mat chalao)
+  Secret rotation:         MASTER_KEY rotate karne se pehle purani key ka grace
+                           rakho, warna stored signing keys orphan ho jayengi
+  Khud branch protection:  pwsh scripts/setup-branch-protection.ps1 -Repo owner/repo
 ===============================================================================

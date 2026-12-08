@@ -1,5 +1,14 @@
 name: Rollback
 
+# Manual, deliberate, audited. Use when a release is bad and waiting for the
+# next deploy is not acceptable.
+#
+# The dangerous case is rolling CODE back onto a NEWER schema: migrations are
+# forward-only in this repo, so the old image can meet columns it does not know
+# about (or miss ones the new code added). Cloud Run cannot fix that by shifting
+# traffic, so the run refuses to continue unless the operator explicitly
+# acknowledges it.
+
 on:
   workflow_dispatch:
     inputs:
@@ -10,6 +19,14 @@ on:
         description: "Verify /ready after rollback"
         type: boolean
         default: true
+      migration_ran:
+        description: "A migration ran as part of the release being rolled back"
+        type: boolean
+        default: false
+      acknowledge_schema_risk:
+        description: "I understand old code may run against a newer schema"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,7 +46,19 @@ jobs:
   rollback:
     name: shift traffic back
     runs-on: ubuntu-latest
+    environment: production
     steps:
+      - name: Refuse to serve old code against a new schema
+        if: ${{ inputs.migration_ran && !inputs.acknowledge_schema_risk }}
+        run: |
+          set -euo pipefail
+          echo "::error title=Migrations already applied::This release ran a schema migration. Traffic can be shifted back, but the older image will run against a newer database. Re-run with both 'migration_ran' and 'acknowledge_schema_risk' set, or forward-fix with a new deploy instead."
+          exit 1
+
+      - name: Warn loudly when proceeding anyway
+        if: ${{ inputs.migration_ran && inputs.acknowledge_schema_risk }}
+        run: echo "::warning title=Schema mismatch risk::Rolling back code after a migration. Expect 500s on endpoints that use the new columns; roll forward as soon as possible."
+
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -63,3 +92,14 @@ jobs:
           done
           echo "::error::Still unhealthy after rollback"
           exit 1
+
+      - name: Record what happened
+        run: |
+          {
+            echo "### Rollback"
+            echo ""
+            echo "- Target revision: \`${{ inputs.revision }}\`"
+            echo "- Migration had run: ${{ inputs.migration_ran }}"
+            echo "- Actor: @${{ github.actor }}"
+            echo "- Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          } >> "$GITHUB_STEP_SUMMARY"

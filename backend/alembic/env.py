@@ -12,10 +12,10 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+import app.models.auth_models  # noqa: E402,F401  (registers RBAC tables)
+import app.models.models  # noqa: E402,F401  (registers ERP tables)
 from app.core.config import get_settings  # noqa: E402
 from app.db.database import Base  # noqa: E402
-import app.models.models  # noqa: E402,F401  (registers ERP tables)
-import app.models.auth_models  # noqa: E402,F401  (registers RBAC tables)
 
 config = context.config
 

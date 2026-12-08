@@ -1,7 +1,13 @@
-name: Deploy Production
+name: Deploy
 
-# One-click: Actions -> Deploy Production -> Run workflow.
-# Automatic: every push to main that touches backend/frontend/Dockerfile.
+# Automatic: every push to main -> staging (build once) -> smoke -> production
+#            (waits for the `production` environment approval) -> smoke -> tag.
+# One-click: Actions -> Deploy -> Run workflow (`image_tag` redeploys an existing
+#            digest without rebuilding; `environment: staging` stops at staging).
+#
+# The image is built exactly once and promoted by digest, so what staging proved
+# is byte-for-byte what production runs.
+
 on:
   push:
     branches: [main]
@@ -21,11 +27,18 @@ on:
       image_tag:
         description: "Redeploy an existing image tag instead of building (optional)"
         required: false
+      target:
+        description: "Stop after this stage"
+        type: choice
+        options: [production, staging]
+        default: production
 
 permissions:
   contents: read
   id-token: write
 
+# One deployment at a time: staging and production share the same image and the
+# same mutable secrets, so overlapping runs would race each other.
 concurrency:
   group: deploy-prod
   cancel-in-progress: false
@@ -34,11 +47,14 @@ env:
   GCP_PROJECT: ${{ vars.GCP_PROJECT }}
   GCP_REGION: ${{ vars.GCP_REGION }}
   SERVICE_NAME: ${{ vars.SERVICE_NAME }}
+  STAGING_SERVICE_NAME: ${{ vars.STAGING_SERVICE_NAME || 'eduvault-api-staging' }}
   AR_REPO: ${{ vars.AR_REPO }}
   AR_HOST: ${{ vars.AR_HOST }}
   IMAGE: ${{ vars.AR_HOST }}/${{ vars.GCP_PROJECT }}/${{ vars.AR_REPO }}/${{ vars.SERVICE_NAME }}
   MIGRATE_JOB: eduvault-migrate
+  STAGING_MIGRATE_JOB: eduvault-migrate-staging
   PROD_URL: ${{ vars.PROD_URL || 'https://smartweb.selectionaim.com' }}
+  STAGING_URL: ${{ vars.STAGING_URL || '' }}
   GCS_BUCKET: ${{ vars.GCS_BUCKET || 'eduvault-uploads' }}
   GCS_PUBLIC_BASE: ${{ vars.GCS_PUBLIC_BASE || 'https://storage.googleapis.com/eduvault-uploads' }}
 
@@ -51,10 +67,10 @@ jobs:
     uses: ./.github/workflows/ci.yml
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_tests) }}
     with:
-      # deploy builds the SPA inside the image anyway -> no duplicate vite build
+      # the image builds the SPA again, so the deploy gate skips the duplicate vite
       skip_frontend: true
 
-  # 2. Build + push immutable image -------------------------------------------
+  # 2. Build + push ONE immutable image ---------------------------------------
   build-push:
     name: build and push image
     runs-on: ubuntu-latest
@@ -146,12 +162,136 @@ jobs:
           echo "image=$IMAGE@$D" >> "$GITHUB_OUTPUT"
           echo "Deploying $IMAGE@$D"
 
-  # 3. Apply migrations before any traffic moves ------------------------------
+  # 3. STAGING — automatic, every push --------------------------------------
+  # Cheap (min-instances=0, scales to zero) and disposable: a failed staging
+  # migration or a 500 never reaches customers.
+  #
+  # OPTIONAL. Gated on the STAGING_SERVICE_NAME repository variable: until staging
+  # is provisioned (STAGING_DATABASE_URL secret + STAGING_SERVICE_NAME var) these
+  # three jobs are SKIPPED, not failed, so a production-only deploy still runs.
+  # The `migrate` job below accepts the all-skipped case on purpose.
+  staging-migrate:
+    name: staging migrations
+    needs: [build-push, gate]
+    if: ${{ always() && vars.STAGING_SERVICE_NAME != '' && needs.build-push.result == 'success' && (needs.gate.result == 'success' || needs.gate.result == 'skipped') && github.event.inputs.image_tag == '' }}
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Preflight (staging database secret)
+        run: |
+          set -euo pipefail
+          # No describe probe: the job below mounts STAGING_DATABASE_URL and gcloud
+          # fails loudly if it is missing. A probe here would wrongly fail when the
+          # deployer SA lacks secretmanager.viewer.
+          echo "Staging migrations use STAGING_DATABASE_URL from Secret Manager."
+
+      - name: Create/update the staging migration job
+        run: |
+          set -euo pipefail
+          gcloud run jobs deploy "$STAGING_MIGRATE_JOB" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --image="${{ needs.build-push.outputs.image }}" \
+            --command=alembic --args=upgrade,head \
+            --set-secrets=DATABASE_URL=STAGING_DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest \
+            --set-env-vars=ENVIRONMENT=staging,RUN_DB_SEED=0 \
+            --max-retries=1 --task-timeout=900 --quiet
+
+      - name: Execute staging migrations
+        run: |
+          set -euo pipefail
+          gcloud run jobs execute "$STAGING_MIGRATE_JOB" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --wait --quiet
+
+  staging-deploy:
+    name: staging deploy
+    needs: [build-push, staging-migrate]
+    if: ${{ needs.staging-migrate.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: staging
+    outputs:
+      staging_url: ${{ steps.url.outputs.url }}
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Deploy the same digest to staging
+        run: |
+          set -euo pipefail
+          gcloud run deploy "$STAGING_SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --image="${{ needs.build-push.outputs.image }}" \
+            --allow-unauthenticated \
+            --memory=512Mi --cpu=1 --cpu-boost --min-instances=0 --max-instances=2 --timeout=300 \
+            --set-secrets="DATABASE_URL=STAGING_DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest" \
+            --set-env-vars="ENVIRONMENT=staging,RUN_DB_SEED=0,AUTH_MODE=dual,GCS_BUCKET=$GCS_BUCKET,GCS_PUBLIC_BASE=$GCS_PUBLIC_BASE,GCP_PROJECT_ID=$GCP_PROJECT" \
+            --quiet
+
+      - name: Resolve staging URL
+        id: url
+        run: |
+          set -euo pipefail
+          URL=$(gcloud run services describe "$STAGING_SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(status.url)')
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "Staging: $URL"
+
+      - name: Wait for staging readiness
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 48); do
+            if curl -fsS --max-time 8 "${{ steps.url.outputs.url }}/ready" | grep -q '"status":"ready"'; then
+              echo "Staging ready after $((i*5))s."; exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Staging revision never became ready"
+          exit 1
+
+  staging-smoke:
+    name: staging smoke
+    needs: [staging-deploy]
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.lock.txt
+      - name: Install smoke dependencies
+        run: pip install -r backend/requirements.lock.txt
+      - name: API + upload + design-request smoke
+        working-directory: backend
+        env:
+          SMOKE_BASE: ${{ needs.staging-deploy.outputs.staging_url }}
+        run: |
+          set -euo pipefail
+          python scripts/smoke_test_supabase.py
+          python scripts/smoke_test_upload.py
+          # Staging data is disposable, so the tenant-creating suite runs here.
+          python scripts/verify_website_requests.py
+
+  # 4. PRODUCTION — approval-gated -------------------------------------------
+  # Add required reviewers on the `production` environment in GitHub to keep the
+  # pause; env-scoped secrets also mean a staging-only secret cannot leak.
   migrate:
     name: database migrations
-    needs: [build-push, gate]
-    if: ${{ always() && needs.build-push.result == 'success' && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
+    needs: [build-push, gate, staging-migrate, staging-deploy, staging-smoke]
+    # Promote only when staging fully succeeded, or when every staging job was
+    # skipped (STAGING_SERVICE_NAME unset, an `image_tag` redeploy, or
+    # `target: staging`).
+    # A FAILED staging migration must never fall through to production.
+    if: ${{ always() && github.event.inputs.target != 'staging' && needs.build-push.result == 'success' && (needs.gate.result == 'success' || needs.gate.result == 'skipped') && (((needs.staging-migrate.result == 'success' && needs.staging-deploy.result == 'success' && needs.staging-smoke.result == 'success')) || (needs.staging-migrate.result == 'skipped' && needs.staging-deploy.result == 'skipped' && needs.staging-smoke.result == 'skipped')) }}
     runs-on: ubuntu-latest
+    environment: production
     steps:
       - uses: google-github-actions/auth@v2
         with:
@@ -175,11 +315,11 @@ jobs:
           gcloud run jobs execute "$MIGRATE_JOB" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" --wait --quiet
 
-  # 4. Deploy with no traffic, verify, then shift -----------------------------
   deploy:
     name: deploy and verify
     needs: [build-push, migrate]
     runs-on: ubuntu-latest
+    environment: production
     outputs:
       short_sha: ${{ steps.vars.outputs.short_sha }}
     steps:
@@ -200,16 +340,21 @@ jobs:
           echo "previous_revision=$PREV" >> "$GITHUB_OUTPUT"
           echo "Previous revision: ${PREV:-none}"
 
-          # Always mount the Firebase identity secrets. A `gcloud secrets describe`
-          # probe used to decide this, but the deployer SA cannot always describe
-          # secrets, so the probe silently dropped FIREBASE_API_KEY and password
-          # reset emails stopped working (runtime error: NO_API_KEY).
-          SECRETS="DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest,FIREBASE_CREDENTIALS=FIREBASE_CREDENTIALS:latest,FIREBASE_API_KEY=FIREBASE_API_KEY:latest"
-          for s in DATABASE_URL SECRET_KEY FIREBASE_CREDENTIALS FIREBASE_API_KEY; do
-            if ! gcloud secrets describe "$s" --project="$GCP_PROJECT" >/dev/null 2>&1; then
-              echo "::warning::secret $s is not readable by the deployer service account; if it is mounted the revision will fail to start"
-            fi
-          done
+          # MASTER_KEY is the key-encryption key for platform signing keys
+          # (`app/core/secrets_store.py`). Without it the KEK silently derives
+          # from SECRET_KEY, so rotating SECRET_KEY orphans stored keys — which is
+          # exactly what used to happen here because only the PowerShell path
+          # mounted it.
+          #
+          # All five are mounted unconditionally: no `gcloud secrets describe`
+          # probe decides this. A probe silently dropped FIREBASE_API_KEY when the
+          # deployer SA could not describe secrets (password-reset emails then
+          # failed with NO_API_KEY), and a missing secret now fails the deploy
+          # loudly instead of degrading at runtime.
+          #
+          # One-time creation (if absent):
+          #   gcloud secrets create MASTER_KEY --project=... --data-file=-
+          SECRETS="DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest,FIREBASE_CREDENTIALS=FIREBASE_CREDENTIALS:latest,FIREBASE_API_KEY=FIREBASE_API_KEY:latest,MASTER_KEY=MASTER_KEY:latest"
           echo "secrets=$SECRETS" >> "$GITHUB_OUTPUT"
         env:
           TAG: ${{ needs.build-push.outputs.tag }}
@@ -217,11 +362,8 @@ jobs:
       - name: Deploy revision without traffic
         run: |
           set -euo pipefail
-          # min-instances defaults to 0 (scale to zero = no idle cost). Set the
-          # repo variable CLOUD_RUN_MIN_INSTANCES=1 later if you want a warm
-          # instance and accept the always-on charge.
-          # --min-instances=1 keeps a warm instance so the first request after a
-          # deploy is not a cold start; --cpu-boost shortens startup of the probe.
+          # --no-traffic + a tag gives a private URL to probe before any customer
+          # request is routed here. Traffic only shifts after /ready passes.
           gcloud run deploy "$SERVICE_NAME" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" \
             --image="${{ needs.build-push.outputs.image }}" \
@@ -267,9 +409,6 @@ jobs:
         id: verify
         run: |
           set -euo pipefail
-          # The Cloud Run service URL is the real origin. Custom-domain or DNS
-          # problems are edge issues that app rollback cannot fix, so they are
-          # reported separately (see the next step) instead of failing here.
           ORIGIN=$(gcloud run services describe "$SERVICE_NAME" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" --format='value(status.url)')
           echo "Origin URL: $ORIGIN"
@@ -282,18 +421,23 @@ jobs:
           echo "::error::Service origin /ready failed after deploy"
           exit 1
 
-      - name: Check custom domain
+      # Routing decision (see documentation.txt -> "One routing path"):
+      #   smartweb.selectionaim.com -> CNAME eduvault-school-erp.web.app
+      #   -> Firebase Hosting rewrite -> Cloud Run service
+      # That IS the live path, so there is nothing to verify here. Per-client
+      # domains are separate: they map straight to Cloud Run and are checked by
+      # the client-domain endpoint, not by this workflow.
+      - name: Record what is live
         if: success()
         run: |
-          set -euo pipefail
-          TARGET="${PROD_URL:-https://smartweb.selectionaim.com}"
-          for i in $(seq 1 10); do
-            if curl -fsS --max-time 8 "$TARGET/ready" 2>/dev/null | grep -q '"status":"ready"'; then
-              echo "Custom domain healthy: $TARGET"; exit 0
-            fi
-            sleep 3
-          done
-          echo "::warning title=Custom domain unreachable::$TARGET did not answer /ready. The service itself is healthy, so traffic stays on the new revision. Check DNS (A/CNAME) for the domain and Firebase Hosting custom-domain status."
+          {
+            echo "### Production deploy"
+            echo ""
+            echo "- Image digest: \`${{ needs.build-push.outputs.image }}\`"
+            echo "- Revision tag: \`sha-${TAG:0:7}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          TAG: ${{ needs.build-push.outputs.tag }}
 
       - name: Rollback on failed verification
         if: failure() && steps.verify.outcome == 'failure'
@@ -308,12 +452,109 @@ jobs:
         env:
           PREV_REVISION: ${{ steps.vars.outputs.previous_revision }}
 
-  # 5. Firebase Hosting (only when its config changed) ------------------------
+  # 5. Real post-deploy smoke (not just /ready) ------------------------------
+  smoke:
+    name: production smoke
+    needs: [deploy]
+    if: ${{ needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.lock.txt
+      - name: Install smoke dependencies
+        run: pip install -r backend/requirements.lock.txt
+      - name: API + upload smoke against production
+        working-directory: backend
+        env:
+          SMOKE_BASE: ${{ vars.PROD_URL || 'https://smartweb.selectionaim.com' }}
+        run: |
+          set -euo pipefail
+          python scripts/smoke_test_supabase.py
+          python scripts/smoke_test_upload.py
+
+      - name: Client design-request workflow (opt-in)
+        # Creates two throwaway tenants; on production they would linger in the
+        # pending-approvals queue, so it is opt-in via the SMOKE_DESIGN_REQUESTS
+        # repository variable. Staging runs it unconditionally.
+        if: ${{ vars.SMOKE_DESIGN_REQUESTS == 'true' }}
+        working-directory: backend
+        env:
+          SMOKE_BASE: ${{ vars.PROD_URL || 'https://smartweb.selectionaim.com' }}
+        run: python scripts/verify_website_requests.py
+
+  # 6. Housekeeping: prune stale tags and old revisions ----------------------
+  prune:
+    name: prune tags and revisions
+    needs: [deploy]
+    if: ${{ needs.deploy.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Remove sha-* tags on revisions that hold no traffic
+        # Each deploy adds a `sha-xxxxxxxx` tag and Cloud Run caps tagged
+        # revisions, so 21 stale ones had accumulated. Keep the newest 5.
+        run: |
+          set -euo pipefail
+          gcloud run services describe "$SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --format=json > service.json
+
+          # Revisions that still carry a sha- tag and serve 0% traffic, oldest last.
+          jq -r '
+            [ .status.traffic[] | select(.tag != null and (.tag | startswith("sha-"))) ]
+            | sort_by(.revisionName)
+            | reverse
+            | .[5:]
+            | .[].tag
+          ' service.json > stale_tags.txt
+
+          if [ ! -s stale_tags.txt ]; then
+            echo "No stale tags to prune."
+            exit 0
+          fi
+          echo "Pruning tags:"; cat stale_tags.txt
+          gcloud run services update-traffic "$SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --remove-tags="$(paste -sd, stale_tags.txt)" --quiet
+
+      - name: Delete revisions older than the newest 10
+        # Keeps a deep enough tail for rollback while stopping revision build-up.
+        run: |
+          set -euo pipefail
+          gcloud run revisions list --service="$SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --sort-by="~metadata.creationTimestamp" \
+            --format="value(name)" | tail -n +11 > old_revisions.txt || true
+
+          LATEST=$(gcloud run services describe "$SERVICE_NAME" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --format='value(status.latestReadyRevisionName)')
+
+          while read -r rev; do
+            [ -z "$rev" ] && continue
+            [ "$rev" = "$LATEST" ] && continue
+            echo "Deleting old revision $rev"
+            gcloud run revisions delete "$rev" \
+              --project="$GCP_PROJECT" --region="$GCP_REGION" --quiet || \
+              echo "::warning::could not delete $rev (still serving traffic?)"
+          done < old_revisions.txt
+
+  # 7. Firebase Hosting (only when its config changed) -----------------------
   hosting:
     name: firebase hosting
     needs: deploy
     if: ${{ needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
+    environment: production
     steps:
       - uses: actions/checkout@v4
         with:
@@ -349,11 +590,11 @@ jobs:
           # npx keeps the CLI pinned and skips a global install step.
           npx --yes firebase-tools@13 deploy --only hosting --project "$GCP_PROJECT" --non-interactive
 
-  # 6. Release marker (audit trail for what is live) --------------------------
+  # 8. Release marker (audit trail for what is live) -------------------------
   tag-release:
     name: tag release
-    needs: deploy
-    if: ${{ github.event_name == 'push' && needs.deploy.result == 'success' }}
+    needs: [deploy, smoke]
+    if: ${{ github.event_name == 'push' && needs.deploy.result == 'success' && needs.smoke.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

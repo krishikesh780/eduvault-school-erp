@@ -1,5 +1,23 @@
 name: CI
 
+# The gate that every change must pass before it can reach main.
+#
+#   lint              ruff + requirements/lock parity (fast, no install of the app)
+#   unit              pytest on SQLite
+#   postgres-integration  alembic upgrade -> downgrade -> upgrade, schema parity, pytest on Postgres
+#   frontend          npm ci + vite build
+#
+# Browser E2E (frontend/e2e, playwright.config.js) is intentionally dormant: the
+# specs are kept but @playwright/test is not installed. To run them locally,
+# `npm i -D @playwright/test @axe-core/playwright && npx playwright install chromium`
+# then `npx playwright test`.
+#
+# Every failure that actually broke a deploy is now a failing check here:
+#   ruff I001/F401        -> lint
+#   qrcode / pymupdf gap   -> lock-check
+#   Pillow ResolutionImpossible -> lock-check + pip resolve in postgres-integration
+#   DuplicateColumn theme_no -> postgres-integration (alembic + schema parity)
+
 on:
   pull_request:
     branches: [main]
@@ -8,9 +26,9 @@ on:
   workflow_call:
     inputs:
       skip_frontend:
-        description: "Skip the frontend build (the deploy build re-verifies it)"
+        description: "Skip the frontend build (the Docker image builds the SPA again)"
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -20,15 +38,45 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Fast, non-interactive tooling everywhere.
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
   NPM_CONFIG_AUDIT: "false"
   NPM_CONFIG_FUND: "false"
   NPM_CONFIG_PROGRESS: "false"
 
 jobs:
-  backend:
-    name: backend (lint + tests)
+  lint:
+    name: lint (ruff + lock parity)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.lock.txt
+            backend/requirements-dev.txt
+      - name: Install tooling
+        run: pip install "ruff>=0.14,<0.15"
+      - name: Ruff (lint)
+        # `backend/scripts` is deliberately not blanket-linted: several long-lived
+        # smoke scripts pre-date the rules and are run by hand, not imported.
+        run: |
+          ruff check backend/app backend/alembic \
+            backend/scripts/check_lock.py \
+            backend/scripts/check_schema_parity.py \
+            backend/scripts/check_boot_is_ddl_free.py
+      - name: Requirements and lock must agree
+        # Fails when a top-level requirement has no pinned lock entry — the
+        # `qrcode` and `pymupdf` runtime failures both started here.
+        run: python backend/scripts/check_lock.py
+      - name: Byte-compile
+        run: python -m compileall -q backend/app
+
+  unit:
+    name: unit (sqlite)
+    needs: lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,19 +89,80 @@ jobs:
             backend/requirements-dev.txt
       - name: Install dependencies
         run: pip install -r backend/requirements-dev.txt
-      - name: Lint (ruff)
-        run: ruff check backend/app
-      - name: Byte-compile
-        run: python -m compileall -q backend/app
-      - name: Smoke tests
+      - name: pytest
         run: pytest -q
         env:
           ENVIRONMENT: development
+          DATABASE_URL: sqlite:///./ci_unit.db
+          RUN_DB_SEED: "1"
+
+  postgres-integration:
+    name: postgres + alembic
+    needs: lint
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: eduvault
+          POSTGRES_PASSWORD: eduvault
+          POSTGRES_DB: eduvault_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U eduvault -d eduvault_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      ENVIRONMENT: staging
+      RUN_DB_SEED: "0"
+      DATABASE_URL: postgresql://eduvault:eduvault@localhost:5432/eduvault_ci
+      SECRET_KEY: ci-only-secret-key-not-used-in-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.lock.txt
+            backend/requirements-dev.txt
+      - name: Install dependencies
+        run: pip install -r backend/requirements-dev.txt
+      - name: Migrate to head
+        working-directory: backend
+        run: alembic upgrade head
+      - name: Round-trip the last revision
+        # Catches a downgrade that forgets to drop what upgrade added.
+        working-directory: backend
+        run: |
+          alembic downgrade -1
+          alembic upgrade head
+      - name: Schema must match the models
+        # The check that would have blocked `DuplicateColumn: theme_no`:
+        # a model column with no owning migration.
+        working-directory: backend
+        run: python scripts/check_schema_parity.py
+      - name: Migrations are linear and consistent
+        working-directory: backend
+        run: alembic heads | grep -q . && [ "$(alembic heads | wc -l)" -eq 1 ]
+      - name: pytest against Postgres
+        run: pytest -q
+        env:
+          DATABASE_URL: postgresql://eduvault:eduvault@localhost:5432/eduvault_ci
+      - name: init_db() must not issue DDL on Postgres
+        # Boot self-heal is SQLite-only now. Snapshots the schema, runs the real
+        # init_db(), and fails if one table or column appeared.
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://eduvault:eduvault@localhost:5432/eduvault_ci
+          RUN_DB_SEED: "0"
+        run: python scripts/check_boot_is_ddl_free.py
 
   frontend:
     name: frontend (build)
-    # The deploy pipeline builds the SPA inside the Docker image, so the
-    # reusable gate call skips this job and saves a duplicate npm ci + vite build.
+    needs: lint
     if: ${{ inputs.skip_frontend != true }}
     runs-on: ubuntu-latest
     steps:
@@ -70,8 +179,23 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-# NOTE: the "docker (build only)" job was removed on purpose.
-# It rebuilt the exact image that deploy.yml builds again, adding 4-6 minutes to
-# every production deploy. The Dockerfile is still validated by the build-push
-# job in deploy.yml (which runs in parallel with the gate), and on PRs by
-# reviewers running `docker build` when a Dockerfile change is part of the diff.
+  # Aggregate check used as the single required status in branch protection.
+  ci:
+    name: ci
+    if: always()
+    needs: [lint, unit, postgres-integration, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail when any gate job failed
+        run: |
+          set -euo pipefail
+          echo "lint=${{ needs.lint.result }}"
+          echo "unit=${{ needs.unit.result }}"
+          echo "postgres=${{ needs.postgres-integration.result }}"
+          echo "frontend=${{ needs.frontend.result }}"
+          for r in "${{ needs.lint.result }}" "${{ needs.unit.result }}" \
+                   "${{ needs.postgres-integration.result }}" "${{ needs.frontend.result }}"; do
+            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
+              echo "::error::a required job did not succeed"; exit 1
+            fi
+          done
