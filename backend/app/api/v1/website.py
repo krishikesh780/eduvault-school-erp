@@ -2330,7 +2330,16 @@ def get_my_school_website(
 ):
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
     if not site:
-        return _default_payload(current)
+        # No row yet (legacy/admin tenant): build the real one from the tenant's
+        # own data instead of showing school-template boilerplate.
+        try:
+            site = build_website_for_school(db, current)
+            db.commit()
+            db.refresh(site)
+        except Exception as exc:  # noqa: BLE001 - never block the panel on seeding
+            db.rollback()
+            logger.warning("website seed failed for school %s: %s", current.id, exc)
+            return _default_payload(current)
     return _site_out(site, current, db)
 
 
@@ -3704,6 +3713,9 @@ def _roll_quota(build: AiWebsiteBuild) -> None:
 
 AI_REWRITE_DAILY_LIMIT = 20
 PREVIEW_TOKEN_TTL = 900
+# Owner previews live inside the client dashboard, not a one-off admin link, so
+# the token must outlast a long editing session.
+OWNER_PREVIEW_TOKEN_TTL = 86400
 # Seeded placeholder labels (`Theme 1` … `Theme 4`) that must never outrank a named
 # design for the client's own industry. Also drives the one-time rename in
 # `seed_website_themes`; an admin-set label never matches this pattern.
@@ -3881,8 +3893,8 @@ def _preview_secret() -> bytes:
     return active_secret("token_signing").encode()
 
 
-def _make_preview_token(school_id: int) -> str:
-    exp = int(time.time()) + PREVIEW_TOKEN_TTL
+def _make_preview_token(school_id: int, ttl: int = PREVIEW_TOKEN_TTL) -> str:
+    exp = int(time.time()) + ttl
     body = f"{school_id}.{exp}"
     sig = hmac.new(_preview_secret(), body.encode(), hashlib.sha256).hexdigest()[:32]
     return base64.urlsafe_b64encode(f"{body}.{sig}".encode()).decode().rstrip("=")
@@ -5623,17 +5635,11 @@ def _admin_ensure_site(db: Session, school: School, theme: str = "royal") -> Sch
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
     if site:
         return site
-    brand = (school.school_name or "").strip() or f"school-{school.id}"
-    is_edu = (getattr(school, "business_category", "") or "school") in ("school", "coaching", "university")
-    site = SchoolWebsite(
-        school_id=school.id,
-        slug=_unique_slug(db, brand, school.id),
-        brand_name=brand,
-        theme_color=_normalize_theme(theme or "royal", db),
-        years_excellence="15+ Years of Academic Excellence" if is_edu else "",
-        request_status="in_progress",
-    )
-    db.add(site)
+    # Same builder as signup: the site opens with the tenant's real brand, owner,
+    # contact block and category copy instead of a bare royal-themed shell.
+    site = build_website_for_school(db, school, theme_key=theme or "")
+    if site.request_status in (None, "", "not_requested"):
+        site.request_status = "in_progress"
     db.flush()
     return site
 
@@ -6570,7 +6576,8 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
     "home": {
         # Bump when the shipped marketing copy changes: rows below this version
         # have their copy refreshed on read (see _merge_saas_content).
-        "copy_version": 3,
+        "copy_version": 6,
+        "eyebrow": "AI website builder for every business",
         "headline_prefix": "Your website,",
         "headline_highlight": "live in one click.",
         "headline_suffix": "",
@@ -6579,6 +6586,23 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
         "secondary_cta": "See designs",
         # Three honest product facts, not an industry list.
         "flow_pills": ["No code", "40+ designs", "Live in 24h"],
+        # Proof numbers under the hero CTAs.
+        "trust_stats": [
+            {"value": "11", "label": "Business categories"},
+            {"value": "40+", "label": "Design themes"},
+            {"value": "24h", "label": "Average go-live"},
+        ],
+        # Copy for the interactive one-click build console in the hero.
+        "one_click": {
+            "category_label": "Pick your business",
+            "build_label": "Build my website",
+            "briefing_label": "Reading your brief",
+            "drafting_label": "Writing your pages",
+            "ready_label": "Your website is live",
+            "live_badge": "Live",
+            "pages_label": "AI writes 9 pages",
+            "replay_label": "See it again",
+        },
         # Only consumed by the platform theme editor preview (platform_theme.py).
         # The public hero computes its metrics live from the theme catalog.
         "campus_kpis": [
@@ -6589,14 +6613,266 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
         ],
         "trust_strip": [],
     },
+    # Slim bar above the header. "enabled": False hides it without losing the copy.
+    "announce": {
+        "enabled": True,
+        "text": "AI drafts nine pages, 40+ designs, your own domain — most sites go live in 24 hours.",
+        "cta_label": "Start free",
+    },
+    # Live client proof strip. Items resolve from /public/website-samples; the CMS
+    # rows below only supply the headline copy.
+    "proof": {
+        "eyebrow": "Live on SmartWeb",
+        "heading": "Real businesses, live right now.",
+        "subtitle": "Every card below is a running website built on this platform. Open any of them.",
+        "fallback_label": "Client website",
+    },
+    # Problem -> outcome. Three rows, one per buyer objection.
+    "why": {
+        "eyebrow": "Why SmartWeb",
+        "heading": "Skip the project. Ship the site.",
+        "subtitle": (
+            "A website usually becomes a six-week project with three handoffs. "
+            "SmartWeb removes the project and keeps the outcome."
+        ),
+        "items": [
+            {
+                "icon": "clock",
+                "pain": "Quotes, timelines, invoices before a single page exists",
+                "outcome": "Answer one brief and review drafted pages the same day.",
+            },
+            {
+                "icon": "code",
+                "pain": "Drag-and-drop builders still hand you a blank canvas",
+                "outcome": "Nine pages written for your industry, ready to edit.",
+            },
+            {
+                "icon": "inbox",
+                "pain": "Enquiries scattered across phone, email and DMs",
+                "outcome": "One inbox and one dashboard counts every lead.",
+            },
+        ],
+    },
+    # Six capability cards. "metric" is the short proof line on each card.
+    "bento": {
+        "eyebrow": "The platform",
+        "heading": "One login for the website and the business.",
+        "subtitle": "The website is the front door. The dashboard behind it runs the day-to-day.",
+        "items": [
+            {
+                "icon": "sparkles",
+                "title": "AI page drafts",
+                "desc": "Hero, about, services, pricing, gallery, FAQ, contact — written, then yours to edit.",
+                "metric": "9 pages",
+            },
+            {
+                "icon": "layout",
+                "title": "Industry designs",
+                "desc": "Colour, type and layout matched to your category before you change a word.",
+                "metric": "40+ designs",
+            },
+            {
+                "icon": "phone",
+                "title": "Edit from mobile",
+                "desc": "Text, photos, services and FAQs save instantly from the phone in your pocket.",
+                "metric": "No code",
+            },
+            {
+                "icon": "globe",
+                "title": "Domain and SSL",
+                "desc": "Start on a free subdomain, then point your own domain at it with SSL included.",
+                "metric": "SSL free",
+            },
+            {
+                "icon": "inbox",
+                "title": "Enquiry inbox",
+                "desc": "Forms, call-back requests and bookings land in one queue with status tracking.",
+                "metric": "One inbox",
+            },
+            {
+                "icon": "receipt",
+                "title": "Bookings and billing",
+                "desc": "Appointments, invoices and numbered receipts without a second subscription.",
+                "metric": "Built in",
+            },
+        ],
+    },
+    # Dashboard deep-dive. One tab per module; each tab is a real product area.
+    "product": {
+        "eyebrow": "Inside the dashboard",
+        "heading": "The site goes live. The work continues here.",
+        "subtitle": "Switch between the modules that run the business — it is the same login.",
+        "tabs": [
+            {
+                "key": "inbox",
+                "label": "Enquiries",
+                "title": "Every lead in one queue",
+                "desc": "Website forms, call-back requests and bookings arrive together with source and status.",
+                "points": ["Status tracking", "Assign to staff", "Export CSV"],
+            },
+            {
+                "key": "website",
+                "label": "Website",
+                "title": "Pages, content and design",
+                "desc": "Edit copy, swap photos, change the design and publish — the live site updates immediately.",
+                "points": ["Live editor", "Per-page sections", "Design switch"],
+            },
+            {
+                "key": "billing",
+                "label": "Billing",
+                "title": "Plans, invoices and receipts",
+                "desc": "Collect payments and issue numbered receipts from the same dashboard your enquiries land in.",
+                "points": ["Invoices", "Numbered receipts", "Dues tracking"],
+            },
+            {
+                "key": "team",
+                "label": "Team",
+                "title": "Roles, not shared passwords",
+                "desc": "Invite staff and scope exactly what each person can see and change.",
+                "points": ["Role based access", "Staff invites", "Audit trail"],
+            },
+        ],
+    },
+    # Industry grid — categories and counts come from the live catalog.
+    "industries": {
+        "eyebrow": "Built for your industry",
+        "heading": "A design language per business.",
+        "subtitle": "Each category ships with its own themes, copy tone and page structure.",
+        "cta_label": "Browse designs",
+        "note": "New categories are added from the admin console — no deploy.",
+    },
+    # Comparison against the three real alternatives, kept generic on purpose.
+    "comparison": {
+        "eyebrow": "Compare",
+        "heading": "A different shape of project.",
+        "subtitle": "The same outcome — a live website and a way to handle enquiries — without the handoffs.",
+        "columns": {
+            "smartweb": "SmartWeb",
+            "diy": "DIY builder",
+            "agency": "Freelancer / agency",
+        },
+        "rows": [
+            {"label": "Time to first draft", "smartweb": "Same day", "diy": "Days of setup", "agency": "1-3 weeks"},
+            {"label": "Pages written for you", "smartweb": "Nine, industry specific", "diy": "You write everything", "agency": "Yes, after briefing"},
+            {"label": "Design included", "smartweb": "40+ themes", "diy": "Template you tune", "agency": "Custom, billed"},
+            {"label": "Enquiry inbox", "smartweb": "Included", "diy": "Plugin or third party", "agency": "Separate quote"},
+            {"label": "Editing later", "smartweb": "From your phone", "diy": "You, in the builder", "agency": "Back to the agency"},
+            {"label": "Ongoing cost", "smartweb": "One monthly plan", "diy": "Subscription + plugins", "agency": "Monthly retainer"},
+        ],
+    },
+    # Integrations + platform trust. Two columns of one section.
+    "integrations": {
+        "eyebrow": "Connects to what you already use",
+        "heading": "No rip and replace.",
+        "subtitle": "Keep the tools your team runs today — the website plugs into them.",
+        "items": [
+            {"name": "Payments", "desc": "Collect online for fees, invoices and bookings."},
+            {"name": "WhatsApp", "desc": "Enquiry alerts where your team already replies."},
+            {"name": "Email / SMTP", "desc": "Send from your own domain and mailbox."},
+            {"name": "Google", "desc": "Maps, reviews and search indexing for the public site."},
+            {"name": "CSV export", "desc": "Take enquiries, records or invoices out at any time."},
+            {"name": "Custom domain", "desc": "Point a domain you already own — SSL included."},
+        ],
+    },
+    "trust": {
+        "eyebrow": "Trust and security",
+        "heading": "Your data stays yours.",
+        "subtitle": "Multi-tenant by design: every record is scoped to exactly one business.",
+        "items": [
+            {"title": "Tenant isolation", "desc": "Every query is scoped to your business — no cross-account reads."},
+            {"title": "Role based access", "desc": "Permissions are checked on the server, not just hidden in the UI."},
+            {"title": "Free SSL", "desc": "HTTPS on your domain from the first day."},
+            {"title": "Backups", "desc": "Scheduled database and file backups with restore."},
+        ],
+    },
+    "final_cta": {
+        "eyebrow": "Ready when you are",
+        "heading": "Your website is one click away.",
+        "subtitle": "Start free, review the AI draft, publish when it looks right.",
+        "primary_cta": "Start free",
+        "secondary_cta": "Talk to us",
+    },
+    # Footer link columns are CMS rows so new pages never need a deploy.
+    "site_footer": {
+        "tagline": "AI websites, and the business dashboard behind them.",
+        "columns": [
+            {
+                "title": "Product",
+                "links": [
+                    {"label": "AI website builder", "href": "#features"},
+                    {"label": "Design portfolio", "href": "#designs"},
+                    {"label": "Pricing", "href": "#pricing"},
+                    {"label": "Reviews", "href": "#reviews"},
+                ],
+            },
+            {
+                "title": "Platform",
+                "links": [
+                    {"label": "Dashboard tour", "href": "#product"},
+                    {"label": "Security and integrations", "href": "#trust"},
+                    {"label": "Compare", "href": "#compare"},
+                    {"label": "FAQ", "href": "#faq"},
+                ],
+            },
+            {
+                "title": "Access",
+                "links": [
+                    {"label": "Client login", "href": "/login"},
+                    {"label": "Start free", "href": "/login?mode=register&plan=free"},
+                    {"label": "Book a demo", "href": "#contact"},
+                ],
+            },
+        ],
+        "note": "Prices in INR. Plans and limits are enforced in the product, not just on this page.",
+    },
+    "sticky_cta": {
+        "primary_label": "Start free",
+        "secondary_label": "Book a demo",
+    },
     "features": {
+        "eyebrow": "The platform",
         "heading": "Live in 4 steps.",
         "subtitle": "No code · no developer · no separate host",
         "steps": [
-            {"emoji": "📝", "badge": "STEP 1", "title": "Business details", "desc": "Name · services · contact"},
-            {"emoji": "✨", "badge": "AI", "title": "AI writes pages", "desc": "Hero · about · services · FAQ"},
-            {"emoji": "🎨", "badge": "DESIGN", "title": "Pick a design", "desc": "Theme · domain · publish"},
-            {"emoji": "📥", "badge": "LIVE", "title": "Enquiries land here", "desc": "One dashboard"},
+            {
+                "emoji": "📝",
+                "badge": "STEP 1",
+                "title": "Business details",
+                "desc": "Name · services · contact",
+                "detail": "Answer a short brief once. Name, category, services, contact and the tone you want.",
+                "points": ["Category-aware questions", "Nothing to install", "Two minutes"],
+            },
+            {
+                "emoji": "✨",
+                "badge": "AI",
+                "title": "AI writes pages",
+                "desc": "Hero · about · services · FAQ",
+                "detail": "Nine finished pages are drafted from your brief, written for your industry and ready to edit.",
+                "points": ["Nine pages drafted", "Industry copy", "Editable on mobile"],
+            },
+            {
+                "emoji": "🎨",
+                "badge": "DESIGN",
+                "title": "Pick a design",
+                "desc": "Theme · domain · publish",
+                "detail": "Choose from 40+ designs, connect your own domain with free SSL and publish in one click.",
+                "points": ["40+ designs", "Own domain + SSL", "One-click publish"],
+            },
+            {
+                "emoji": "📥",
+                "badge": "LIVE",
+                "title": "Enquiries land here",
+                "desc": "One dashboard",
+                "detail": "Every enquiry from the site lands in one inbox, so nothing is lost across phone, email or chat.",
+                "points": ["One enquiry inbox", "Live notifications", "Exportable records"],
+            },
+        ],
+        # What the platform guarantees on every plan.
+        "guarantees": [
+            {"title": "No code, ever", "desc": "Everything is edited from your dashboard."},
+            {"title": "Your own domain", "desc": "Free subdomain, or connect yours with SSL."},
+            {"title": "Live in 24 hours", "desc": "AI drafts in minutes, most sites publish same day."},
+            {"title": "One inbox", "desc": "Every enquiry lands in a single dashboard."},
         ],
     },
     "websites": {
@@ -6728,7 +7004,28 @@ def _merge_saas_content(saved: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     # Contact copy is refreshed on version bumps too; only real business data survives.
     CONTACT_KEEP = ("phone", "address", "emails", "copyright_text")
     if stale_copy:
-        for stale_key in ("home", "features", "faqs", "pricing", "websites"):
+        for stale_key in (
+            "home",
+            "features",
+            "faqs",
+            "pricing",
+            "websites",
+            # Landing sections shipped with the mobile-first /site redesign: all
+            # pure marketing copy, so a version bump must refresh them too or a
+            # stored row keeps pointing at removed anchors/sections.
+            "announce",
+            "proof",
+            "why",
+            "bento",
+            "product",
+            "industries",
+            "comparison",
+            "integrations",
+            "trust",
+            "final_cta",
+            "site_footer",
+            "sticky_cta",
+        ):
             saved.pop(stale_key, None)
         saved_contact = saved.get("contact") if isinstance(saved.get("contact"), dict) else {}
         for copy_key in merged["contact"]:
@@ -6788,6 +7085,20 @@ class SaasSiteContentUpdateIn(BaseModel):
     testimonials: Optional[Dict[str, Any]] = None
     faqs: Optional[Dict[str, Any]] = None
     contact: Optional[Dict[str, Any]] = None
+    # Landing sections added with the mobile-first redesign. They must be listed
+    # here or the PUT below silently drops them.
+    announce: Optional[Dict[str, Any]] = None
+    proof: Optional[Dict[str, Any]] = None
+    why: Optional[Dict[str, Any]] = None
+    bento: Optional[Dict[str, Any]] = None
+    product: Optional[Dict[str, Any]] = None
+    industries: Optional[Dict[str, Any]] = None
+    comparison: Optional[Dict[str, Any]] = None
+    integrations: Optional[Dict[str, Any]] = None
+    trust: Optional[Dict[str, Any]] = None
+    final_cta: Optional[Dict[str, Any]] = None
+    site_footer: Optional[Dict[str, Any]] = None
+    sticky_cta: Optional[Dict[str, Any]] = None
 
 
 class SaasDemoEnquiryIn(BaseModel):
@@ -6897,9 +7208,20 @@ def get_public_website_samples(db: Session = Depends(get_db)):
     ]
 
     preview_slug = ""
-    if schools:
-        site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == schools[0].id).first()
-        preview_slug = (site.slug if site else "") or ""
+    # Demo fallback for tenants that own no site yet: it must be a *published*
+    # site, otherwise the fallback preview itself renders "Website Not Found".
+    demo_site = (
+        db.query(SchoolWebsite)
+        .filter(
+            SchoolWebsite.is_published.is_(True),
+            SchoolWebsite.slug.isnot(None),
+            SchoolWebsite.slug != "",
+        )
+        .order_by(SchoolWebsite.updated_at.desc())
+        .first()
+    )
+    if demo_site:
+        preview_slug = demo_site.slug or ""
 
     active_themes = _theme_rows(db, active_only=True)
     samples = [_sample_payload(t) for t in active_themes] or WEBSITE_SAMPLE_THEMES
@@ -9252,6 +9574,279 @@ def _email_taken(db: Session, email: str) -> bool:
     )
 
 
+def _site_seed_values(
+    db: Session,
+    school: School,
+    *,
+    brand_name: str = "",
+    theme_key: str = "",
+    tagline: str = "",
+    hero_title: str = "",
+    hero_subtitle: str = "",
+    logo_url: str = "",
+    address: str = "",
+    school_hours: str = "",
+    whatsapp: str = "",
+    social: Optional[dict] = None,
+    admission_session: str = "",
+    classes_offered: str = "",
+    board: str = "",
+) -> Dict[str, Any]:
+    """Every website field derivable from the tenant record, for one category.
+
+    Kept separate from the row write so the same values serve both a brand-new
+    site and the `only_empty` backfill (which must never overwrite client edits).
+    """
+    cat_key = (getattr(school, "business_category", "") or "school").strip().lower()
+    if cat_key not in site_categories.CATEGORY_KEYS:
+        cat_key = "school"
+    cat_copy = site_categories.CATEGORY_COPY.get(cat_key, {})
+    cat_leader = site_categories.LEADER_COPY.get(cat_key, {})
+    is_edu = cat_key in ("school", "coaching", "university")
+
+    brand = (brand_name or "").strip()[:180] or (school.school_name or "").strip()
+    city = (getattr(school, "city", "") or "").strip()[:100]
+    owner = (getattr(school, "principal_name", "") or "").strip()[:120]
+    email = (getattr(school, "email", "") or "").strip()[:160]
+    phone = (getattr(school, "phone", "") or "").strip()[:40]
+
+    # Never hand a school theme to a tax/gym/hospital client: fall back to the
+    # first active theme of the client's own category.
+    resolved_theme = _normalize_theme(theme_key or "", db, include_inactive=True)
+    theme_row = _theme_by_key(db, resolved_theme)
+    if not theme_key or (theme_row is not None and (theme_row.category or "school") != cat_key):
+        resolved_theme = _default_theme_for_category(db, cat_key) or resolved_theme
+
+    site_board = (board or "").strip()[:80] or ((school.board or "CBSE").strip() if is_edu else "")
+    if not is_edu:
+        site_board = ""
+    classes = (classes_offered or "").strip()[:200] or ("Playway to Class VIII" if is_edu else "")
+    hours = (school_hours or "").strip()[:140] or (
+        "Mon – Sat · 8:00 AM – 2:30 PM" if is_edu else "Mon – Sat · 10:00 AM – 7:00 PM"
+    )
+    addr = (address or "").strip()[:300] or city
+    cat_label = site_categories.CATEGORY_BY_KEY.get(cat_key, {}).get("label") or "Our team"
+
+    links: Dict[str, str] = {}
+    for key, val in (social or {}).items():
+        url = _normalize_social_url(val)
+        net = str(key or "").strip().lower()[:30]
+        if net and url:
+            links[net] = url
+
+    if (tagline or "").strip():
+        auto_tagline = tagline.strip()[:220]
+    elif site_board:
+        auto_tagline = f"{site_board}-affiliated campus{(' in ' + city) if city else ''}"
+    else:
+        auto_tagline = f"{cat_label}{(' in ' + city) if city else ''}"
+
+    is_senior = any(k in classes.upper() for k in ("XII", "XI", "SENIOR"))
+    programs = [
+        {
+            "title": "Pre-Primary & Foundational Wing (Nursery – KG)",
+            "description": "Activity-based Montessori learning, phonics, storytelling, safe play arenas, and dedicated early-childhood educators.",
+        },
+        {
+            "title": "Primary School (Classes I – V)",
+            "description": "Strong foundations in English, Mathematics, EVS, art, and joyful project-based assessments.",
+        },
+        {
+            "title": "Middle School (Classes VI – VIII)",
+            "description": "Experiential STEM labs, coding basics, Olympiad preparation, public speaking, and inter-school sports coaching.",
+        },
+    ]
+    if is_senior:
+        programs.append(
+            {
+                "title": "Senior Secondary (Classes IX – XII)",
+                "description": "Science, Commerce & Humanities streams with competitive-exam mentorship and a strong board-exam track record.",
+            }
+        )
+    sample_brand = str(cat_copy.get("brand") or "")
+    sample_short = sample_brand.split(" ")[0] if len(sample_brand.split(" ")[0]) >= 4 else ""
+
+    def _repl(text):
+        out = str(text or "")
+        for needle in (sample_brand, sample_short):
+            if needle:
+                out = out.replace(needle, brand)
+        return out.replace("{brand}", brand).replace("{city}", city)
+
+    faqs: List[Dict[str, Any]] = []
+    if cat_copy:
+        auto_tagline = (tagline or "").strip()[:220] or _repl(cat_copy.get("tagline") or auto_tagline)[:220]
+        programs = [
+            {
+                **p,
+                "title": _repl(p.get("title")),
+                "description": _repl(p.get("description")),
+                "meta": _repl(p.get("meta")),
+            }
+            for p in (cat_copy.get("programmes") or programs)
+        ]
+        classes = (classes_offered or "").strip()[:200] or _repl(
+            (cat_copy.get("programmes") or [{}])[0].get("meta") or classes
+        )
+        # Starter FAQs give the client a populated FAQ section on day one; every
+        # row is editable from My Website afterwards.
+        for row in cat_copy.get("faqs") or []:
+            q = _repl(row.get("question") if isinstance(row, dict) else "").strip()
+            a = _repl(row.get("answer") if isinstance(row, dict) else "").strip()
+            if q:
+                faqs.append({"question": q[:300], "answer": a[:2000]})
+
+    default_hero_title = _repl(cat_copy.get("hero_title") or "").strip() or _repl(f"Welcome to {brand}")
+    default_hero_sub = _repl(cat_copy.get("hero_subtitle") or "").strip()
+    about_title = _repl(cat_copy.get("about_title") or "").strip() or f"About {brand}"
+    about_description = (
+        _repl(cat_copy.get("about")).strip()
+        if cat_copy.get("about")
+        else (
+            f"{brand}{(' in ' + city) if city else ''} delivers strong academic foundations, modern classrooms, "
+            "dedicated mentorship, and all-round student development."
+            if is_edu
+            else f"{brand}{(' in ' + city) if city else ''} — {cat_label.lower()} focused on dependable service, "
+            "clear communication and long-term relationships."
+        )
+    )
+
+    return {
+        "brand_name": brand,
+        "theme_color": resolved_theme,
+        "tagline": auto_tagline,
+        "hero_title": (hero_title or "").strip()[:240] or default_hero_title,
+        "hero_subtitle": (hero_subtitle or "").strip()[:2000]
+        or (default_hero_sub if default_hero_sub else f"{cat_label}{(' in ' + city) if city else ''} — {auto_tagline}."),
+        "logo_url": (logo_url or "").strip()[:300],
+        "board": site_board[:80],
+        "admission_session": (admission_session or current_session()).strip()[:40],
+        "classes_offered": classes,
+        "phone": phone,
+        "whatsapp": (whatsapp or "").strip()[:40] or phone,
+        "email": email,
+        "city": city,
+        "address": addr,
+        "school_hours": hours,
+        "social_json": json.dumps(links),
+        "programs_json": json.dumps(programs),
+        "faqs_json": json.dumps(faqs),
+        "about_title": about_title[:200],
+        "about_description": about_description[:4000],
+        # Real clients start with NO demo quote / tenure: those are sample-preview
+        # copy only and must never appear on a live tenant site.
+        "principal_message": "",
+        "leader_name": (
+            "" if _is_placeholder_principal(owner, school.school_name or "") else owner[:120]
+        ),
+        "leader_designation": str(
+            cat_leader.get("designation") or ("Principal" if is_edu else "Founder")
+        )[:120],
+        "leader_experience": "",
+        "leader_quote": "",
+        "review_label": site_categories.REVIEW_LABELS.get(cat_key, "Customers")[:60],
+        "years_excellence": "",
+    }
+
+
+# Fields the backfill must never touch: identity, hosting and lifecycle state.
+_SEED_PROTECTED_FIELDS = frozenset(
+    {"slug", "is_published", "custom_domain", "domain_status", "request_status", "theme_color"}
+)
+
+
+def build_website_for_school(
+    db: Session,
+    school: School,
+    *,
+    brand_name: str = "",
+    slug: str = "",
+    theme_key: str = "",
+    tagline: str = "",
+    hero_title: str = "",
+    hero_subtitle: str = "",
+    logo_url: str = "",
+    address: str = "",
+    school_hours: str = "",
+    whatsapp: str = "",
+    social: Optional[dict] = None,
+    admission_session: str = "",
+    classes_offered: str = "",
+    board: str = "",
+    publish: bool = False,
+    only_empty: bool = False,
+) -> SchoolWebsite:
+    """Create (or fill) the tenant's website from the data they already gave us.
+
+    One builder for every entry point — public signup, Super Admin "new client",
+    and the lazy `_admin_ensure_site` paths — so a client never lands on a blank
+    school-template form after creating an account.
+
+    `only_empty=True` is the safe backfill mode: it fills blanks on an existing
+    site and leaves every field the client already wrote (plus slug, publish
+    state, domain and request status) untouched.
+    """
+    seed_website_themes(db)
+    values = _site_seed_values(
+        db,
+        school,
+        brand_name=brand_name,
+        theme_key=theme_key,
+        tagline=tagline,
+        hero_title=hero_title,
+        hero_subtitle=hero_subtitle,
+        logo_url=logo_url,
+        address=address,
+        school_hours=school_hours,
+        whatsapp=whatsapp,
+        social=social,
+        admission_session=admission_session,
+        classes_offered=classes_offered,
+        board=board,
+    )
+
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    if site is None:
+        brand = values["brand_name"] or school.school_name or f"school-{school.id}"
+        desired = (slug or "").strip() or _slugify(brand, f"school-{school.id}")
+        site = SchoolWebsite(
+            school_id=school.id,
+            slug=_unique_slug(db, desired, school.id),
+            is_published=bool(publish),
+            request_status="published" if publish else "not_requested",
+            requested_theme=values["theme_color"],
+            **values,
+        )
+        db.add(site)
+        db.flush()
+        return site
+
+    if not only_empty:
+        for key, val in values.items():
+            setattr(site, key, val)
+        site.requested_theme = values["theme_color"]
+        if publish:
+            site.is_published = True
+            site.request_status = "published"
+        return site
+
+    # Backfill: only blanks, never identity/hosting/lifecycle fields.
+    for key, val in values.items():
+        if key in _SEED_PROTECTED_FIELDS:
+            continue
+        current = getattr(site, key, None)
+        if isinstance(current, str):
+            if current.strip():
+                continue
+        elif current not in (None, ""):
+            continue
+        setattr(site, key, val)
+    # Theme is a visible design choice a published client may already have made
+    # (a school may legitimately run a university design), so backfill never
+    # rewrites it — the client can change it from All designs.
+    return site
+
+
 @router.post("/website/admin/clients")
 def admin_create_client(
     body: AdminClientCreateIn,
@@ -9276,8 +9871,6 @@ def admin_create_client(
     cat_key = (body.category or "school").strip().lower()
     if cat_key not in site_categories.CATEGORY_KEYS:
         cat_key = "school"
-    cat_copy = site_categories.CATEGORY_COPY.get(cat_key, {})
-    cat_leader = site_categories.LEADER_COPY.get(cat_key, {})
     is_edu = cat_key in ("school", "coaching", "university")
     # A board only exists for education clients — never stamp CBSE on a tax/gym/hospital tenant.
     default_board = ((body.board or "").strip() or "CBSE") if is_edu else ""
@@ -9310,170 +9903,44 @@ def admin_create_client(
         db.rollback()
 
     # ── Instant website: subdomain + theme + optional publish (demo hosting) ──
-    wants_site = any(
-        [
-            (body.slug or "").strip(),
-            (body.theme_key or "").strip(),
-            bool(body.publish),
-            (body.brand_name or "").strip(),
-        ]
+    # Always build it: an admin-created client must open My Website prefilled too,
+    # not the school-template fallback. Publish stays explicit (default: draft).
+    social = {
+        "facebook": body.facebook_url,
+        "instagram": body.instagram_url,
+        "youtube": body.youtube_url,
+        "linkedin": body.linkedin_url,
+        "twitter": body.twitter_url,
+    }
+    # Explicit list wins: the New Client editor lets the admin add/remove rows
+    # for any network. One live link per network (the footer shows one icon each).
+    for row in body.social_links or []:
+        if not isinstance(row, dict):
+            continue
+        net = str(row.get("network") or "").strip().lower()[:30]
+        if net:
+            social[net] = row.get("url")
+    site = build_website_for_school(
+        db,
+        school,
+        brand_name=body.brand_name or "",
+        slug=body.slug or "",
+        theme_key=body.theme_key or "",
+        tagline=body.tagline or "",
+        hero_title=body.hero_title or "",
+        hero_subtitle=body.hero_subtitle or "",
+        logo_url=body.logo_url or "",
+        address=body.address or "",
+        school_hours=body.school_hours or "",
+        whatsapp=body.whatsapp or "",
+        social=social,
+        admission_session=body.admission_session or "",
+        classes_offered=body.classes_offered or "",
+        board=body.board or "",
+        publish=bool(body.publish),
     )
-    site = None
-    if wants_site:
-        seed_website_themes(db)
-        brand = (body.brand_name or "").strip()[:180] or school.school_name
-        desired = (body.slug or "").strip() or _slugify(brand, f"school-{school.id}")
-        clean_slug = _unique_slug(db, desired, school.id)
-        theme_key = _normalize_theme(body.theme_key or "", db, include_inactive=True)
-        # Never hand a school theme to a tax/gym/hospital client: fall back to the
-        # first active theme of the client's own category.
-        theme_row = _theme_by_key(db, theme_key)
-        if not body.theme_key or (theme_row is not None and (theme_row.category or "school") != cat_key):
-            theme_key = _default_theme_for_category(db, cat_key) or theme_key
-        board = (body.board or "").strip()[:80] or ("" if not is_edu else "CBSE")
-        city = (body.city or "").strip()[:100]
-        classes = (body.classes_offered or "").strip()[:200] or ("Playway to Class VIII" if is_edu else "")
-        hours = (body.school_hours or "").strip()[:140] or (
-            "Mon – Sat · 8:00 AM – 2:30 PM" if is_edu else "Mon – Sat · 10:00 AM – 7:00 PM"
-        )
-        addr = (body.address or "").strip()[:300] or (body.city or "").strip()
-        social = {
-            k: v
-            for k, v in {
-                "facebook": (body.facebook_url or "").strip()[:300],
-                "instagram": (body.instagram_url or "").strip()[:300],
-                "youtube": (body.youtube_url or "").strip()[:300],
-                "linkedin": (body.linkedin_url or "").strip()[:300],
-                "twitter": (body.twitter_url or "").strip()[:300],
-            }.items()
-            if v
-        }
-        # Explicit list wins: the New Client editor lets the admin add/remove rows
-        # for any network. One live link per network (the footer shows one icon each).
-        for row in body.social_links or []:
-            if not isinstance(row, dict):
-                continue
-            net = str(row.get("network") or "").strip().lower()[:30]
-            url = _normalize_social_url(row.get("url"))
-            if net and url:
-                social[net] = url
-        cat_label = site_categories.CATEGORY_BY_KEY.get(cat_key, {}).get("label") or "Our team"
-        if (body.tagline or "").strip():
-            auto_tagline = body.tagline.strip()[:220]
-        elif board:
-            auto_tagline = f"{board}-affiliated campus{(' in ' + city) if city else ''}"
-        else:
-            auto_tagline = f"{cat_label}{(' in ' + city) if city else ''}"
-        cat_copy = site_categories.CATEGORY_COPY.get(cat_key, {})
-        is_senior = any(k in classes.upper() for k in ("XII", "XI", "SENIOR"))
-        programs = [
-            {
-                "title": "Pre-Primary & Foundational Wing (Nursery – KG)",
-                "description": "Activity-based Montessori learning, phonics, storytelling, safe play arenas, and dedicated early-childhood educators.",
-            },
-            {
-                "title": "Primary School (Classes I – V)",
-                "description": "Strong foundations in English, Mathematics, EVS, art, and joyful project-based assessments.",
-            },
-            {
-                "title": "Middle School (Classes VI – VIII)",
-                "description": "Experiential STEM labs, coding basics, Olympiad preparation, public speaking, and inter-school sports coaching.",
-            },
-        ]
-        if is_senior:
-            programs.append(
-                {
-                    "title": "Senior Secondary (Classes IX – XII)",
-                    "description": "Science, Commerce & Humanities streams with competitive-exam mentorship and a strong board-exam track record.",
-                }
-            )
-        sample_brand = str(cat_copy.get("brand") or "")
-        sample_short = sample_brand.split(" ")[0] if len(sample_brand.split(" ")[0]) >= 4 else ""
-
-        def _repl(text):
-            out = str(text or "")
-            for needle in (sample_brand, sample_short):
-                if needle:
-                    out = out.replace(needle, brand)
-            return out.replace("{brand}", brand).replace("{city}", city)
-
-        if cat_copy:
-            auto_tagline = (body.tagline or "").strip()[:220] or _repl(cat_copy.get("tagline") or auto_tagline)[:220]
-            programs = [
-                {
-                    **p,
-                    "title": _repl(p.get("title")),
-                    "description": _repl(p.get("description")),
-                    "meta": _repl(p.get("meta")),
-                }
-                for p in (cat_copy.get("programmes") or programs)
-            ]
-            classes = (body.classes_offered or "").strip()[:200] or _repl(
-                (cat_copy.get("programmes") or [{}])[0].get("meta") or classes
-            )
-        default_hero_title = _repl(cat_copy.get("hero_title") or "").strip() or _repl(f"Welcome to {brand}")
-        hero_title = (body.hero_title or "").strip()[:240] or default_hero_title
-        default_hero_sub = _repl(cat_copy.get("hero_subtitle") or "").strip()
-        hero_subtitle = (body.hero_subtitle or "").strip() or (
-            default_hero_sub
-            if default_hero_sub
-            else f"{cat_label}{(' in ' + city) if city else ''} — {auto_tagline}."
-        )
-        about_title = _repl(cat_copy.get("about_title") or "").strip() or f"About {brand}"
-        about_description = (
-            _repl(cat_copy.get("about")).strip()
-            if cat_copy.get("about")
-            else (
-                f"{brand}{(' in ' + city) if city else ''} delivers strong academic foundations, modern classrooms, "
-                "dedicated mentorship, and all-round student development."
-                if is_edu
-                else f"{brand}{(' in ' + city) if city else ''} — {cat_label.lower()} focused on dependable service, "
-                "clear communication and long-term relationships."
-            )
-        )
-        leader_name = owner if cat_key != "school" or not cat_leader.get("name") else (school.principal_name or owner)
-        leader_designation = str(cat_leader.get("designation") or ("Principal" if is_edu else "Founder"))
-        leader_experience = ""
-        # Real clients start with NO demo quote / tenure: those are sample-preview
-        # copy only and must never appear on a live tenant site.
-        leader_message = ""
-        review_label = site_categories.REVIEW_LABELS.get(cat_key, "Customers")
-        site = SchoolWebsite(
-            school_id=school.id,
-            slug=clean_slug,
-            brand_name=brand,
-            theme_color=theme_key,
-            tagline=auto_tagline,
-            hero_title=hero_title,
-            hero_subtitle=hero_subtitle,
-            logo_url=(body.logo_url or "").strip()[:300],
-            board=board,
-            admission_session=(body.admission_session or current_session()).strip()[:40],
-            classes_offered=classes,
-            phone=(body.phone or "").strip()[:40],
-            whatsapp=(body.whatsapp or body.phone or "").strip()[:40],
-            email=email,
-            city=city,
-            address=addr,
-            school_hours=hours,
-            social_json=json.dumps(social),
-            programs_json=json.dumps(programs),
-            about_title=about_title[:200],
-            about_description=about_description[:4000],
-            principal_message=leader_message[:2000],
-            leader_name=leader_name[:120],
-            leader_designation=leader_designation[:120],
-            leader_experience=leader_experience[:160],
-            leader_quote=leader_message[:300],
-            review_label=review_label[:60],
-            years_excellence="",
-            is_published=bool(body.publish),
-            request_status="published" if body.publish else "not_requested",
-            requested_theme=theme_key,
-        )
-        db.add(site)
-        db.commit()
-        db.refresh(site)
+    db.commit()
+    db.refresh(site)
 
     data = {
         "school": {
@@ -10463,6 +10930,40 @@ def _my_site(db: Session, current: School, create: bool = False) -> Optional[Sch
     db.commit()
     db.refresh(site)
     return site
+
+
+@router.get("/website/me/preview", dependencies=[Depends(require_feature("website"))])
+def get_my_website_preview(
+    db: Session = Depends(get_db),
+    current: School = Depends(get_current_school),
+):
+    """Everything the dashboard needs to open the client's own website safely.
+
+    The public route only serves *published* sites, so a draft tenant's preview
+    used to render the public "Website Not Found" page. This returns a signed
+    owner token for drafts (a long TTL — a dashboard tab outlives 15 minutes),
+    and no token at all once the site is live.
+    """
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
+    if not site or not site.slug:
+        return {
+            "exists": False,
+            "is_published": False,
+            "slug": "",
+            "preview_path": "",
+            "preview_token": "",
+            "expires_in": 0,
+        }
+    path = _public_site_path(getattr(current, "business_category", ""), site.slug)
+    token = "" if site.is_published else _make_preview_token(current.id, ttl=OWNER_PREVIEW_TOKEN_TTL)
+    return {
+        "exists": True,
+        "is_published": bool(site.is_published),
+        "slug": site.slug,
+        "preview_path": path,
+        "preview_token": token,
+        "expires_in": OWNER_PREVIEW_TOKEN_TTL if token else 0,
+    }
 
 
 @router.get("/website/me/site-content", dependencies=[Depends(require_feature("website"))])
@@ -11551,6 +12052,7 @@ def get_public_school_website(
     slug: str,
     preview_theme: Optional[str] = Query(None),
     preview_token: Optional[str] = Query(None),
+    own: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     site = db.query(SchoolWebsite).filter(SchoolWebsite.slug == slug.strip().lower()).first()
@@ -11580,7 +12082,9 @@ def get_public_school_website(
     own_category = _category_key(site_payload.get("theme_category") or "")
     # Draft AI content is overlaid FIRST, so an explicit `preview_theme` can
     # still win (theme gallery) while the draft copy stays visible.
-    if preview_school_id:
+    # `own=1` means "show MY saved site", so the AI draft overlay is skipped:
+    # the client dashboard must never preview an unrelated generated draft.
+    if preview_school_id and own != "1":
         build = db.query(AiWebsiteBuild).filter(AiWebsiteBuild.school_id == preview_school_id).first()
         if build and (build.status or "") == "draft":
             site_payload = _overlay_preview(site_payload, _builder_preview(build, site, school, db))

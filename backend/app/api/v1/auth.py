@@ -97,7 +97,8 @@ def _school_out(s: School) -> dict:
         "email": s.email,
         "phone": s.phone or "",
         "city": s.city or "",
-        "board": s.board or "CBSE",
+        "board": s.board
+        or ("CBSE" if (getattr(s, "business_category", "") or "school") in ("school", "coaching", "university") else ""),
         "business_category": (getattr(s, "business_category", "") or "school"),
         "affiliation_no": s.affiliation_no or "",
         "school_code": s.school_code or "",
@@ -145,7 +146,9 @@ def _staff_out(m, s: School, actor: Optional[dict] = None) -> dict:
         "email": m.email,
         "phone": s.phone or "",
         "city": s.city or "",
-        "board": s.board or "CBSE",
+        # A board is education-only data; never report "CBSE" for a gym/clinic.
+        "board": s.board
+        or ("CBSE" if (getattr(s, "business_category", "") or "school") in ("school", "coaching", "university") else ""),
         "affiliation_no": s.affiliation_no or "",
         "school_code": s.school_code or "",
         "role": s.role,
@@ -743,6 +746,8 @@ def register_school(body: RegisterSchoolIn, request: Request, db: Session = Depe
     # a sales conversation and keeps the platform-approval gate.
     plan_code = (body.plan_code or "").strip().lower()
     free_signup = plan_code in ("", "free")
+    cat_key = _pick_category(body.business_category)
+    is_edu_signup = cat_key in ("school", "coaching", "university")
 
     school = School(
         school_name=body.school_name.strip(),
@@ -751,9 +756,11 @@ def register_school(body: RegisterSchoolIn, request: Request, db: Session = Depe
         password_hash=hash_password(body.password),
         phone=(body.phone or "").strip(),
         city=(body.city or "").strip(),
-        board=(body.board or "CBSE").strip(),
+        # A board only exists for education tenants — the register form always
+        # posts "CBSE", which must never leak onto a gym/tax/hospital account.
+        board=((body.board or "CBSE").strip() if is_edu_signup else ""),
         affiliation_no=(body.affiliation_no or "").strip(),
-        business_category=_pick_category(body.business_category),
+        business_category=cat_key,
         role="school",
         # Never grant production features on self-registration — except the free
         # tier, which is a real plan and needs a usable account from minute one.
@@ -786,6 +793,19 @@ def register_school(body: RegisterSchoolIn, request: Request, db: Session = Depe
     db.commit()
     db.refresh(user)
     assign_role_slug(db, user.id, "school_admin")
+
+    # Auto-build the tenant's website from the data they just typed (business
+    # name, owner, phone, email, city, category) so My Website opens populated
+    # instead of a blank school template. Never fatal: signup must not depend
+    # on website seeding.
+    try:
+        from app.api.v1.website import build_website_for_school
+
+        build_website_for_school(db, school)
+        db.commit()
+    except Exception as exc:  # noqa: BLE001 - signup must never fail on site seeding
+        log.warning("website seed failed for school %s: %s", school.id, exc)
+        db.rollback()
 
     tokens = _issue_tokens(db, user, request)
     _, ip = _client_meta(request)
