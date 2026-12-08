@@ -36,6 +36,8 @@ jobs:
           python-version: "3.12"
       - name: Audit the runtime lock
         # The lock is what the image installs, so audit the lock, not requirements.txt.
+        # `--strict` fails on anything unfixed. Do not add `--ignore-vuln` here:
+        # the only no-fix advisory (PYSEC-2026-4146, PyJWT) does not apply at 2.15.0+.
         run: |
           set -euo pipefail
           pip install pip-audit
