@@ -62,11 +62,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       security-events: write
     steps:
       - uses: actions/checkout@v4
       - name: Scan dependencies, secrets and IaC
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -99,7 +100,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Scan the image
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@0.36.0
         with:
           scan-type: image
           image-ref: eduvault-api:scan
@@ -113,6 +114,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # `actions: read` is required by codeql-action/analyze to read its own run;
+      # without it the upload step dies with "Resource not accessible by integration".
+      actions: read
       security-events: write
     strategy:
       fail-fast: false
