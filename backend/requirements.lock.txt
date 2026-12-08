@@ -41,6 +41,7 @@ typing-inspection==0.4.2
 python-dotenv==1.2.1
 python-multipart==0.0.22
 pillow==11.3.0
+qrcode==8.2
 firebase-admin==7.3.0
 google-cloud-firestore==2.25.0
 google-api-python-client==2.190.0
