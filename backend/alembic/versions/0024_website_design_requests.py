@@ -20,10 +20,24 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
+def _inspector():
+    return sa.inspect(op.get_bind())
+
+
 def upgrade() -> None:
-    with op.batch_alter_table("website_themes") as batch_op:
-        batch_op.add_column(sa.Column("theme_no", sa.Integer(), nullable=True))
-        batch_op.create_index("ix_website_themes_theme_no", ["theme_no"], unique=False)
+    # `Base.metadata.create_all` on boot can have created these objects already
+    # (the app self-heals on startup), so every step checks before it acts.
+    insp = _inspector()
+    theme_cols = {c["name"] for c in insp.get_columns("website_themes")}
+    theme_indexes = {i["name"] for i in insp.get_indexes("website_themes")}
+    if "theme_no" not in theme_cols:
+        with op.batch_alter_table("website_themes") as batch_op:
+            batch_op.add_column(sa.Column("theme_no", sa.Integer(), nullable=True))
+    if "ix_website_themes_theme_no" not in theme_indexes:
+        op.create_index("ix_website_themes_theme_no", "website_themes", ["theme_no"], unique=False)
+
+    if "website_design_requests" in insp.get_table_names():
+        return
 
     op.create_table(
         "website_design_requests",
@@ -64,11 +78,22 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_website_design_requests_school_status", table_name="website_design_requests")
-    op.drop_index("ix_website_design_requests_status", table_name="website_design_requests")
-    op.drop_index("ix_website_design_requests_school_id", table_name="website_design_requests")
-    op.drop_table("website_design_requests")
+    insp = _inspector()
+    if "website_design_requests" in insp.get_table_names():
+        existing = {i["name"] for i in insp.get_indexes("website_design_requests")}
+        for name in (
+            "ix_website_design_requests_school_status",
+            "ix_website_design_requests_status",
+            "ix_website_design_requests_school_id",
+        ):
+            if name in existing:
+                op.drop_index(name, table_name="website_design_requests")
+        op.drop_table("website_design_requests")
 
+    theme_cols = {c["name"] for c in insp.get_columns("website_themes")}
+    theme_indexes = {i["name"] for i in insp.get_indexes("website_themes")}
     with op.batch_alter_table("website_themes") as batch_op:
-        batch_op.drop_index("ix_website_themes_theme_no")
-        batch_op.drop_column("theme_no")
+        if "ix_website_themes_theme_no" in theme_indexes:
+            batch_op.drop_index("ix_website_themes_theme_no")
+        if "theme_no" in theme_cols:
+            batch_op.drop_column("theme_no")
