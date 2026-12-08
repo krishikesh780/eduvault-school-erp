@@ -41,7 +41,9 @@ export default function WebsiteDomainPanel() {
   }, []);
 
   const quota = data?.quota || {};
-  const blocked = quota.assigned === false || quota.allowed === false;
+  // A tenant that already owns a domain keeps the form open: the slot is used by
+  // its own domain, so editing it must not look like an upgrade wall.
+  const blocked = !data?.custom_domain && (quota.assigned === false || quota.allowed === false);
   const status = STATUS[data?.domain_status] || STATUS.none;
   const records = data?.dns?.records || [];
 
