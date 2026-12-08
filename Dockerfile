@@ -26,8 +26,11 @@ ARG GIT_SHA=dev
 LABEL org.opencontainers.image.revision=$GIT_SHA \
       org.opencontainers.image.title="eduvault-api"
 
+# `apt-get upgrade` pulls the pending Debian security updates too: without it the
+# trivy image scan fails on fixable HIGHs in the untouched base layer (libssl3t64).
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libpq5 curl \
+    && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
