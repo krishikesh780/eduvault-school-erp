@@ -34,11 +34,9 @@ from app.core.audit import write_audit
 from app.core.auth import hash_password, require_admin_perm
 from app.core.catalog import catalog_map
 from app.core.plugin_registry import (
-    PLUGIN_MANIFESTS,
     PROBES,
     SANDBOX_EMAIL_PREFIX,
     STAGES,
-    default_stage,
     is_sandbox_school,
     manifest_for,
     plugin_form,
@@ -685,9 +683,9 @@ def sandbox_reset_data(
     """Clear the QA rows this vertical created, and nothing else.
 
     Only the sandbox tenant of that category is touched, only whitelisted
-    manifest tables are used, and every delete is tenant-scoped by school_id.
+    manifest tables are used, and     every delete is tenant-scoped by school_id.
     """
-    module = _module_or_404(db, module_key)
+    _module_or_404(db, module_key)
     categories = _categories(db)
     cats = _categories_for(module_key, categories)
     if not cats:

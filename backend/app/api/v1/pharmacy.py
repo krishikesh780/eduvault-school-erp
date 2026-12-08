@@ -21,7 +21,6 @@ from app.core.auth import (
     get_school_actor,
     require_permission,
     school_is_approved,
-    tenant_status,
 )
 from app.core.config import get_settings
 from app.core.pharmacy_pdf import extract_bill, normalize_expiry

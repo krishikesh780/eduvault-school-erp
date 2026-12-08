@@ -263,9 +263,8 @@ def plugin_form(module_key: str) -> Optional[Dict[str, Any]]:
 # ── Optional deep probes: return (ok, detail) ──────────────────────────────
 
 def _probe_pharmacy_stock(db: Any) -> tuple:
-    from sqlalchemy import func
-
     from app.models.models import PharmacyBatch, PharmacyProduct
+    from sqlalchemy import func
 
     stocked = (
         db.query(func.count(PharmacyBatch.id)).filter(PharmacyBatch.qty_in > 0).scalar() or 0

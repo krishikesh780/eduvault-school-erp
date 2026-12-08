@@ -33,6 +33,7 @@ from app.core.ai_site import (
     rewrite_section,
     stream_site_content,
 )
+from app.core.audit import write_audit
 from app.core.auth import (
     ALL_ADMIN_PERMS,
     ROLE_PERM_PRESETS,
@@ -70,13 +71,12 @@ from app.models.models import (
     SchoolStaffMember,
     SchoolWebsite,
     Student,
+    WebsiteDesignRequest,
     WebsiteInquiry,
     WebsiteReview,
     WebsiteTheme,
-    WebsiteDesignRequest,
     current_session,
 )
-from app.core.audit import write_audit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel

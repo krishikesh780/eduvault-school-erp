@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 from typing import List, Optional
 
 from app.api.v1.features import module_enabled_for_school, plan_module_keys, require_feature
-from app.core.auth import get_current_school, get_school_actor, require_school_codes_school, require_school_perm_school
+from app.core.auth import get_school_actor, require_school_codes_school, require_school_perm_school
 from app.core.config import get_settings
 from app.db.database import get_db
 from app.models.models import (
