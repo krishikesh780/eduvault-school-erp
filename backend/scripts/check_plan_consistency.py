@@ -212,11 +212,13 @@ def main() -> int:
             errors.append(f"{entry_code}: the entry plan must be free")
         if not entry.get("is_public", True):
             errors.append(f"{entry_code}: the entry plan must be public")
-        if (entry.get("limits") or {}).get("theme_editor"):
+        if not entry.get("limits", {}).get("theme_editor"):
             errors.append(
-                f"{entry_code}: the free tier must not sell the design editor "
-                "(it is the upsell for Starter)"
+                f"{entry_code}: the free tier must keep the design editor — it sells "
+                "one theme the client is allowed to customise"
             )
+        if int((entry.get("limits") or {}).get("themes_available") or 0) != 1:
+            errors.append(f"{entry_code}: the free tier keeps exactly one theme")
         public = [
             p
             for p in plans
