@@ -1021,6 +1021,38 @@ class ClientSubscription(Base):
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
+class ClientOrder(Base):
+    """A plan the client actually received — the "My Orders" ledger.
+
+    Written once per activation (free signup, paid checkout, admin assignment),
+    never edited. It snapshots the plan at that moment so a later rename or price
+    change never rewrites an old order. Pending upgrade requests are leads, not
+    orders, and deliberately do not appear here.
+    """
+
+    __tablename__ = "client_orders"
+    __table_args__ = (
+        # One row per gateway payment reference (NULL rows never collide, so free
+        # and admin activations can repeat).
+        UniqueConstraint("school_id", "reference", name="uq_client_order_reference"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    plan_id = Column(Integer, ForeignKey("billing_plans.id", ondelete="SET NULL"), nullable=True)
+    plan_code = Column(String(40), default="", index=True)
+    plan_name = Column(String(120), default="")
+    billing_cycle = Column(String(20), default="monthly")
+    price_minor = Column(Integer, default=0)
+    currency = Column(String(8), default="INR")
+    status = Column(String(20), default="active", index=True)  # active | trial | cancelled | paused
+    source = Column(String(16), default="admin", index=True)  # signup | payment | admin | backfill
+    reference = Column(String(120), nullable=True)  # gateway payment id
+    started_on = Column(String(10), default="")
+    renews_on = Column(String(10), default="")
+    created_at = Column(DateTime(timezone=True), default=_now, index=True, nullable=False)
+
+
 class PlanUsage(Base):
     """Metered plan usage — one row per (tenant, month, meter).
 

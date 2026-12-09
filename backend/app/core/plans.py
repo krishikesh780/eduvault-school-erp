@@ -1213,6 +1213,24 @@ def ensure_entry_plan(db: Session, school_id: int, *, trial_days: int = STARTER_
     # `inquiries` feature row — the free tier has no enquiry form.
     apply_plan_entitlements(db, sid, revoke=True)
     db.commit()
+    # First entry in the client's "My Orders" history. Never fatal: a tenant with
+    # a plan but no order row still gets full entitlements.
+    try:
+        from app.core.orders import record_plan_order
+
+        record_plan_order(
+            db,
+            sid,
+            plan=plan,
+            status=sub.status or "active",
+            source="signup",
+            started_on=sub.started_on or today.isoformat(),
+            renews_on=sub.renews_on or "",
+            price_minor=0,
+            cycle=sub.billing_cycle,
+        )
+    except Exception:  # noqa: BLE001 - the subscription is what matters
+        db.rollback()
     return {"created": True, "plan": plan.name, "reason": "free_assigned"}
 
 

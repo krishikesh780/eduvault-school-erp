@@ -12,6 +12,7 @@ import {
   Monitor,
   Palette,
   ReceiptIndianRupee,
+  ReceiptText,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -302,6 +303,18 @@ export default function Layout({ children }) {
             perm: 'manage_staff',
             code: 'staff.read',
             tour: 'nav-staff',
+            group: 'Administration',
+          },
+          // Billing is not a feature module either: "My Orders" is the client's own
+          // purchase history, gated by the `billing.read` code (owner-only by default).
+          {
+            key: 'orders',
+            sortOrder: 9985,
+            to: '/my-orders',
+            label: 'My Orders',
+            icon: ReceiptText,
+            code: 'billing.read',
+            tour: 'nav-orders',
             group: 'Administration',
           },
         ]

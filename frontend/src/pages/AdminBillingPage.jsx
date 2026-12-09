@@ -19,6 +19,7 @@ import {
   Plus,
   Printer,
   Receipt,
+  ReceiptText,
   RefreshCw,
   RotateCcw,
   Search,
@@ -262,7 +263,29 @@ export default function AdminBillingPage() {
   const [planEditor, setPlanEditor] = useState(null);
   const [reminderDays, setReminderDays] = useState(30);
 
+  // Orders tab (the "My Orders" ledger across every tenant).
+  const [orders, setOrders] = useState([]);
+  const [ordersTotal, setOrdersTotal] = useState(0);
+  const [orderQuery, setOrderQuery] = useState('');
+  const [orderStatus, setOrderStatus] = useState('all');
+  const [ordersLoading, setOrdersLoading] = useState(false);
+
   const activePlanList = useMemo(() => plans.filter((p) => p.is_active), [plans]);
+
+  async function loadOrders() {
+    setOrdersLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (orderQuery.trim()) params.set('q', orderQuery.trim());
+      if (orderStatus && orderStatus !== 'all') params.set('status', orderStatus);
+      params.set('limit', '100');
+      const data = await apiFetch(`/admin/billing/orders?${params.toString()}`);
+      setOrders(Array.isArray(data?.items) ? data.items : []);
+      setOrdersTotal(Number(data?.total || 0));
+    } finally {
+      setOrdersLoading(false);
+    }
+  }
 
   async function loadOverview() {
     const data = await apiFetch('/admin/billing/overview');
@@ -355,6 +378,9 @@ export default function AdminBillingPage() {
     if (tab === 'renewals') {
       // Renewals must ignore the Clients-tab filter, or the list goes empty.
       loadClients('all').catch(() => {});
+    }
+    if (tab === 'orders') {
+      loadOrders().catch((error) => toast.error(error?.message || 'Could not load orders.'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, docStatus]);
@@ -1173,6 +1199,7 @@ export default function AdminBillingPage() {
   const tabs = [
     { id: 'overview', label: 'Overview', icon: TrendingUp },
     { id: 'clients', label: 'Clients', icon: Sparkles },
+    { id: 'orders', label: 'Orders', icon: ReceiptText },
     { id: 'invoices', label: 'Invoices', icon: Receipt },
     { id: 'quotations', label: 'Quotations', icon: FileText },
     { id: 'renewals', label: 'Renewals', icon: CalendarClock },
@@ -1484,6 +1511,107 @@ export default function AdminBillingPage() {
               </table>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ── ORDERS: the plan-purchase ledger every client sees as "My Orders" ── */}
+      {tab === 'orders' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-orange-100 bg-white p-3 shadow-sm">
+            <div className="relative min-w-[220px] flex-1">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                value={orderQuery}
+                onChange={(event) => setOrderQuery(event.target.value)}
+                onKeyDown={(event) => event.key === 'Enter' && loadOrders().catch(() => {})}
+                placeholder="Search client, plan or payment reference"
+                className={`${inputClass} pl-9`}
+              />
+            </div>
+            <select
+              value={orderStatus}
+              onChange={(event) => setOrderStatus(event.target.value)}
+              className={`${inputClass} w-auto`}
+            >
+              <option value="all">All statuses</option>
+              {['active', 'trial', 'past_due', 'paused', 'cancelled'].map((value) => (
+                <option key={value} value={value}>
+                  {value.replace('_', ' ')}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => loadOrders().catch(() => {})}
+              className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 px-3 py-2 text-xs font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED]"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${ordersLoading ? 'animate-spin' : ''}`} /> Apply
+            </button>
+            <span className="ml-auto text-[11px] text-slate-400">
+              {ordersTotal} order{ordersTotal === 1 ? '' : 's'}
+            </span>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-orange-100 bg-white shadow-sm">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#FFFDF9] text-[10px] uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-4 py-2">Order</th>
+                    <th className="px-4 py-2">Client</th>
+                    <th className="px-4 py-2">Plan</th>
+                    <th className="px-4 py-2">Started</th>
+                    <th className="px-4 py-2">Renews</th>
+                    <th className="px-4 py-2 text-right">Amount</th>
+                    <th className="px-4 py-2 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-orange-50">
+                  {orders.map((order) => (
+                    <tr key={order.id} className="hover:bg-[#FFFDF9]">
+                      <td className="px-4 py-2 font-mono font-semibold text-[#1D2B4F]">
+                        {order.order_no}
+                        <div className="text-[10px] font-normal uppercase text-slate-400">{order.source}</div>
+                      </td>
+                      <td className="px-4 py-2">
+                        <div className="font-semibold text-[#1D2B4F]">{order.client_name || `School #${order.school_id}`}</div>
+                        <div className="text-[10px] text-slate-400">{order.client_email}</div>
+                      </td>
+                      <td className="px-4 py-2">
+                        <div className="font-semibold text-[#1D2B4F]">{order.plan_name || order.plan_code}</div>
+                        <div className="text-[10px] capitalize text-slate-400">{order.billing_cycle_label}</div>
+                      </td>
+                      <td className="px-4 py-2 text-slate-600">{order.started_on || '—'}</td>
+                      <td className="px-4 py-2 text-slate-600">{order.renews_on || '—'}</td>
+                      <td className="px-4 py-2 text-right font-semibold text-[#1D2B4F]">
+                        {order.is_free ? 'Free' : fmtMoney(order.price, order.currency)}
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold capitalize ${
+                            STATUS_STYLE[order.status] || STATUS_STYLE.none
+                          }`}
+                        >
+                          {String(order.status || 'active').replace('_', ' ')}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                  {!orders.length && (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                        {ordersLoading ? 'Loading orders…' : 'No orders match this filter.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <p className="text-[11px] text-slate-400">
+            One row per plan a client actually received. Upgrade requests stay in Leads until the plan is
+            activated.
+          </p>
         </div>
       )}
 
