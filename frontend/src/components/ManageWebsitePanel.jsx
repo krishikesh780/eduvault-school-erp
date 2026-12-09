@@ -364,12 +364,13 @@ export default function ManageWebsitePanel({ step = 'theme', onStepChange, onBui
               on its own page, so this step stays a light editing surface. */}
           <div className="p-2 sm:p-3">
             <div className="rounded-2xl border-2 border-brand-200 ring-2 ring-brand-50 overflow-hidden">
-              <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,320px)_1fr]">
+              <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,440px)_1fr]">
                 <div className="relative bg-slate-100 border-b sm:border-b-0 sm:border-r border-slate-200 overflow-hidden">
                   <ThemeLivePreview
                     src={thumbSrc(form.theme_color)}
                     title={`${currentTheme.label} live preview`}
-                    height={560}
+                    height={900}
+                    viewport={1024}
                   />
                   <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5">
                     <span className="w-3 h-3 rounded-full ring-2 ring-white shadow" style={{ backgroundColor: currentTheme.hex }} />

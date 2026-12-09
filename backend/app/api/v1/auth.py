@@ -12,12 +12,8 @@ from app.core.auth import (
     build_actor,
     create_access_token,
     create_refresh_session,
-    full_admin_perms,
     get_current_actor,
     hash_password,
-    legacy_perms_view,
-    parse_permissions,
-    parse_school_permissions,
     revoke_all_sessions,
     revoke_refresh_session,
     role_slugs,
@@ -27,6 +23,7 @@ from app.core.auth import (
 from app.core.config import get_settings
 from app.core.mailer import is_configured
 from app.core.mailer import send_email as send_mail
+from app.core.perm_codes import PLATFORM_LABEL_ALIASES
 from app.core.rate_limit import check_rate_limit, reset_rate_limit
 from app.db.auth_seed import LEGACY_ROLE_MAP, assign_role_slug, safe_legacy_uid
 from app.db.database import get_db
@@ -110,7 +107,6 @@ def _school_out(s: School) -> dict:
         "created_at": s.created_at.isoformat() if getattr(s, "created_at", None) else None,
         "account_type": "owner" if s.role == "super_admin" else "school",
         "team_role": "super_admin" if s.role == "super_admin" else "",
-        "permissions": full_admin_perms() if s.role == "super_admin" else {},
     }
 
 
@@ -128,12 +124,10 @@ def _team_out(m: AdminTeamMember) -> dict:
         "role": "super_admin",
         "account_type": "team",
         "team_role": m.role_label or "manager",
-        "permissions": parse_permissions(m.permissions_json, m.role_label),
     }
 
 
 def _staff_out(m, s: School, actor: Optional[dict] = None) -> dict:
-    perms = (actor or {}).get("permissions") or parse_school_permissions(m.permissions_json, m.role_label)
     return {
         "id": s.id,
         "school_id": s.id,
@@ -158,7 +152,6 @@ def _staff_out(m, s: School, actor: Optional[dict] = None) -> dict:
         "team_role": m.role_label or "teacher",
         "role_id": getattr(m, "role_id", None),
         "permission_codes": list(sorted((actor or {}).get("perms") or ())),
-        "permissions": perms,
     }
 
 
@@ -224,7 +217,6 @@ def _payload_from_actor(actor: dict, db=None) -> dict:
         payload = _staff_out(actor["staff"], actor["school"], actor)
     else:
         payload = _school_out(actor["school"])
-    payload["permissions"] = legacy_perms_view(actor)
     payload["permission_codes"] = sorted(actor.get("perms") or [])
     payload["roles"] = actor.get("roles") or []
     school = actor.get("school")
@@ -303,7 +295,11 @@ def _link_legacy(db: Session, email: str, target, kind: str, password: str) -> A
         role_slug = LEGACY_ROLE_MAP.get(target.role_label or "teacher", "teacher")
     else:
         school_id, staff_id, team_id = None, None, target.id
-        role_slug = LEGACY_ROLE_MAP.get(target.role_label or "manager", "platform_manager")
+        # Platform labels ("viewer", "manager") must resolve inside the platform
+        # tier: a bare `LEGACY_ROLE_MAP` lookup would bind the *tenant* viewer to
+        # a platform team member and hand it tenant codes.
+        label = (target.role_label or "manager").strip().lower()
+        role_slug = PLATFORM_LABEL_ALIASES.get(label) or LEGACY_ROLE_MAP.get(label, "platform_manager")
 
     if not user:
         user = AuthUser(
@@ -867,9 +863,9 @@ def get_me(db: Session = Depends(get_db), actor: dict = Depends(get_current_acto
 
 @router.get("/permissions")
 def get_permissions(db: Session = Depends(get_db), actor: dict = Depends(get_current_actor)):
+    """The caller's capability set. Codes are the only shape on the wire."""
     return {
         "permission_codes": sorted(actor.get("perms") or []),
-        "legacy_permissions": actor.get("permissions") or {},
         "roles": actor.get("roles") or [],
     }
 

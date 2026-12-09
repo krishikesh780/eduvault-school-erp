@@ -137,8 +137,9 @@ export default function ThemePreviewPage() {
         if (!alive) return;
         const isAdmin =
           me?.role === 'super_admin' ||
-          (Array.isArray(me?.permission_codes) && me.permission_codes.includes('manage_schools')) ||
-          Boolean(me?.permissions?.manage_schools);
+          (Array.isArray(me?.permission_codes) &&
+            (me.permission_codes.includes('platform.tenants.manage') ||
+              me.permission_codes.includes('platform.websites.manage')));
         setAdmin(isAdmin);
         setStandaloneEditAllowed(isAdmin);
       })

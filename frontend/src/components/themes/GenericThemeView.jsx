@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Cpu,
   Dumbbell,
   FlaskConical,
   GraduationCap,
@@ -19,6 +20,7 @@ import {
   Send,
   Star,
   Stethoscope,
+  Store,
   X,
 } from 'lucide-react';
 import { resolveMediaUrl } from '../../api/client';
@@ -130,6 +132,8 @@ const CATEGORY_ICONS = {
   pathology: FlaskConical,
   gym: Dumbbell,
   hospital: Stethoscope,
+  it_consultancy: Cpu,
+  local: Store,
   saas: Megaphone,
 };
 

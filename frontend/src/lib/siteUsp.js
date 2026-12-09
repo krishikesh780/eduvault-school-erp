@@ -68,6 +68,14 @@ export const SITE_USP = {
     'Year-round support',
     'PAN India, online',
   ],
+  it_consultancy: [
+    'Fixed-scope discovery',
+    'Weekly demos',
+    'Cloud & DevOps',
+    'Senior-only engineers',
+    'Written documentation',
+    'Post-launch support',
+  ],
   gym: [
     'Certified coaches',
     'Strength-first floor',

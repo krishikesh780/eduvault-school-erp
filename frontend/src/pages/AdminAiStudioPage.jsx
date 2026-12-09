@@ -274,7 +274,7 @@ export default function AdminAiStudioPage() {
     }
   }
 
-  if (!hasPermission('platform.ai_studio.manage') && !school?.permissions?.manage_ai_studio) {
+  if (!hasPermission('platform.ai_studio.manage')) {
     return <div className="p-6 text-sm text-gray-500">Super Admin access required.</div>;
   }
 

@@ -57,11 +57,11 @@ const inputClass =
   'px-3 py-2 rounded-xl border border-orange-200/80 text-xs text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]';
 
 export default function AdminSettingsPage() {
-  const { school, hasPermission } = useAuth();
-  const perms = school?.permissions || {};
-  const canTeam = school?.account_type === 'owner' || perms.manage_team;
-  const canDb = school?.account_type === 'owner' || perms.manage_db;
-  const allowed = hasPermission('platform.team.manage');
+  const { hasPermission } = useAuth();
+  const canTeam = hasPermission('platform.team.manage');
+  const canDb = hasPermission('platform.db.manage');
+  // Either code opens the page; each tab stays gated on its own code below.
+  const allowed = canTeam || canDb;
 
   const [tab, setTab] = useState(canTeam ? 'team' : 'database');
   const [team, setTeam] = useState([]);

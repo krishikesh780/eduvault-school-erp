@@ -12,6 +12,7 @@ from app.core.auth import (
     school_is_approved,
     tenant_status,
 )
+from app.core.perm_codes import primary_code
 from app.db.database import get_db
 from app.models.models import FeatureModule, School, SchoolFeature, SchoolStaffMember
 from fastapi import APIRouter, Depends, HTTPException
@@ -322,6 +323,9 @@ def _module_out(m: FeatureModule, enabled: Optional[bool] = None) -> dict:
         "icon": m.icon or "LayoutGrid",
         "path": m.path or f"/module/{m.module_key}",
         "permission": m.permission or "",
+        # The code the sidebar / guards actually test. `permission` above is the
+        # deprecated legacy flag kept one release for older clients.
+        "permission_code": primary_code(m.permission or ""),
         "description": m.description or "",
         "is_active": bool(m.is_active),
         "is_core": bool(m.is_core),

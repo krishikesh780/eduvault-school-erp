@@ -52,6 +52,7 @@ from app.core.brand_color import brand_from_image
 from app.core.config import get_settings
 from app.core.mailer import current_settings, is_configured
 from app.core.mailer import send_email as send_mail
+from app.core.perm_codes import tenant_designations, tenant_role_presets
 from app.core.storage import read_bytes, repair_media_list, repair_media_url
 from app.db.database import DEFAULT_GALLERY, DEFAULT_PROGRAMS, engine, get_db
 from app.models.auth_models import AuthUser, Role, RolePermission
@@ -9052,22 +9053,13 @@ def admin_db_backup(
 
 # ================= SUPER ADMIN: CLIENT ACCESS / USER CONTROL =================
 
-CLIENT_DESIGNATIONS = {
-    "owner": "Owner",
-    "school_admin": "School Admin",
-    "coordinator": "Coordinator",
-    "teacher": "Teacher",
-    "accountant": "Accountant",
-    "viewer": "Viewer",
-}
+# Designations + presets come from the RBAC catalogue (`db/auth_seed.py` via
+# `core/perm_codes.py`). A local copy here used to disagree with the login path
+# (`viewer` was all-False here and read-only-capable there), so the very same
+# user saw two different sidebars depending on which screen resolved them.
+CLIENT_DESIGNATIONS = {row["id"]: row["label"] for row in tenant_designations()}
 
-DESIGNATION_PRESETS = {
-    "school_admin": {"manage_students": True, "manage_fees": True, "manage_attendance": True, "manage_materials": True, "manage_diary": True, "manage_website": True},
-    "coordinator": {"manage_students": True, "manage_fees": False, "manage_attendance": True, "manage_materials": True, "manage_diary": True, "manage_website": False},
-    "teacher": {"manage_students": False, "manage_fees": False, "manage_attendance": True, "manage_materials": True, "manage_diary": True, "manage_website": False},
-    "accountant": {"manage_students": False, "manage_fees": True, "manage_attendance": False, "manage_materials": False, "manage_diary": False, "manage_website": False},
-    "viewer": {"manage_students": False, "manage_fees": False, "manage_attendance": False, "manage_materials": False, "manage_diary": False, "manage_website": False},
-}
+DESIGNATION_PRESETS = tenant_role_presets()
 
 
 class ClientStaffUpdateIn(BaseModel):
@@ -9127,7 +9119,7 @@ def _staff_out(m: SchoolStaffMember, school: Optional[School] = None, db: Option
         "can_read": True,
         "can_write": bool(perms.get("manage_attendance") or perms.get("manage_materials") or perms.get("manage_students") or perms.get("manage_fees")),
         "can_update": bool(perms.get("manage_students") or perms.get("manage_website")),
-        "can_delete": bool(perms.get("manage_students")) and (m.role_label == "school_admin"),
+        "can_delete": "auth.users.manage" in (codes or []),
         "is_active": bool(m.is_active),
         "is_owner": False,
         "created_by": m.created_by or "",

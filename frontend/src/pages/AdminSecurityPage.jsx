@@ -66,7 +66,7 @@ function StatusPill({ status }) {
 }
 
 export default function AdminSecurityPage() {
-  const { school, hasPermission } = useAuth();
+  const { hasPermission } = useAuth();
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -78,7 +78,8 @@ export default function AdminSecurityPage() {
   const [sessionPwd, setSessionPwd] = useState('');
 
   const isPlatform = hasPermission('platform.security.manage');
-  const canManage = isPlatform || Boolean(school?.permissions?.manage_schools);
+  // Rotating keys is a security action; viewing the audit log needs audit.read.
+  const canManage = isPlatform || hasPermission('audit.read');
 
   async function load() {
     setLoading(true);

@@ -3,7 +3,7 @@
     {
       "code": "free",
       "name": "Free Trial",
-      "description": "A free website for your business: one theme, AI build and the theme editor. Free forever.",
+      "description": "A free website for your business: one theme, an AI starter build and the dashboard. Free forever, no card.",
       "price": 0,
       "billing_cycle": "monthly",
       "sort_order": 5,
@@ -14,14 +14,15 @@
         "by_category": {}
       },
       "features": [
-        "1 website theme",
-        "AI website build",
-        "Theme edit & branding",
+        "Website builder for all categories",
+        "AI starter website build",
         "Dashboard & notice board"
       ],
       "not_included": [
+        "No design / theme editor",
         "No online enquiry form",
-        "No email sent on enquiry"
+        "No email sent on enquiry",
+        "No custom domain"
       ],
       "limits": {
         "theme_edits_per_month": 0,
@@ -37,10 +38,10 @@
         "api_access": false,
         "priority_support": false,
         "white_label": false,
-        "theme_editor": true,
+        "theme_editor": false,
         "site_editor": false,
         "email_scheduler": false,
-        "setup_support": true,
+        "setup_support": false,
         "email_send": false,
         "team_roles": false,
         "theme_reports": false
@@ -49,7 +50,7 @@
     {
       "code": "starter",
       "name": "Starter",
-      "description": "More designs, an online enquiry form, your own domain and email alerts. One user.",
+      "description": "The design editor, more themes, an online enquiry form, your own domain and email alerts. One user.",
       "price": 499,
       "billing_cycle": "monthly",
       "sort_order": 10,
@@ -57,11 +58,16 @@
       "is_public": true,
       "modules": {},
       "features": [
-        "5 website themes",
+        "Everything in Free Trial",
+        "Design editor on 5 website themes",
         "Online enquiry form",
-        "Email on every enquiry",
-        "1 custom domain",
-        "Single user"
+        "Email alert on every enquiry",
+        "1 custom domain"
+      ],
+      "not_included": [
+        "No email marketing / automation",
+        "No advanced site editor",
+        "No team accounts"
       ],
       "limits": {
         "theme_edits_per_month": 5,
@@ -89,7 +95,7 @@
     {
       "code": "growth",
       "name": "Growth",
-      "description": "Every theme, enquiry analytics, email marketing and a team with custom roles.",
+      "description": "Every theme with unlimited design edits, the advanced site editor, email marketing, reports and a team.",
       "price": 999,
       "billing_cycle": "monthly",
       "sort_order": 20,
@@ -97,11 +103,16 @@
       "is_public": true,
       "modules": {},
       "features": [
-        "Every theme, unlimited edits",
+        "Everything in Starter",
+        "Every theme, unlimited design edits",
+        "Advanced site editor & AI studio",
+        "Email marketing & email scheduler",
         "Theme performance report",
-        "Email marketing & automation",
-        "Team roles & permissions",
-        "10 users, 2 domains"
+        "Team roles · 10 seats · 2 domains"
+      ],
+      "not_included": [
+        "No backend plugins",
+        "No API access / white label"
       ],
       "limits": {
         "theme_edits_per_month": 0,
@@ -129,7 +140,7 @@
     {
       "code": "custom",
       "name": "Enterprise",
-      "description": "Custom pricing and custom modules built around your business.",
+      "description": "Custom pricing, unlimited seats and domains, plugins, API access and a dedicated onboarding team.",
       "price": 0,
       "billing_cycle": "monthly",
       "custom_price": true,
@@ -138,10 +149,12 @@
       "is_public": true,
       "modules": {},
       "features": [
+        "Everything in Growth",
         "Custom modules for your workflow",
         "API access & white label",
         "Dedicated onboarding"
       ],
+      "not_included": [],
       "limits": {
         "theme_edits_per_month": 0,
         "themes_available": 0,

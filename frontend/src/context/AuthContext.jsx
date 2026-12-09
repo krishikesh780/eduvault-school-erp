@@ -207,12 +207,19 @@ export function AuthProvider({ children }) {
     // Other tabs notice the cleared token through the storage event.
   }
 
-  const permissions = school?.permissions || {};
   const permissionCodes = school?.permission_codes || [];
+  const isOwnerAccount =
+    Boolean(school) &&
+    (school.role === 'super_admin' ||
+      (school.account_type !== 'team' && school.account_type !== 'staff'));
 
+  // Codes only. The old `permissions` boolean map is gone from `/auth/me`; a
+  // cached payload from an older build simply yields an empty code list.
   function hasPermission(code) {
-    if (Array.isArray(code)) return code.some((c) => permissionCodes.includes(c));
-    return permissionCodes.includes(code);
+    if (!code) return true;
+    if (isOwnerAccount) return true;
+    const wanted = Array.isArray(code) ? code : [code];
+    return wanted.some((c) => permissionCodes.includes(c));
   }
 
   return (
@@ -225,7 +232,6 @@ export function AuthProvider({ children }) {
         register,
         logout,
         forgotPassword,
-        permissions,
         permissionCodes,
         hasPermission,
         refreshSession: hydrateSession,

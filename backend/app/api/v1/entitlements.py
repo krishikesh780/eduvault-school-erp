@@ -8,6 +8,7 @@ context. These routes move here, unchanged in path, and the enforcement helpers
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, Optional
 
 from app.core import plans as P
@@ -114,9 +115,13 @@ def unlock_client_theme(
     limits, _meta = P.resolve_limits(db, school.id)
     cap = int(limits.get("theme_edits_per_month") or 0)
     # Raise the negotiated cap so the grant sticks for the rest of the month.
+    # Stored as a delta: writing the whole resolved map would freeze this client
+    # on today's plan forever (later catalogue edits would never reach it).
     if sub is not None and cap:
+        # Stored as a delta: writing the whole resolved map would freeze this
+        # client on today's plan forever (later catalogue edits would never reach it).
         limits["theme_edits_per_month"] = cap + 1
-        sub.limits_json = P.dump_limits(limits)
+        sub.limits_json = json.dumps({"theme_edits_per_month": cap + 1})
     db.commit()
     _audit(
         db,

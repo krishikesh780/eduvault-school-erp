@@ -10,6 +10,17 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from app.core.config import get_settings
+from app.core.perm_codes import (
+    LEGACY_PERM_TO_CODES,
+    PLATFORM_FLAGS,
+    TENANT_FLAGS,
+    codes_from_legacy,
+    platform_role_presets,
+    tenant_role_presets,
+)
+from app.core.perm_codes import (
+    legacy_from_codes as _legacy_from_codes,
+)
 from app.db.database import get_db
 from app.models.auth_models import AuthUser, RefreshSession, Role, RolePermission, UserRole
 from app.models.models import AdminTeamMember, School, SchoolStaffMember
@@ -24,74 +35,11 @@ def _access_ttl() -> int:
     return int(getattr(get_settings(), "ACCESS_TOKEN_TTL", 900) or 900)
 
 
-ALL_ADMIN_PERMS = (
-    "manage_saas_website",
-    "manage_schools",
-    "manage_domains",
-    "manage_leads",
-    "manage_team",
-    "manage_db",
-    "manage_automation",
-    "manage_billing",
-    "manage_themes",
-    "manage_ai_studio",
-    "manage_security",
-)
+ALL_ADMIN_PERMS = PLATFORM_FLAGS
 
-ROLE_PERM_PRESETS = {
-    "manager": {
-        "manage_saas_website": True,
-        "manage_schools": True,
-        "manage_domains": True,
-        "manage_leads": True,
-        "manage_team": False,
-        "manage_db": False,
-        "manage_automation": True,
-        "manage_billing": True,
-        "manage_themes": True,
-        "manage_ai_studio": True,
-        "manage_security": False,
-    },
-    "editor": {
-        "manage_saas_website": True,
-        "manage_schools": False,
-        "manage_domains": False,
-        "manage_leads": True,
-        "manage_team": False,
-        "manage_db": False,
-        "manage_automation": False,
-        "manage_billing": False,
-        "manage_themes": True,
-        "manage_ai_studio": True,
-        "manage_security": False,
-    },
-    "support": {
-        "manage_saas_website": False,
-        "manage_schools": True,
-        "manage_domains": False,
-        "manage_leads": True,
-        "manage_team": False,
-        "manage_db": False,
-        "manage_automation": False,
-        "manage_billing": False,
-        "manage_themes": False,
-        "manage_ai_studio": False,
-        "manage_security": False,
-    },
-    "viewer": {
-        "manage_saas_website": False,
-        "manage_schools": True,
-        "manage_domains": False,
-        "manage_leads": False,
-        "manage_team": False,
-        "manage_db": False,
-        "manage_automation": False,
-        "manage_billing": False,
-        "manage_themes": False,
-        "manage_ai_studio": False,
-        "manage_security": False,
-    },
-}
+# Derived from `SYSTEM_ROLES` (slug -> codes) in `db/auth_seed.py`. Never edit a
+# preset here: change the role's codes in the catalogue instead.
+ROLE_PERM_PRESETS = platform_role_presets()
 
 
 def full_admin_perms() -> dict:
@@ -99,65 +47,11 @@ def full_admin_perms() -> dict:
 
 
 # ── Client (school) dashboard roles ─────────────────────────────────────────
-ALL_SCHOOL_PERMS = (
-    "manage_students",
-    "manage_fees",
-    "manage_materials",
-    "manage_diary",
-    "manage_attendance",
-    "manage_staff",
-    "manage_website",
-    "manage_notices",
-    "manage_inquiries",
-)
+ALL_SCHOOL_PERMS = TENANT_FLAGS
 
-SCHOOL_ROLE_PRESETS = {
-    "school_admin": {
-        "manage_students": True,
-        "manage_fees": True,
-        "manage_materials": True,
-        "manage_diary": True,
-        "manage_attendance": True,
-        "manage_staff": True,
-        "manage_website": True,
-    },
-    "teacher": {
-        "manage_students": False,
-        "manage_fees": False,
-        "manage_materials": True,
-        "manage_diary": True,
-        "manage_attendance": True,
-        "manage_staff": False,
-        "manage_website": False,
-    },
-    "coordinator": {
-        "manage_students": True,
-        "manage_fees": False,
-        "manage_materials": True,
-        "manage_diary": True,
-        "manage_attendance": True,
-        "manage_staff": False,
-        "manage_website": False,
-    },
-    "accountant": {
-        "manage_students": True,
-        "manage_fees": True,
-        "manage_materials": False,
-        "manage_diary": False,
-        "manage_attendance": False,
-        "manage_staff": False,
-        "manage_website": False,
-    },
-    "viewer": {
-        "manage_students": True,
-        "manage_fees": False,
-        "manage_materials": False,
-        "manage_diary": False,
-        "manage_attendance": False,
-        "manage_staff": False,
-        "manage_website": False,
-    },
-}
+# Same derivation as the platform presets: the role's codes are the truth, the
+# booleans are the compatibility view a few old screens still read.
+SCHOOL_ROLE_PRESETS = tenant_role_presets()
 
 
 def parse_school_permissions(raw: Optional[str], role_label: str = "teacher") -> dict:
@@ -356,36 +250,8 @@ def revoke_all_sessions(db: Session, user_id: int) -> int:
 
 
 # ── Authorization: permission codes derived from RBAC tables + legacy presets ─
-LEGACY_PERM_TO_CODES = {
-    "manage_students": ("students.read", "students.write"),
-    "manage_fees": ("fees.read", "fees.write", "fees.collect"),
-    "manage_materials": ("materials.read", "materials.write"),
-    "manage_diary": ("diary.read", "diary.write"),
-    "manage_attendance": ("attendance.read", "attendance.write"),
-    "manage_staff": ("staff.read", "staff.write"),
-    "manage_website": ("website.read", "website.request", "website.manage", "website.reviews"),
-    "manage_notices": ("notices.read", "notices.write"),
-    "manage_inquiries": ("inquiries.read", "inquiries.write"),
-    "manage_saas_website": ("platform.websites.manage",),
-    "manage_schools": ("platform.tenants.manage",),
-    "manage_domains": ("platform.domains.manage",),
-    "manage_leads": ("platform.leads.manage",),
-    "manage_team": ("platform.team.manage",),
-    "manage_db": ("platform.db.manage",),
-    "manage_automation": ("platform.automation.manage",),
-    "manage_billing": ("platform.billing.manage",),
-    "manage_themes": ("platform.themes.manage",),
-    "manage_ai_studio": ("platform.ai_studio.manage",),
-    "manage_security": ("platform.security.manage",),
-}
-
-
-def codes_from_legacy(perms: dict) -> set[str]:
-    codes: set[str] = set()
-    for key, enabled in (perms or {}).items():
-        if enabled:
-            codes.update(LEGACY_PERM_TO_CODES.get(key, ()))
-    return codes
+# The flag <-> code map lives in `core/perm_codes.py` (one copy, imported above)
+# so the guards, the nav view and the role presets cannot drift apart.
 
 
 def legacy_perms_view(actor: dict) -> dict:
@@ -450,9 +316,9 @@ def _json_code_list(raw: Optional[str]) -> set[str]:
 
 
 def legacy_from_codes(codes) -> dict:
-    """Inverse of LEGACY_PERM_TO_CODES: granted codes -> the flags nav reads."""
-    granted = set(codes or ())
-    return {key: bool(set(mapped) & granted) for key, mapped in LEGACY_PERM_TO_CODES.items()}
+    """Inverse of `LEGACY_PERM_TO_CODES`: granted codes -> the flags nav reads."""
+    return _legacy_from_codes(codes)
+
 
 
 def _role_grantable(db: Session, role_id: Optional[int], school_id: Optional[int]) -> set[str]:

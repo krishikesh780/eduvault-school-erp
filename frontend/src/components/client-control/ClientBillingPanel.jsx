@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CreditCard, Layers, Loader2, Save } from 'lucide-react';
+import { AlertCircle, Check, CreditCard, Layers, Loader2, Save } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../../api/client';
 import { SkeletonPanel } from '../ui/Loading';
@@ -265,6 +265,21 @@ export default function ClientBillingPanel({ schoolId }) {
             <span className="text-[10px] text-slate-400">No premium features switched on.</span>
           )}
         </div>
+        {Array.isArray(plan?.enforced_lines) && plan.enforced_lines.length > 0 && (
+          <div className="mt-2 border-t border-orange-50 pt-2">
+            <div className="text-[10px] font-bold uppercase tracking-wide text-gray-500 mb-1">
+              {plan.name} card shows
+            </div>
+            <ul className="grid grid-cols-1 gap-x-3 gap-y-0.5 sm:grid-cols-2">
+              {plan.enforced_lines.map((line) => (
+                <li key={line} className="flex items-start gap-1 text-[10px] text-slate-600">
+                  <Check className="mt-0.5 h-2.5 w-2.5 shrink-0 text-emerald-500" />
+                  {line}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       <div className="rounded-lg border border-orange-200/70 bg-white p-3">

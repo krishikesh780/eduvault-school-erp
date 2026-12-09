@@ -22,6 +22,7 @@ import {
 import { fetchMyFeatures, readCachedFeatures } from '../lib/featureAccess';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import usePermission from '../hooks/usePermission';
 import PreviewBanner from './preview/PreviewBanner';
 import {
   applyDashboardTheme,
@@ -190,8 +191,14 @@ export default function Layout({ children }) {
   }, [school?.id, isAdmin]);
 
   const isOwner = school?.account_type !== 'team' && school?.account_type !== 'staff';
-  const adminPerms = school?.permissions || {};
-  const canSee = (perm) => isOwner || Boolean(adminPerms[perm]);
+  // Nav gating follows permission *codes* (`/auth/me.permission_codes`). The
+  // server re-checks the same code on every endpoint, so hiding is cosmetic.
+  const { can } = usePermission();
+  const canSee = (item) => {
+    if (isOwner) return true;
+    if (item.code) return can(item.code);
+    return true;
+  };
 
   // Sidebar is driven by the Super Admin Feature Control registry (/features/my).
   const [featureModules, setFeatureModules] = useState(null);
@@ -262,6 +269,7 @@ export default function Layout({ children }) {
                       label: m.label_custom ? label : 'My Website',
                       icon: resolveFeatureIcon(m.icon),
                       perm: m.permission || null,
+                      code: m.permission_code || null,
                       tour: 'nav-website',
                       group,
                       status: siteStatus,
@@ -276,6 +284,7 @@ export default function Layout({ children }) {
                     label,
                     icon: resolveFeatureIcon(m.icon),
                     perm: m.permission || null,
+                    code: m.permission_code || null,
                     tour: `nav-${m.module_key}`,
                     group,
                   },
@@ -291,11 +300,12 @@ export default function Layout({ children }) {
             label: 'Staff & Roles',
             icon: UserCog,
             perm: 'manage_staff',
+            code: 'staff.read',
             tour: 'nav-staff',
             group: 'Administration',
           },
         ]
-  ).filter((item) => isOwner || !item.perm || canSee(item.perm));
+  ).filter(canSee);
 
   // Website module is both a Campus sidebar item and the 1-click top action pill.
   const websiteItem = schoolNav.find((item) => item.key === 'website');
