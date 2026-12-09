@@ -278,6 +278,16 @@ def _service_out(item: ClientService) -> dict:
     }
 
 
+def _expiry_info(sub: Optional[ClientSubscription]) -> dict:
+    """Lifecycle position of one subscription; never raises on a read path."""
+    try:
+        from app.core.subscriptions import expiry_state
+
+        return expiry_state(sub)
+    except Exception:  # noqa: BLE001 - payload must render even if the engine is unavailable
+        return {"state": "", "grace_ends_on": "", "days_left": None}
+
+
 def _subscription_out(db: Session, school: School, sub: Optional[ClientSubscription]) -> dict:
     if not sub:
         return {
@@ -299,6 +309,9 @@ def _subscription_out(db: Session, school: School, sub: Optional[ClientSubscript
             "notes": "",
             "currency": "INR",
             "days_to_renew": None,
+            "expiry_state": "",
+            "grace_ends_on": "",
+            "days_to_expiry": None,
             "monthly_value": 0.0,
         }
     price_minor = int(sub.price_minor or 0)
@@ -314,6 +327,7 @@ def _subscription_out(db: Session, school: School, sub: Optional[ClientSubscript
         if P.has_limits(getattr(sub, "limits_json", None))
         else plan_limits
     )
+    expiry = _expiry_info(sub)
     return {
         "configured": True,
         "id": sub.id,
@@ -337,6 +351,9 @@ def _subscription_out(db: Session, school: School, sub: Optional[ClientSubscript
         "notes": sub.notes or "",
         "currency": sub.currency or "INR",
         "days_to_renew": B.days_until(sub.renews_on),
+        "expiry_state": expiry.get("state", ""),
+        "grace_ends_on": expiry.get("grace_ends_on", ""),
+        "days_to_expiry": expiry.get("days_left"),
         "monthly_value": B.to_major(B.monthly_value_minor(price_minor, sub.billing_cycle)),
         "limits": limits,
         "overrides": P.parse_limits(sub.limits_json) if P.has_limits(getattr(sub, "limits_json", None)) else {},
@@ -2311,6 +2328,16 @@ def my_orders(
     """
     from app.core import orders as O
 
+    # Reading the ledger is the moment a client notices a lapse, so settle the
+    # lifecycle first: one tenant, idempotent, and the response then tells the
+    # truth about the plan they are actually on.
+    try:
+        from app.core.subscriptions import ensure_current
+
+        ensure_current(db, school.id)
+    except Exception:  # noqa: BLE001 - history must still render
+        db.rollback()
+
     rows = O.client_orders(db, school.id, limit=limit)
     items = [O.order_out(row) for row in rows]
     sub = _subscription(db, school.id)
@@ -2326,6 +2353,22 @@ def my_orders(
         },
         "subscription": _subscription_out(db, school, sub),
     }
+
+
+@router.post("/admin/billing/expire-sweep")
+def admin_expire_sweep(
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_billing")),
+):
+    """Force the plan-expiry pass now instead of waiting for the scheduler.
+
+    Used by the Billing desk after a renewal batch (or to repair an environment
+    where the worker was not running). Safe to run repeatedly — the engine skips
+    anything already downgraded.
+    """
+    from app.core.jobs import run_plan_expiry
+
+    return run_plan_expiry(force=True)
 
 
 @router.get("/admin/billing/orders")

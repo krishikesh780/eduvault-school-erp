@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 log = logging.getLogger(__name__)
 
-SOURCES = ("signup", "payment", "admin", "backfill")
+SOURCES = ("signup", "payment", "admin", "backfill", "expiry")
 
 
 def _plan_field(plan: Any, name: str, default: Any = "") -> Any:

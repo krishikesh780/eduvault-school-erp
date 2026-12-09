@@ -1457,6 +1457,11 @@ export default function AdminBillingPage() {
                           <div>
                             <div className="font-semibold text-slate-700">{row.subscription.plan_name || 'Custom'}</div>
                             <div className="text-[10px] text-slate-400">{row.subscription.billing_cycle_label}</div>
+                            {row.subscription.expiry_state === 'grace' ? (
+                              <div className="mt-0.5 inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-700">
+                                Grace
+                              </div>
+                            ) : null}
                           </div>
                         ) : (
                           <span className="text-slate-400">No plan</span>
@@ -1471,6 +1476,11 @@ export default function AdminBillingPage() {
                               : `in ${row.subscription.days_to_renew}d`}
                           </div>
                         )}
+                        {row.subscription?.expiry_state === 'grace' && row.subscription?.grace_ends_on ? (
+                          <div className="text-[10px] font-semibold text-amber-600">
+                            auto-Free {shortDate(row.subscription.grace_ends_on)}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="px-4 py-3 text-right font-semibold text-[#1D2B4F]">{money(row.monthly_total)}</td>
                       <td className={`px-4 py-3 text-right font-semibold ${row.outstanding > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
