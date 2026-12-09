@@ -268,7 +268,7 @@ export default function MyOrdersPage() {
                   <span className="font-bold text-slate-900">{money(order.price, order.currency)}</span>
                   {Number(order.credit_minor) > 0 ? (
                     <div className="text-[10px] font-semibold text-emerald-700">
-                      {money(order.credit / 1, order.currency)} credit applied
+                      {money(order.credit, order.currency)} credit applied
                     </div>
                   ) : null}
                 </div>
