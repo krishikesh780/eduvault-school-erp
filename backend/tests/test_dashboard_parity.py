@@ -75,30 +75,46 @@ def _force_staff(school_email: str, role_id: int, email: str) -> None:
     try:
         school = db.query(School).filter(School.email == school_email).first()
         assert school is not None, f"demo tenant {school_email} missing"
-        row = SchoolStaffMember(
-            school_id=school.id,
-            name="Parity Viewer",
-            email=email,
-            password_hash=hash_password("parity123"),
-            role_label="viewer",
-            role_id=role_id,
-            permissions_json="{}",
-            permission_codes_json="[]",
-            is_active=True,
-        )
-        db.add(row)
+        # The suite reuses one temp DB across runs, so this seat may already be
+        # there: rebind it instead of inserting a duplicate email.
+        row = db.query(SchoolStaffMember).filter(SchoolStaffMember.email == email).first()
+        if row is None:
+            row = SchoolStaffMember(
+                school_id=school.id,
+                name="Parity Viewer",
+                email=email,
+                password_hash=hash_password("parity123"),
+                role_label="viewer",
+                role_id=role_id,
+                permissions_json="{}",
+                permission_codes_json="[]",
+                is_active=True,
+            )
+            db.add(row)
+        else:
+            row.school_id = school.id
+            row.role_id = role_id
+            row.is_active = True
+            row.permissions_json = "{}"
+            row.permission_codes_json = "[]"
         db.flush()
-        user = AuthUser(
-            firebase_uid=safe_legacy_uid(db, "staff", row.id),
-            email=email,
-            school_id=school.id,
-            staff_member_id=row.id,
-            is_active=True,
-        )
-        db.add(user)
+        user = db.query(AuthUser).filter(AuthUser.email == email).first()
+        if user is None:
+            user = AuthUser(
+                firebase_uid=safe_legacy_uid(db, "staff", row.id),
+                email=email,
+                school_id=school.id,
+                staff_member_id=row.id,
+                is_active=True,
+            )
+            db.add(user)
+        else:
+            user.school_id = school.id
+            user.staff_member_id = row.id
+            user.is_active = True
         db.flush()
         role = db.query(Role).filter_by(id=role_id).first()
-        if role is not None:
+        if role is not None and not db.query(UserRole).filter_by(user_id=user.id, role_id=role.id).first():
             db.add(UserRole(user_id=user.id, role_id=role.id))
         db.commit()
     finally:
