@@ -763,8 +763,29 @@ def run_once() -> Dict[str, Any]:
             "fee_schedules": run_due_fee_schedules(),
             "lead_steps": run_due_lead_steps(),
             "campaigns": run_due_campaigns(),
+            "plan_expiry": run_plan_expiry(),
             "at": _now().isoformat(),
         }
+
+
+def run_plan_expiry(force: bool = False) -> Dict[str, Any]:
+    """Expire lapsed paid plans and move them to the free tier.
+
+    Isolated from the other jobs: a schema hiccup in the ledger must never stop
+    fee reminders or lead drips from running.
+    """
+    from app.core.subscriptions import sweep_expired
+    from app.db.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        return sweep_expired(db, force=force)
+    except Exception as exc:  # noqa: BLE001 - a scheduler tick must not die
+        db.rollback()
+        log.warning("plan expiry sweep failed: %s", exc)
+        return {"error": str(exc)[:200], "downgraded": 0}
+    finally:
+        db.close()
 
 
 def _loop_forever() -> None:

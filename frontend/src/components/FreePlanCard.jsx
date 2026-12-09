@@ -21,6 +21,7 @@ export default function FreePlanCard() {
   const schoolId = school?.id;
   const planCode = (school?.plan_code || '').toLowerCase();
   const [ent, setEnt] = useState(null);
+  const [expired, setExpired] = useState(false);
   const [hidden, setHidden] = useState(true);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
 
@@ -31,6 +32,15 @@ export default function FreePlanCard() {
     apiFetch('/billing/me/entitlements')
       .then((res) => {
         if (alive) setEnt(res || null);
+      })
+      .catch(() => {});
+    // A plan that reached its renewal date is downgraded by the server; the
+    // newest order carries `source: "expiry"`, which is how this card tells the
+    // client why they are on Free (rather than a fresh signup).
+    apiFetch('/billing/me/orders?limit=1')
+      .then((res) => {
+        const latest = (res?.orders || [])[0];
+        if (alive) setExpired((latest?.source || '') === 'expiry');
       })
       .catch(() => {});
     return () => {
@@ -59,12 +69,18 @@ export default function FreePlanCard() {
 
   return (
     <>
-      <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 px-4 py-3">
+      <div className={`rounded-2xl border px-4 py-3 ${expired ? 'border-amber-200 bg-amber-50/70' : 'border-emerald-200 bg-emerald-50/60'}`}>
         <div className="flex flex-wrap items-center gap-3">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white">
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white ${expired ? 'bg-amber-600' : 'bg-emerald-600'}`}>
             <Check className="w-3 h-3" />
-            Free plan active
+            {expired ? 'Moved to Free' : 'Free plan active'}
           </span>
+          {expired ? (
+            <p className="text-xs font-semibold text-amber-900">
+              Your paid plan reached its renewal date and was not renewed, so the account is now on Free. Your website,
+              pages and data are all still here.
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-emerald-900">
             {perks.map((perk) => (
               <span key={perk} className="inline-flex items-center gap-1">

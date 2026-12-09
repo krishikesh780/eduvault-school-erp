@@ -27,6 +27,7 @@ const SOURCE_LABELS = {
   payment: 'Online payment',
   admin: 'Platform team',
   backfill: 'Earlier plan',
+  expiry: 'Plan expired',
 };
 
 function money(amount, currency = 'INR') {
@@ -122,6 +123,26 @@ export default function MyOrdersPage() {
           </button>
         </div>
       </div>
+
+      {sub.expiry_state === 'grace' ? (
+        <div className="flex flex-wrap items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4">
+          <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-amber-900">Payment overdue — full access until {dateText(sub.grace_ends_on)}</div>
+            <p className="mt-0.5 text-[11px] text-amber-800">
+              Nothing is switched off yet. Renew before the grace window ends, or the account will move to the Free plan
+              automatically — your website, students and data stay safe.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setUpgradeOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+          >
+            <ArrowUpRight className="h-3.5 w-3.5" /> Renew now
+          </button>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {stats.map((stat) => (

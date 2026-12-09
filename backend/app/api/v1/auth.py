@@ -193,6 +193,15 @@ def _plan_hint(db, school_id) -> dict:
         if not has_sub:
             _plans.ensure_entry_plan(db, school_id)
 
+        # A lapse must be visible on the very first request after it happens, not
+        # only when the scheduler next ticks. Cheap for one tenant, idempotent.
+        try:
+            from app.core.subscriptions import ensure_current
+
+            ensure_current(db, school_id)
+        except Exception:  # noqa: BLE001 - never break login on lifecycle sync
+            db.rollback()
+
         limits, meta = _plans.resolve_limits(db, school_id)
         if not meta.get("assigned"):
             return {"plan_code": "", "plan_name": "", "plan_assigned": False}
