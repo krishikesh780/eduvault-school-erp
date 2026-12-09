@@ -150,6 +150,7 @@ def _seed_erp_extras(db, hash_password):
             affiliation_no="KA-IB-4092",
             school_code="BLR-704",
             role="school",
+            is_demo=True,
         )
         db.add(school_c)
         db.flush()
@@ -298,6 +299,23 @@ def _seed_erp_extras(db, hash_password):
 logger = logging.getLogger("eduvault.db")
 
 
+def _mark_demo_schools() -> None:
+    """Flag the shipped demo tenants so the permanent-delete guard finds them.
+
+    Runs on every boot (SQLite and Postgres): an existing database predates the
+    `is_demo` column, and the column's default alone would leave the demo logins
+    deletable. Idempotent — the UPDATE matches nothing once flagged.
+    """
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql(
+                "UPDATE schools SET is_demo = TRUE WHERE email IN "
+                "('dpia@eduvault.in', 'xaviers@eduvault.in', 'greenwood@eduvault.in')"
+            )
+    except Exception as exc:  # noqa: BLE001 - never block boot on a cosmetic flag
+        logger.warning("Could not mark demo schools: %s", exc)
+
+
 def _ensure_column(table: str, column: str, ddl: str) -> None:
     """Additive, dialect-safe column add — local SQLite only.
 
@@ -391,6 +409,8 @@ def init_db():
     _ensure_column("schools", "status", "VARCHAR(20) DEFAULT 'active'")
     _ensure_column("schools", "review_note", "TEXT DEFAULT ''")
     _ensure_column("schools", "approved_at", "TIMESTAMP WITH TIME ZONE")
+    # Demo tenants ship with the product; the permanent-delete guard reads this.
+    _ensure_column("schools", "is_demo", "BOOLEAN DEFAULT FALSE")
     try:
         with engine.begin() as conn:
             conn.exec_driver_sql("UPDATE schools SET status = 'active' WHERE status IS NULL")
@@ -622,6 +642,8 @@ def init_db():
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not backfill client orders: %s", exc)
             db.rollback()
+        # Permanent-delete guard: the shipped demo logins are never deletable.
+        _mark_demo_schools()
         # Business-vertical catalog is product config, not demo data: a new
         # industry must exist in production even with RUN_DB_SEED=0.
         try:
@@ -685,6 +707,7 @@ def init_db():
             affiliation_no="2730842",
             school_code="25419",
             role="school",
+            is_demo=True,
         )
         school_b = School(
             school_name="St. Xavier's Global School",
@@ -697,6 +720,7 @@ def init_db():
             affiliation_no="UP-14209",
             school_code="88214",
             role="school",
+            is_demo=True,
         )
         super_admin = School(
             school_name="EduVault Central Super Admin",
