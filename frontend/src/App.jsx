@@ -33,6 +33,7 @@ import AdminClientSiteEditorPage from './pages/AdminClientSiteEditorPage';
 import ClientSiteEditorPage from './pages/ClientSiteEditorPage';
 import ClientThemesPage from './pages/ClientThemesPage';
 import StaffPage from './pages/StaffPage';
+import MyOrdersPage from './pages/MyOrdersPage';
 import FeatureModulePage from './pages/FeatureModulePage';
 import PublicSchoolWebsitePage from './pages/PublicSchoolWebsitePage';
 import PublicPharmacyCatalogPage from './pages/PublicPharmacyCatalogPage';
@@ -173,6 +174,7 @@ export default function App() {
           <Route path="/inquiries" element={<Protected><FeatureGuard moduleKey="inquiries"><InquiriesPage /></FeatureGuard></Protected>} />
           <Route path="/attendance" element={<Protected><FeatureGuard moduleKey="attendance"><AttendancePage /></FeatureGuard></Protected>} />
           <Route path="/staff" element={<Protected><StaffPage /></Protected>} />
+          <Route path="/my-orders" element={<Protected><MyOrdersPage /></Protected>} />
           <Route path="/fees" element={<Protected><FeatureGuard moduleKey="fees"><FeesPage /></FeatureGuard></Protected>} />
           <Route path="/automation" element={<Protected><FeatureGuard moduleKey="automation"><AutomationPage /></FeatureGuard></Protected>} />
           <Route path="/website-setup" element={<Protected><FeatureGuard moduleKey="website"><AiWebsiteBuilderPage defaultTab="manage" /></FeatureGuard></Protected>} />

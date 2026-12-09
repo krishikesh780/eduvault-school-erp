@@ -599,6 +599,15 @@ def init_db():
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not seed billing plans: %s", exc)
             db.rollback()
+        # "My Orders" history: tenants that subscribed before the ledger existed
+        # get one backfilled row, so no client is shown an empty purchase list.
+        try:
+            from app.core.orders import backfill_client_orders
+
+            backfill_client_orders(db)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Could not backfill client orders: %s", exc)
+            db.rollback()
         # Business-vertical catalog is product config, not demo data: a new
         # industry must exist in production even with RUN_DB_SEED=0.
         try:

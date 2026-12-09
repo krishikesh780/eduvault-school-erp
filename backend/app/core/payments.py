@@ -164,6 +164,25 @@ def activate_paid_plan(
     sub.limits_json = "{}"
     db.commit()
 
+    # The client's order receipt. Keyed by the gateway payment id, so a retried
+    # webhook updates nothing and duplicates nothing.
+    try:
+        from app.core.orders import record_plan_order
+
+        record_plan_order(
+            db,
+            int(school_id),
+            plan=plan,
+            status="active",
+            source="payment",
+            reference=provider_ref or None,
+            started_on=today.isoformat(),
+            renews_on=renews.isoformat(),
+        )
+    except Exception:  # noqa: BLE001 - a paid upgrade must not fail on history
+        db.rollback()
+        log.debug("payment order write skipped")
+
     P.apply_plan_entitlements(db, int(school_id), revoke=True)
     try:
         from app.core.audit import write_audit

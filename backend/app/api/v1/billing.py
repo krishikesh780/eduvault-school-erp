@@ -17,7 +17,12 @@ from typing import Any, Dict, List, Optional
 from app.core import billing as B
 from app.core import plans as P
 from app.core.audit import write_audit
-from app.core.auth import get_current_actor, get_school_actor, require_admin_perm
+from app.core.auth import (
+    get_current_actor,
+    get_school_actor,
+    require_admin_perm,
+    require_school_codes_school,
+)
 from app.core.catalog import catalog_rows
 from app.core.mailer import is_configured as mailer_configured
 from app.core.mailer import send_email
@@ -299,6 +304,7 @@ def _subscription_out(db: Session, school: School, sub: Optional[ClientSubscript
     price_minor = int(sub.price_minor or 0)
     base_limits = P.default_limits_for_code((sub.plan_name or "").lower())
     plan_limits = base_limits
+    plan_row = None
     if sub.plan_id:
         plan_row = db.query(BillingPlan).filter(BillingPlan.id == sub.plan_id).first()
         if plan_row is not None:
@@ -313,6 +319,9 @@ def _subscription_out(db: Session, school: School, sub: Optional[ClientSubscript
         "id": sub.id,
         "school_id": school.id,
         "plan_id": sub.plan_id,
+        "plan_code": (
+            (plan_row.code if sub.plan_id and plan_row is not None else (sub.plan_name or "")).strip().lower()
+        ),
         "plan_name": sub.plan_name or "",
         "status": (sub.status or "active").lower(),
         "billing_cycle": B.normalize_cycle(sub.billing_cycle),
@@ -1351,6 +1360,12 @@ def save_subscription(
         sub = ClientSubscription(school_id=school.id, plan_name="")
         db.add(sub)
 
+    # Snapshot what the client had before this save. An order is only written when
+    # the plan itself changes — a price tweak or an unassign is not a purchase.
+    previous_plan_id = sub.plan_id
+    previous_plan_name = (sub.plan_name or "").strip()
+    granted_plan = None
+
     if body.plan_id is not None:
         plan = db.query(BillingPlan).filter(BillingPlan.id == body.plan_id).first()
         if not plan:
@@ -1362,6 +1377,7 @@ def save_subscription(
         if body.billing_cycle is None and not sub.billing_cycle:
             sub.billing_cycle = plan.billing_cycle
         sub.currency = plan.currency or "INR"
+        granted_plan = plan
     elif "plan_id" in getattr(body, "model_fields_set", set()):
         # Explicit null = unassign (client falls back to "no entitlements").
         sub.plan_id = None
@@ -1421,6 +1437,27 @@ def save_subscription(
 
     db.commit()
     db.refresh(sub)
+    # Append to the client's order history when the plan actually changed.
+    plan_changed = bool(granted_plan) and (
+        previous_plan_id != sub.plan_id or previous_plan_name != (sub.plan_name or "").strip()
+    )
+    if plan_changed:
+        try:
+            from app.core.orders import record_plan_order
+
+            record_plan_order(
+                db,
+                school.id,
+                plan=granted_plan,
+                status=sub.status or "active",
+                source="admin",
+                started_on=sub.started_on or "",
+                renews_on=sub.renews_on or "",
+                price_minor=int(sub.price_minor or 0),
+                cycle=sub.billing_cycle,
+            )
+        except Exception:  # noqa: BLE001 - the assignment itself already committed
+            db.rollback()
     # Assigning a plan is what turns its modules on in the client sidebar — and a
     # downgrade turns the ones the new tier does not include back off.
     applied = P.apply_plan_entitlements(db, school.id, revoke=True)
@@ -2257,3 +2294,106 @@ def my_billing(
         "invoices": [B.document_out(doc) for doc in docs],
         "settings": B.billing_settings(db),
     }
+
+
+# ── My Orders: the plans this tenant actually received ─────────────────────
+@router.get("/billing/me/orders")
+def my_orders(
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    school: School = Depends(require_school_codes_school("billing.read")),
+):
+    """Tenant-scoped purchase history. Reads only its own `school_id`.
+
+    The guard is a permission code, so a staff seat without `billing.read` gets
+    403 while the account owner always sees the list. Pending upgrade requests
+    are leads, not orders, and are deliberately absent.
+    """
+    from app.core import orders as O
+
+    rows = O.client_orders(db, school.id, limit=limit)
+    items = [O.order_out(row) for row in rows]
+    sub = _subscription(db, school.id)
+    total_paid = sum(int(row.price_minor or 0) for row in rows if (row.source or "") == "payment")
+    return {
+        "orders": items,
+        "summary": {
+            "count": len(items),
+            "paid_count": sum(1 for row in rows if (row.source or "") == "payment"),
+            "total_paid_minor": total_paid,
+            "total_paid": round(total_paid / 100, 2),
+            "currency": items[0]["currency"] if items else ((sub.currency if sub else "") or "INR"),
+        },
+        "subscription": _subscription_out(db, school, sub),
+    }
+
+
+@router.get("/admin/billing/orders")
+def admin_orders(
+    q: str = "",
+    school_id: Optional[int] = None,
+    status: str = "",
+    source: str = "",
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_billing")),
+):
+    """Every tenant's order ledger, for the Billing desk's Orders tab."""
+    from app.core import orders as O
+    from app.models.models import ClientOrder
+
+    query = db.query(ClientOrder)
+    if school_id:
+        query = query.filter(ClientOrder.school_id == int(school_id))
+    if (status or "").strip():
+        query = query.filter(ClientOrder.status == status.strip().lower())
+    if (source or "").strip():
+        query = query.filter(ClientOrder.source == source.strip().lower())
+    term = (q or "").strip()
+    if term:
+        like = f"%{term}%"
+        school_ids = [
+            row.id
+            for row in db.query(School.id)
+            .filter(
+                or_(
+                    School.school_name.ilike(like),
+                    School.email.ilike(like),
+                    School.phone.ilike(like),
+                )
+            )
+            .limit(200)
+            .all()
+        ]
+        query = query.filter(
+            or_(
+                ClientOrder.plan_name.ilike(like),
+                ClientOrder.plan_code.ilike(like),
+                ClientOrder.reference.ilike(like),
+                ClientOrder.school_id.in_(school_ids) if school_ids else False,
+            )
+        )
+
+    total = query.count()
+    rows = (
+        query.order_by(ClientOrder.created_at.desc(), ClientOrder.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    schools = {
+        row.id: row
+        for row in db.query(School)
+        .filter(School.id.in_([r.school_id for r in rows] or [0]))
+        .all()
+    }
+    items = []
+    for row in rows:
+        item = O.order_out(row)
+        school = schools.get(row.school_id)
+        item["client_name"] = (getattr(school, "school_name", "") or "")[:180]
+        item["client_email"] = (getattr(school, "email", "") or "")[:180]
+        items.append(item)
+    return {"items": items, "total": int(total), "limit": limit, "offset": offset}
+
