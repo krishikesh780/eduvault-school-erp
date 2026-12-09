@@ -37,33 +37,22 @@ export default function PricingSection({ copy = {}, plans = [], onFree, onChoose
           {plans.map((plan) => {
             const featured = Boolean(plan.is_featured);
             const isFreePlan = plan.code === 'free';
-            const norm = (line) =>
-              String(line || '')
-                .toLowerCase()
-                .replace(/[^a-z0-9]+/g, ' ')
-                .trim();
-            const excluded = Array.isArray(plan.not_included) ? plan.not_included : [];
-            const excludedKeys = new Set(excluded.map(norm));
-            // Manual bullets are optional marketing highlights; the checklist the
-            // backend actually enforces is `enforced_lines` (from the same limits
-            // that return 402). Never print a highlight twice or a line that is
-            // also listed as not included.
-            const highlights = [];
-            const highlightKeys = new Set();
-            for (const line of Array.isArray(plan.features) ? plan.features : []) {
-              const key = norm(line);
-              if (!key || highlightKeys.has(key) || excludedKeys.has(key)) continue;
-              highlightKeys.add(key);
-              highlights.push(line);
-            }
-            const enforced = (Array.isArray(plan.enforced_lines) ? plan.enforced_lines : []).filter(
-              (line) => {
-                const key = norm(line);
-                if (!key || highlightKeys.has(key) || excludedKeys.has(key)) return false;
-                highlightKeys.add(key);
-                return true;
-              },
-            );
+            // One list, one exclusion list: the backend already merged the admin
+            // bullets with the enforced limits and dropped every duplicate, so
+            // the card renders what it is told instead of re-deriving (and
+            // re-printing) the same quota twice.
+            const included = Array.isArray(plan.included_lines)
+              ? plan.included_lines
+              : Array.isArray(plan.enforced_lines)
+                ? plan.enforced_lines
+                : Array.isArray(plan.features)
+                  ? plan.features
+                  : [];
+            const excluded = Array.isArray(plan.excluded_lines)
+              ? plan.excluded_lines
+              : Array.isArray(plan.not_included)
+                ? plan.not_included
+                : [];
             const price = priceLabel(plan);
             return (
               <div
@@ -108,21 +97,12 @@ export default function PricingSection({ copy = {}, plans = [], onFree, onChoose
                 <div className="mt-3 h-px bg-slate-100" />
 
                 <ul className="mt-3 flex-1 space-y-2">
-                  {highlights.map((line) => (
+                  {included.map((line) => (
                     <li
                       key={`in-${plan.id}-${line}`}
                       className="flex items-start gap-2 text-[11.5px] font-medium leading-snug text-slate-700"
                     >
                       <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                      {line}
-                    </li>
-                  ))}
-                  {enforced.map((line) => (
-                    <li
-                      key={`en-${plan.id}-${line}`}
-                      className="flex items-start gap-2 text-[11.5px] leading-snug text-slate-500"
-                    >
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
                       {line}
                     </li>
                   ))}

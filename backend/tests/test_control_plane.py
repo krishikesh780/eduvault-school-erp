@@ -96,6 +96,31 @@ def test_plan_catalog_comes_from_seed_file():
     assert set(P.DEFAULT_PLAN_LIMITS) == codes
 
 
+def test_plan_card_is_a_summary_not_a_spec_sheet():
+    """The card must not print a limit twice, nor contradict itself."""
+    from app.core import plans as P
+
+    for plan in P.DEFAULT_PLANS:
+        card = P.plan_card(plan["limits"], plan["features"], plan["not_included"])
+        code = plan["code"]
+        assert 4 <= len(card["included"]) <= P.PLAN_CARD_MAX_LINES, code
+        assert len(card["excluded"]) <= P.PLAN_CARD_MAX_EXCLUDED, code
+        norm = [line.lower() for line in card["included"]]
+        assert len(set(norm)) == len(norm), f"{code}: duplicate bullet"
+        assert not set(norm) & {line.lower() for line in card["excluded"]}, code
+        assert not card["warnings"], f"{code}: {card['warnings']}"
+
+
+def test_free_tier_does_not_sell_the_design_editor():
+    from app.core import plans as P
+
+    free = next(p for p in P.DEFAULT_PLANS if p["code"] == "free")
+    assert free["limits"]["theme_editor"] is False
+    card = P.plan_card(free["limits"], free["features"], free["not_included"])
+    assert not any("theme edit" in line.lower() for line in card["included"])
+    assert any("editor" in line.lower() for line in card["excluded"])
+
+
 def test_no_hardcoded_vertical_lists_in_ui():
     """Categories must come from the catalog API, not a page-level constant."""
     import pathlib

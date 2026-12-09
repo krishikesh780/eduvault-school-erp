@@ -399,7 +399,7 @@ def plan_out(plan: BillingPlan, db=None, category: str = "") -> Dict[str, Any]:
             .scalar()
             or 0
         )
-    enforced_lines = P.public_limits_lines(limits)
+    card = P.plan_card(limits, features, not_included)
     return {
         "id": plan.id,
         "code": plan.code,
@@ -414,10 +414,12 @@ def plan_out(plan: BillingPlan, db=None, category: str = "") -> Dict[str, Any]:
         "not_included": [str(f).strip() for f in not_included if str(f).strip()],
         "limits": limits,
         # The card checklist comes from the limits the backend enforces, never
-        # from hand-written copy alone.
-        "enforced_lines": enforced_lines,
-        "limit_lines": enforced_lines,
-        "warnings": P.plan_copy_warnings(limits, features, not_included),
+        # from hand-written copy alone. `included` already folds in the manual
+        # bullets, so no line is printed twice (features + quota + flag).
+        "included_lines": card["included"],
+        "excluded_lines": card["excluded"],
+        "enforced_lines": card["included"],
+        "warnings": card["warnings"],
         "subscribers": subscribers,
         **P.plan_modules_out(plan),
         "resolved_modules": list(resolved or []),

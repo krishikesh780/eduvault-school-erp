@@ -13,6 +13,7 @@ import {
   FileText,
   Loader2,
   Mail,
+  Minus,
   Pencil,
   Plug,
   Plus,
@@ -1834,36 +1835,6 @@ export default function AdminBillingPage() {
                   </div>
                 )}
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  {(catalog?.quotas || [])
-                    .filter(
-                      (row) =>
-                        !(row.key === 'theme_edits_per_month' && !plan.limits?.theme_editor) &&
-                        !(ZERO_MEANS_NONE.has(row.key) && Number(plan.limits?.[row.key] || 0) === 0),
-                    )
-                    .map((row) => (
-                      <span
-                        key={row.key}
-                        className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600"
-                        title={row.hint}
-                      >
-                        {quotaLine(row, plan.limits?.[row.key])}
-                      </span>
-                    ))}
-                </div>
-                <ul className="mt-3 flex-1 space-y-1.5">
-                  {(plan.enforced_lines?.length ? plan.enforced_lines : plan.features || []).map((feature) => (
-                    <li key={feature} className="flex items-start gap-1.5 text-[11px] text-slate-600">
-                      <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-500" />
-                      {feature}
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-3 flex flex-wrap gap-1.5 border-t border-orange-50 pt-3">
-                  {(catalog?.features || []).filter((row) => plan.limits?.[row.key]).map((row) => (
-                    <span key={row.key} className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                      {row.label}
-                    </span>
-                  ))}
                   {(() => {
                     const explicit = (plan.modules || []).length > 0 || Object.keys(plan.modules_by_category || {}).length > 0;
                     const count = explicit
@@ -1878,17 +1849,25 @@ export default function AdminBillingPage() {
                       </span>
                     );
                   })()}
-                  {(() => {
-                    const caps = catalog?.module_limits || {};
-                    const picked = new Set([...(plan.modules || []), ...Object.values(plan.modules_by_category || {}).flat()]);
-                    const shown = [...picked].flatMap((key) => (caps[key] || []).map((cap) => ({ cap, value: Number(plan.limits?.[cap.key] || 0) })));
-                    return shown.map(({ cap, value }) => (
-                      <span key={cap.key} className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700" title={cap.hint}>
-                        {value === 0 ? 'Unlimited' : value} {cap.label.toLowerCase()}
-                      </span>
-                    ));
-                  })()}
                 </div>
+                {/* One included list and one excluded list. The quota chips that
+                    used to sit here repeated the same lines as `included_lines`. */}
+                <ul className="mt-3 flex-1 space-y-1.5">
+                  {(plan.included_lines?.length ? plan.included_lines : plan.enforced_lines?.length ? plan.enforced_lines : plan.features || []).map(
+                    (line) => (
+                      <li key={line} className="flex items-start gap-1.5 text-[11px] text-slate-600">
+                        <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-500" />
+                        {line}
+                      </li>
+                    ),
+                  )}
+                  {(plan.excluded_lines || []).map((line) => (
+                    <li key={`out-${line}`} className="flex items-start gap-1.5 text-[11px] text-slate-400">
+                      <Minus className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
+                      <span className="line-through decoration-amber-300">{line}</span>
+                    </li>
+                  ))}
+                </ul>
                 <div className="mt-4 flex flex-wrap items-center gap-2">
                   <button
                     type="button"

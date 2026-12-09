@@ -33,6 +33,7 @@ BULLET_RULES: Tuple[Tuple[str, str, str], ...] = (
     ("website themes", "quota", "themes_available"),
     ("themes", "quota", "themes_available"),
     ("ai build", "quota", "ai_generations_per_month"),
+    ("ai website", "quota", "ai_generations_per_month"),
     ("ai page", "quota", "ai_generations_per_month"),
     ("staff seats", "quota", "staff_seats"),
     ("seats", "quota", "staff_seats"),
@@ -44,6 +45,7 @@ BULLET_RULES: Tuple[Tuple[str, str, str], ...] = (
     ("enquiry form", "flag", "inquiry_dashboard"),
     ("inquiry form", "flag", "inquiry_dashboard"),
     ("email marketing", "flag", "email_automation"),
+    ("email alert", "flag", "email_send"),
     ("automation", "flag", "email_automation"),
     ("scheduler", "flag", "email_scheduler"),
     ("appointment", "flag", "appointment_booking"),
@@ -155,6 +157,15 @@ def main() -> int:
         if not features:
             errors.append(f"{code}: no marketing bullets")
         excluded = {bullet_key(f) for f in not_included}
+        if len(features) > 8:
+            errors.append(
+                f"{code}: {len(features)} bullets — a card must stay at 8 or fewer"
+            )
+        if len(features) < 4:
+            errors.append(f"{code}: {len(features)} bullets — a paid card needs at least 4")
+        norm_features = [bullet_key(f) for f in features]
+        if len(set(norm_features)) != len(norm_features):
+            errors.append(f"{code}: the same bullet is listed twice")
         for bullet in features:
             if bullet_key(bullet) in excluded:
                 errors.append(f"{code}: '{bullet}' is both included and not included")
@@ -181,6 +192,18 @@ def main() -> int:
                         errors.append(f"{code}: '{bullet}' says unlimited but {key} is {cap}")
                 break
 
+        # A crossed-out line must name a capability the plan really lacks.
+        for line in not_included:
+            low = line.lower()
+            for needle, kind, key in BULLET_RULES:
+                if needle not in low:
+                    continue
+                if kind == "flag" and limits.get(key):
+                    errors.append(f"{code}: '{line}' contradicts {key} being switched on")
+                elif kind == "quota" and key in zero_none and int(limits.get(key) or 0) > 0:
+                    errors.append(f"{code}: '{line}' contradicts {key} = {limits.get(key)}")
+                break
+
     entry = next((p for p in plans if str(p["code"]).strip().lower() == entry_code), None)
     if entry is None:
         errors.append(f"entry plan '{entry_code}' is missing from the seed file")
@@ -189,6 +212,11 @@ def main() -> int:
             errors.append(f"{entry_code}: the entry plan must be free")
         if not entry.get("is_public", True):
             errors.append(f"{entry_code}: the entry plan must be public")
+        if (entry.get("limits") or {}).get("theme_editor"):
+            errors.append(
+                f"{entry_code}: the free tier must not sell the design editor "
+                "(it is the upsell for Starter)"
+            )
         public = [
             p
             for p in plans
