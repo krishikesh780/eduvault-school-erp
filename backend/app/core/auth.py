@@ -366,7 +366,20 @@ def school_staff_access(db: Session, staff) -> dict:
     # Rows saved before the split have no `manage_notices` / `manage_inquiries`
     # key at all, so keep them working until they are re-saved (a re-save now
     # writes both keys explicitly, which stops this widening).
-    if "manage_notices" not in raw and "manage_inquiries" not in raw and legacy_saved.get("manage_website"):
+    #
+    # Only a row that predates the split can need this: it must be unbound (the
+    # role's codes are the truth for a bound row) and must actually carry saved
+    # flags. A modern staff row is written with `permissions_json="{}"`, and an
+    # empty dict is "nothing was saved", not "saved before the split" — widening
+    # it handed every website-reading role (e.g. viewer) enquiries access.
+    if (
+        not role_id
+        and not explicit
+        and raw
+        and "manage_notices" not in raw
+        and "manage_inquiries" not in raw
+        and legacy_saved.get("manage_website")
+    ):
         codes |= set(LEGACY_PERM_TO_CODES["manage_notices"])
         codes |= set(LEGACY_PERM_TO_CODES["manage_inquiries"])
     legacy = legacy_from_codes(codes)
