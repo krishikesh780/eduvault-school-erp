@@ -8,6 +8,7 @@ export const SITE_CATEGORIES = [
   { id: 'pharmacy', label: 'Pharmacy', hint: 'Stores, refills & delivery' },
   { id: 'pathology', label: 'Pathology', hint: 'Labs & home collection' },
   { id: 'tax', label: 'Tax & Accounting', hint: 'US tax · ITR · bookkeeping' },
+  { id: 'it_consultancy', label: 'IT & Consultancy', hint: 'Software · cloud · consulting' },
   { id: 'gym', label: 'Gym & Fitness', hint: 'Gyms · PT · studios' },
   { id: 'hospital', label: 'Hospital & Clinic', hint: 'Departments · doctors · appointments' },
   { id: 'local', label: 'Local & Professional', hint: 'Restaurants · salons · retail · travel' },

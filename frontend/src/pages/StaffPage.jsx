@@ -27,7 +27,7 @@ const ESSENTIAL_KEYS = ['website_editor', 'notice_publisher', 'enquiry_desk', 't
  * hardcoded per vertical, and codes are the only security contract.
  */
 export default function StaffPage() {
-  const { school, hasPermission } = useAuth();
+  const { hasPermission } = useAuth();
   const [rows, setRows] = useState([]);
   const [presets, setPresets] = useState({});
   const [roleDefs, setRoleDefs] = useState([]);
@@ -43,8 +43,7 @@ export default function StaffPage() {
   const [showFineTune, setShowFineTune] = useState(false);
   const [showMoreRoles, setShowMoreRoles] = useState(false);
 
-  const canWrite = hasPermission('staff.write') || Boolean(school?.permissions?.manage_staff);
-
+  const canWrite = hasPermission('staff.write');
   const load = useCallback(async () => {
     setLoading(true);
     try {

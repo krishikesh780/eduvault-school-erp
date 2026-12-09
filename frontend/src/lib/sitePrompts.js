@@ -59,6 +59,12 @@ const TEMPLATES = {
     '{brand}: tax planning on a fixed-fee model',
     'Audit and payroll support in {city}',
   ],
+  it_consultancy: [
+    '{brand}: software and cloud delivery for growing teams',
+    '{city} consultancy with fixed-scope discovery sprints',
+    '{brand}: web platforms, data pipelines and managed cloud',
+    'Fractional CTO and engineering support in {city}',
+  ],
   gym: [
     '{brand}: strength-first gym with certified coaches',
     'Small-group training studio in {city}',

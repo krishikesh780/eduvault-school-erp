@@ -90,6 +90,22 @@ const CATEGORY_LABELS = {
     stats_banner: 'Facilities Tour & ICU',
     enquiry_banner: 'Book Appointment / CTA Banner',
   },
+  it_consultancy: {
+    hero_campus: 'Hero / Office & Team',
+    classroom: 'Services, Stack & Case Studies',
+    admissions: 'Discovery Call Banner',
+    campus_life: 'Work, Clients & Results',
+    stats_banner: 'Firm Tour & Credentials',
+    enquiry_banner: 'Book a Discovery Call / CTA Banner',
+  },
+  local: {
+    hero_campus: 'Hero / Storefront or Team',
+    classroom: 'Services, Packages & Pricing',
+    admissions: 'Booking & Offer Banner',
+    campus_life: 'Work, Staff & Customer Photos',
+    stats_banner: 'Business Tour & Facilities',
+    enquiry_banner: 'Book or Enquire / CTA Banner',
+  },
 };
 
 const SCHOOL_DEFAULTS = {

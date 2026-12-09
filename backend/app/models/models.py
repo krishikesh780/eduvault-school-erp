@@ -373,7 +373,7 @@ class AdminPanel(Base):
     label = Column(String(80), nullable=False)
     path = Column(String(160), default="")
     icon = Column(String(60), default="LayoutGrid")
-    permission = Column(String(60), default="")  # legacy preset key, empty = everyone
+    permission = Column(String(60), default="")  # permission code, empty = everyone
     group = Column(String(60), default="Platform")
     sort_order = Column(Integer, default=100)
     is_active = Column(Boolean, default=True)

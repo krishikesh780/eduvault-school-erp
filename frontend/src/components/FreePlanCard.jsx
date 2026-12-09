@@ -45,10 +45,10 @@ export default function FreePlanCard() {
   const aiCap = Number(limits.ai_generations_per_month || 0);
   const aiLeft = Number(remaining.ai_builds ?? aiCap);
 
+  // Bullets come from the entitlements the backend enforces (`limit_lines`), so
+  // this card cannot drift from the plan row shown on the pricing page.
   const perks = [
-    '1 website theme',
-    limits.theme_editor ? 'Theme editor' : '',
-    (ent?.modules || []).includes('notices') ? 'Notice board' : '',
+    ...(Array.isArray(ent?.limit_lines) ? ent.limit_lines : ['1 website theme']),
     aiCap > 0 ? `${Math.max(0, aiLeft)} of ${aiCap} AI build${aiCap === 1 ? '' : 's'} left` : '',
   ].filter(Boolean);
 

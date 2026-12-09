@@ -142,6 +142,8 @@ const CATEGORY_ICON_SETS = {
   pathology: ['flask', 'activity', 'file-text', 'clock'],
   gym: ['dumbbell', 'heart', 'users', 'calendar'],
   hospital: ['stethoscope', 'heart', 'activity', 'shield'],
+  it_consultancy: ['cpu', 'database', 'cloud', 'shield'],
+  local: ['shopping-bag', 'clock', 'tag', 'handshake'],
   school: ['book-open', 'graduation-cap', 'award', 'users'],
   coaching: ['target', 'book-open', 'award', 'users'],
   university: ['graduation-cap', 'book-open', 'flask', 'globe'],

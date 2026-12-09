@@ -464,6 +464,101 @@ def public_limits_lines(limits: Dict[str, Any]) -> list:
     return lines
 
 
+# A marketing bullet is only safe when the limit behind it is really on. Each
+# needle maps to the flag (or quota) the wording promises; the first match wins.
+_BULLET_RULES: Tuple[Tuple[str, str, str], ...] = (
+    ("theme edit", "quota", "theme_edits_per_month"),
+    ("design edit", "quota", "theme_edits_per_month"),
+    ("ai build", "quota", "ai_generations_per_month"),
+    ("ai page", "quota", "ai_generations_per_month"),
+    ("seat", "quota", "staff_seats"),
+    ("staff", "quota", "staff_seats"),
+    ("user", "quota", "staff_seats"),
+    ("domain", "quota", "custom_domains"),
+    ("theme", "quota", "themes_available"),
+    ("design editor", "flag", "theme_editor"),
+    ("theme editor", "flag", "theme_editor"),
+    ("site editor", "flag", "site_editor"),
+    ("enquiry form", "flag", "inquiry_dashboard"),
+    ("inquiry form", "flag", "inquiry_dashboard"),
+    ("email marketing", "flag", "email_automation"),
+    ("automation", "flag", "email_automation"),
+    ("scheduler", "flag", "email_scheduler"),
+    ("appointment", "flag", "appointment_booking"),
+    ("ai studio", "flag", "ai_studio"),
+    ("api access", "flag", "api_access"),
+    ("white label", "flag", "white_label"),
+    ("theme performance", "flag", "theme_reports"),
+    ("team roles", "flag", "team_roles"),
+    ("plugin", "flag", "plugins"),
+    ("onboarding", "flag", "setup_support"),
+    ("setup support", "flag", "setup_support"),
+)
+
+# Longest phrase wins, so "theme performance" is never mistaken for "theme".
+_BULLET_RULES = tuple(sorted(_BULLET_RULES, key=lambda rule: len(rule[0]), reverse=True))
+
+
+def _bullet_key(text: Any) -> str:
+    low = str(text or "").strip().lower()
+    for prefix in ("no ", "not included: "):
+        if low.startswith(prefix):
+            low = low[len(prefix):]
+    return " ".join(low.split())
+
+
+def plan_copy_warnings(
+    limits: Any, features: Any = None, not_included: Any = None
+) -> list:
+    """Marketing bullets that contradict the limits this plan enforces.
+
+    Returning data (not raising) keeps the editor usable while the platform team
+    fixes copy; `scripts/check_plan_consistency.py` is what fails CI.
+    """
+    resolved = normalize_limits(limits or {})
+    excluded = {_bullet_key(item) for item in (not_included or []) if str(item).strip()}
+    warnings: list = []
+    for raw in features or []:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        low = text.lower()
+        if _bullet_key(text) in excluded:
+            warnings.append(f"“{text}” is also listed under Not included.")
+            continue
+        for needle, kind, key in _BULLET_RULES:
+            if needle not in low:
+                continue
+            if kind == "flag":
+                if not resolved.get(key):
+                    warnings.append(
+                        f"“{text}” needs “{FEATURE_FIELDS[key]['label']}” switched on."
+                    )
+            else:
+                cap = _as_int(resolved.get(key))
+                claims_unlimited = "unlimited" in low
+                if not claims_unlimited:
+                    # "every theme" / "all themes" promise the full catalogue, but
+                    # "every category theme" does not — only the word right before
+                    # the matched noun counts.
+                    at = low.find(needle)
+                    words = low[:at].split()
+                    claims_unlimited = bool(words) and words[-1] in ("every", "all")
+                if not claims_unlimited:
+                    break
+                if key in ZERO_MEANS_NONE:
+                    if cap < 50:
+                        warnings.append(
+                            f"“{text}” claims no cap but {QUOTA_FIELDS[key]['label'].lower()} is {cap}."
+                        )
+                elif cap != UNLIMITED:
+                    warnings.append(
+                        f"“{text}” claims unlimited but {QUOTA_FIELDS[key]['label'].lower()} is {cap}."
+                    )
+            break
+    return warnings
+
+
 def period_now(anchor: Optional[datetime] = None) -> str:
     return (anchor or datetime.now(timezone.utc)).strftime(PERIOD_FMT)
 
@@ -708,6 +803,7 @@ def entitlements_out(
         },
         "allowed_themes": allowed,
         "features": {k: bool(limits.get(k)) for k in FEATURE_KEYS},
+        "limit_lines": public_limits_lines(limits),
         "subscription": (
             {
                 "plan_name": sub.plan_name or plan_meta["name"],

@@ -137,10 +137,10 @@ def main() -> int:
         f"modules={sorted(modules)}",
     )
     check(
-        "4. free limits are applied (1 theme, 1 AI build, editor on)",
+        "4. free limits are applied (1 theme, 1 AI build, no design editor)",
         int(limits.get("themes_available") or 0) == 1
         and int(limits.get("ai_generations_per_month") or 0) == 1
-        and bool(limits.get("theme_editor")),
+        and not bool(limits.get("theme_editor")),
         f"themes={limits.get('themes_available')} ai={limits.get('ai_generations_per_month')} "
         f"editor={limits.get('theme_editor')}",
     )

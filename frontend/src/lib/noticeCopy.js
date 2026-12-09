@@ -44,6 +44,11 @@ export const SAMPLE_NOTICES = {
     { id: 's2', category: 'Compliance', title: 'GST return dates for this month', body: 'GSTR-1 and GSTR-3B dates are approaching. Share your books with us a week in advance.', is_pinned: false },
     { id: 's3', category: 'Service Update', title: 'Year-end audit slots filling up', body: 'We are taking a limited number of audit engagements this quarter.', is_pinned: false },
   ],
+  it_consultancy: [
+    { id: 's1', category: 'Service Update', title: 'New cloud and DevOps engagement slots open', body: 'We have opened two delivery slots for the coming quarter. Book a discovery call with the team.', is_pinned: true },
+    { id: 's2', category: 'Case Study', title: 'Platform migration case study published', body: 'A recent migration cut deployment time by 60%. Ask us for the full write-up.', is_pinned: false },
+    { id: 's3', category: 'Hiring', title: 'We are hiring senior engineers', body: 'Openings for backend and platform engineers. Share the role with anyone who fits.', is_pinned: false },
+  ],
   real_estate: [
     { id: 's1', category: 'Launch', title: 'New project launch this month', body: '2, 3 and 4 BHK configurations. Pre-launch pricing for early bookings.', is_pinned: true },
     { id: 's2', category: 'Site Visit', title: 'Site visits open daily', body: 'Book a guided site visit with our team. Payment plans available on request.', is_pinned: false },
@@ -120,6 +125,14 @@ const COPY = {
     search_placeholder: 'Search announcements…',
     empty: 'No announcements yet.',
     types: ['Deadline', 'Compliance', 'Service Update', 'Circular', 'Holiday', 'General'],
+  },
+  it_consultancy: {
+    board_label: 'Announcements',
+    heading: 'Firm Updates',
+    intro: 'Service updates, case studies, hiring notes and circulars — posted by the firm.',
+    search_placeholder: 'Search firm updates…',
+    empty: 'No firm updates yet.',
+    types: ['Service Update', 'Case Study', 'Hiring', 'Circular', 'Holiday', 'General'],
   },
   real_estate: {
     board_label: 'Announcements',

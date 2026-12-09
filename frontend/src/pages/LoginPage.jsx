@@ -83,9 +83,11 @@ export default function LoginPage() {
 
   function goToDashboard(account, { freshSignup = false } = {}) {
     if (account.role === 'super_admin') {
-      const p = account.permissions || {};
-      if (account.account_type !== 'team' || p.manage_saas_website) navigate('/admin/saas-website', { replace: true });
-      else if (p.manage_schools) navigate('/admin/clients', { replace: true });
+      const codes = account.permission_codes || [];
+      const can = (code) => codes.includes(code);
+      if (account.account_type !== 'team' || can('platform.websites.manage')) navigate('/admin/saas-website', { replace: true });
+      else if (can('platform.tenants.manage')) navigate('/admin/clients', { replace: true });
+      else if (can('platform.billing.manage')) navigate('/admin/billing', { replace: true });
       else navigate('/admin/settings', { replace: true });
       return;
     }

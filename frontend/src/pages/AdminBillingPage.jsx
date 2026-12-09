@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   ArrowLeftRight,
   BadgeIndianRupee,
   BellRing,
@@ -18,6 +19,7 @@ import {
   Printer,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Settings2,
@@ -89,6 +91,30 @@ const PAYMENT_METHODS = [
 ];
 
 const money = (value, override) => fmtMoney(value, override);
+
+// Plans where 0 means "none" rather than "unlimited" (mirrors plans.py).
+const ZERO_MEANS_NONE = new Set(['custom_domains']);
+
+/** One pricing-card line, worded exactly like `plans.limit_label()` on the API. */
+function quotaLine(row, value) {
+  const num = Number(value ?? 0);
+  let label = String(row?.label || row?.key || '').toLowerCase();
+  if (num === 1) {
+    [
+      ['themes', 'theme'],
+      ['builds', 'build'],
+      ['seats', 'seat'],
+      ['domains', 'domain'],
+      ['edits', 'edit'],
+    ].forEach(([plural, singular]) => {
+      label = label.replace(plural, singular);
+    });
+  }
+  if (ZERO_MEANS_NONE.has(row?.key)) return `${num} ${label}`;
+  if (num === 0) return `Unlimited ${label}`;
+  return `${num} ${label}`;
+}
+
 
 const shortDate = (value) => {
   if (!value) return '—';
@@ -195,8 +221,8 @@ const emptyDoc = (type, taxPercent = 18) => ({
 });
 
 export default function AdminBillingPage() {
-  const { school, hasPermission } = useAuth();
-  const canBilling = hasPermission('platform.billing.manage') || Boolean(school?.permissions?.manage_billing);
+  const { hasPermission } = useAuth();
+  const canBilling = hasPermission('platform.billing.manage');
 
   const [tab, setTab] = useState('overview');
   const [loading, setLoading] = useState(true);
@@ -901,6 +927,14 @@ export default function AdminBillingPage() {
     setPlanEditor((prev) => ({ ...prev, limits: { ...(prev.limits || {}), [key]: value } }));
   }
 
+  // Rewrite the marketing bullets from the limits the backend enforces, so the
+  // public card can never claim something the plan does not give.
+  function generateBullets() {
+    setPlanEditor((prev) =>
+      prev ? { ...prev, features_text: entitlementLines(prev.limits).join('\n') } : prev,
+    );
+  }
+
   async function savePlan() {
     if (!planEditor) return;
     if (!planEditor.name.trim()) {
@@ -954,6 +988,130 @@ export default function AdminBillingPage() {
       await loadPlans();
     } catch (error) {
       toast.error(error?.message || 'Could not delete plan.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  // The pricing card checklist, computed for an unsaved editor exactly like the
+  // public `/public/plans` rows (same skip rules, same wording).
+  function entitlementLines(limits) {
+    const out = [];
+    (catalog?.quotas || []).forEach((row) => {
+      const value = Number(limits?.[row.key] ?? row.default ?? 0);
+      if (row.key === 'staff_seats' && value === 0) return;
+      if (ZERO_MEANS_NONE.has(row.key) && value === 0) return;
+      if (row.key === 'theme_edits_per_month' && !limits?.theme_editor) return;
+      out.push(quotaLine(row, value));
+    });
+    (catalog?.features || []).forEach((row) => {
+      if (limits?.[row.key]) out.push(row.label);
+    });
+    return out;
+  }
+
+  // Same contradictions the server reports in `plan.warnings`, so the editor
+  // warns before saving instead of only after the public page looks wrong.
+  function copyWarnings(limits, featuresText, notIncludedText) {
+    const notes = [];
+    const excluded = new Set(
+      String(notIncludedText || '')
+        .split('\n')
+        .map((line) => line.trim().toLowerCase().replace(/^no\s+/, ''))
+        .filter(Boolean),
+    );
+    const capRules = [
+      ['theme edit', 'theme_edits_per_month'],
+      ['design edit', 'theme_edits_per_month'],
+      ['themes', 'themes_available'],
+      ['ai build', 'ai_generations_per_month'],
+      ['seats', 'staff_seats'],
+      ['domains', 'custom_domains'],
+    ];
+    const flagRules = [
+      ['enquiry form', 'inquiry_dashboard'],
+      ['email marketing', 'email_automation'],
+      ['automation', 'email_automation'],
+      ['scheduler', 'email_scheduler'],
+      ['api access', 'api_access'],
+      ['white label', 'white_label'],
+      ['team roles', 'team_roles'],
+      ['plugins', 'plugins'],
+    ];
+    String(featuresText || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .forEach((line) => {
+        const low = line.toLowerCase();
+        const key = low.replace(/^no\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+        if (excluded.has(key)) notes.push(`“${line}” is also listed under Not included.`);
+        const capRule = capRules.find(([needle]) => low.includes(needle));
+        if (capRule && /unlimited|every |all /.test(low)) {
+          const cap = Number(limits?.[capRule[1]] ?? 0);
+          const isUnlimited = ZERO_MEANS_NONE.has(capRule[1]) ? cap >= 50 : cap === 0;
+          if (!isUnlimited) notes.push(`“${line}” claims no cap but ${capRule[1]} is ${cap}.`);
+        }
+        flagRules.forEach(([needle, flag]) => {
+          if (low.includes(needle) && !limits?.[flag]) {
+            notes.push(`“${line}” needs ${flag} switched on.`);
+          }
+        });
+      });
+    return [...new Set(notes)];
+  }
+
+  async function duplicatePlan(plan) {
+    setBusy(`plan-${plan.id}`);
+    try {
+      await apiFetch(`/admin/billing/plans/${plan.id}/duplicate`, { method: 'POST' });
+      toast.success('Plan duplicated — the copy is hidden until you review it.');
+      await loadPlans();
+    } catch (error) {
+      toast.error(error?.message || 'Could not duplicate the plan.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  // The update endpoint takes the whole plan, so archive/restore resends the row
+  // with only the visibility toggles changed. Never delete a plan in use.
+  async function setPlanActive(plan, active) {
+    if (
+      !active &&
+      !window.confirm(
+        `Hide “${plan.name}”? ${plan.subscribers || 0} client(s) keep it; nobody new can choose it.`,
+      )
+    ) {
+      return;
+    }
+    setBusy(`plan-${plan.id}`);
+    try {
+      const payload = {
+        name: plan.name,
+        code: plan.code,
+        description: plan.description || '',
+        price: plan.price,
+        billing_cycle: plan.billing_cycle,
+        features: plan.features || [],
+        not_included: plan.not_included || [],
+        limits: plan.limits || {},
+        modules: plan.modules || [],
+        modules_by_category: plan.modules_by_category || {},
+        custom_price: Boolean(plan.custom_price),
+        is_featured: Boolean(plan.is_featured),
+        is_active: active,
+        is_public: active ? Boolean(plan.is_public) : false,
+        sort_order: Number(plan.sort_order || 100),
+      };
+      await apiFetch(`/admin/billing/plans/${plan.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      toast.success(active ? 'Plan restored (still hidden until you publish it).' : 'Plan archived.');
+      await loadPlans();
+    } catch (error) {
+      toast.error(error?.message || 'Could not update the plan.');
     } finally {
       setBusy('');
     }
@@ -1658,22 +1816,42 @@ export default function AdminBillingPage() {
                   )}
                 </div>
                 {plan.description && <p className="mt-1 text-[11px] text-slate-500">{plan.description}</p>}
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-full bg-[#1D2B4F]/5 px-2 py-0.5 text-[10px] font-semibold text-[#1D2B4F]">
+                    {plan.subscribers || 0} {Number(plan.subscribers || 0) === 1 ? 'client' : 'clients'}
+                  </span>
+                  {Number(plan.subscribers || 0) > 0 && (
+                    <span className="text-[10px] text-slate-400">delete locked — archive instead</span>
+                  )}
+                </div>
+                {Array.isArray(plan.warnings) && plan.warnings.length > 0 && (
+                  <div
+                    className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10px] font-medium text-amber-800"
+                    title={plan.warnings.join('\n')}
+                  >
+                    {plan.warnings.length} copy issue{plan.warnings.length === 1 ? '' : 's'} —{' '}
+                    {plan.warnings[0]}
+                  </div>
+                )}
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  {(catalog?.quotas || []).map((row) => {
-                    const value = Number(plan.limits?.[row.key] || 0);
-                    return (
+                  {(catalog?.quotas || [])
+                    .filter(
+                      (row) =>
+                        !(row.key === 'theme_edits_per_month' && !plan.limits?.theme_editor) &&
+                        !(ZERO_MEANS_NONE.has(row.key) && Number(plan.limits?.[row.key] || 0) === 0),
+                    )
+                    .map((row) => (
                       <span
                         key={row.key}
                         className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600"
                         title={row.hint}
                       >
-                        {value === 0 ? 'Unlimited' : value} {row.label.toLowerCase()}
+                        {quotaLine(row, plan.limits?.[row.key])}
                       </span>
-                    );
-                  })}
+                    ))}
                 </div>
                 <ul className="mt-3 flex-1 space-y-1.5">
-                  {(plan.features || []).map((feature) => (
+                  {(plan.enforced_lines?.length ? plan.enforced_lines : plan.features || []).map((feature) => (
                     <li key={feature} className="flex items-start gap-1.5 text-[11px] text-slate-600">
                       <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-500" />
                       {feature}
@@ -1711,7 +1889,7 @@ export default function AdminBillingPage() {
                     ));
                   })()}
                 </div>
-                <div className="mt-4 flex items-center gap-2">
+                <div className="mt-4 flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => editPlan(plan)}
@@ -1721,8 +1899,34 @@ export default function AdminBillingPage() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => duplicatePlan(plan)}
+                    disabled={busy === `plan-${plan.id}`}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:text-[#EE6330] disabled:opacity-40"
+                  >
+                    <Copy className="h-3 w-3" /> Duplicate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPlanActive(plan, !plan.is_active)}
+                    disabled={busy === `plan-${plan.id}` || plan.code === 'free'}
+                    title={plan.code === 'free' ? 'The Free plan is the signup contract and stays active.' : ''}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:border-amber-300 hover:text-amber-700 disabled:opacity-40"
+                  >
+                    {plan.is_active ? <Archive className="h-3 w-3" /> : <RotateCcw className="h-3 w-3" />}
+                    {plan.is_active ? 'Archive' : 'Restore'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => deletePlan(plan)}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-500 hover:border-rose-300 hover:text-rose-600"
+                    disabled={plan.code === 'free' || Number(plan.subscribers || 0) > 0}
+                    title={
+                      plan.code === 'free'
+                        ? 'The Free plan cannot be deleted.'
+                        : Number(plan.subscribers || 0) > 0
+                          ? `${plan.subscribers} client(s) are on this plan — archive it instead.`
+                          : 'Delete this plan.'
+                    }
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-500 hover:border-rose-300 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:text-slate-500"
                   >
                     <Trash2 className="h-3 w-3" /> Delete
                   </button>
@@ -2553,6 +2757,18 @@ export default function AdminBillingPage() {
               <textarea rows={2} value={planEditor.description} onChange={(event) => setPlanEditor((prev) => ({ ...prev, description: event.target.value }))} className={inputClass} />
             </Field>
             <Field label="Features (one per line)" className="sm:col-span-2">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] text-slate-400">
+                  Highlights shown above the enforced checklist — the card adds the real limits itself.
+                </span>
+                <button
+                  type="button"
+                  onClick={generateBullets}
+                  className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-white px-2.5 py-1 text-[10px] font-bold text-[#EE6330] hover:bg-orange-50"
+                >
+                  <Sparkles className="h-3 w-3" /> Generate from entitlements
+                </button>
+              </div>
               <textarea rows={5} value={planEditor.features_text} onChange={(event) => setPlanEditor((prev) => ({ ...prev, features_text: event.target.value }))} className={inputClass} />
             </Field>
             <Field label="Not included (one per line — shown struck through on the card)" className="sm:col-span-2">
@@ -2706,6 +2922,70 @@ export default function AdminBillingPage() {
                 <input type="checkbox" checked={Boolean(planEditor.is_public)} onChange={(event) => setPlanEditor((prev) => ({ ...prev, is_public: event.target.checked }))} className="h-4 w-4 accent-[#EE6330]" />
                 Public
               </label>
+            </div>
+            <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-white p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-[#1D2B4F]">Public card preview</div>
+                <span className="text-[10px] text-slate-400">exactly what /site#pricing renders</span>
+              </div>
+              <div className="mt-2 rounded-xl border border-slate-200 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-bold text-[#1D2B4F]">
+                    {planEditor.name || 'Plan name'}
+                  </span>
+                  {planEditor.is_featured && (
+                    <span className="rounded-full bg-[#EE6330] px-2 py-0.5 text-[8px] font-black uppercase tracking-wide text-white">
+                      Most popular
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1 text-lg font-extrabold text-[#1D2B4F]">
+                  {planEditor.custom_price ? 'Custom' : money(Number(planEditor.price || 0))}
+                  {!planEditor.custom_price && (
+                    <span className="ml-1 text-[10px] font-medium text-slate-400">
+                      / {(CYCLES.find((c) => c.id === planEditor.billing_cycle)?.label || 'Monthly').toLowerCase()}
+                    </span>
+                  )}
+                </div>
+                <ul className="mt-2 space-y-1">
+                  {entitlementLines(planEditor.limits).map((line) => (
+                    <li key={line} className="flex items-start gap-1.5 text-[11px] text-slate-600">
+                      <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-500" />
+                      {line}
+                    </li>
+                  ))}
+                  {String(planEditor.not_included_text || '')
+                    .split('\n')
+                    .map((line) => line.trim())
+                    .filter(Boolean)
+                    .map((line) => (
+                      <li key={`no-${line}`} className="flex items-start gap-1.5 text-[11px] text-slate-400">
+                        <X className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
+                        <span className="line-through decoration-amber-300">{line}</span>
+                      </li>
+                    ))}
+                </ul>
+              </div>
+              {(() => {
+                const warnings = copyWarnings(
+                  planEditor.limits,
+                  planEditor.features_text,
+                  planEditor.not_included_text,
+                );
+                if (!warnings.length) return null;
+                return (
+                  <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                      <AlertTriangle className="h-3 w-3" /> Copy contradicts the plan
+                    </div>
+                    <ul className="mt-1 space-y-0.5 text-[10px] text-amber-800">
+                      {warnings.map((note) => (
+                        <li key={note}>• {note}</li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}

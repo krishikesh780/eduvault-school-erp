@@ -1093,6 +1093,60 @@ def update_plan(
     return B.plan_out(plan)
 
 
+@router.post("/admin/billing/plans/{plan_id}/duplicate")
+def duplicate_plan(
+    plan_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(require_admin_perm("manage_billing")),
+):
+    """Copy a plan as a starting point (e.g. a per-category variant).
+
+    The copy starts hidden and inactive so it can never leak onto the public
+    pricing page before someone reviews its price and entitlements.
+    """
+    source = db.query(BillingPlan).filter(BillingPlan.id == plan_id).first()
+    if not source:
+        raise HTTPException(status_code=404, detail="Plan not found.")
+    base_code = (source.code or "plan")[:32]
+    code = f"{base_code}-copy"
+    suffix = 2
+    while db.query(BillingPlan).filter(BillingPlan.code == code).first():
+        code = f"{base_code}-copy-{suffix}"[:40]
+        suffix += 1
+    clone = BillingPlan(
+        code=code,
+        name=f"{source.name or base_code} (copy)"[:120],
+        description=source.description or "",
+        price_minor=int(source.price_minor or 0),
+        currency=source.currency or "INR",
+        billing_cycle=source.billing_cycle or "monthly",
+        features_json=source.features_json or "[]",
+        not_included_json=getattr(source, "not_included_json", None) or "[]",
+        limits_json=P.dump_limits(
+            P.parse_limits(getattr(source, "limits_json", None), P.default_limits_for_code(source.code))
+        ),
+        modules_json=P.dump_modules(P.normalize_modules(getattr(source, "modules_json", None))),
+        custom_price=bool(getattr(source, "custom_price", False)),
+        is_featured=False,
+        is_active=False,
+        is_public=False,
+        sort_order=int(source.sort_order or 100) + 1,
+    )
+    db.add(clone)
+    db.commit()
+    db.refresh(clone)
+    _audit(
+        db,
+        "billing.plan.duplicated",
+        actor,
+        target=clone.code,
+        request=request,
+        meta={"from": source.code},
+    )
+    return B.plan_out(clone, db)
+
+
 @router.delete("/admin/billing/plans/{plan_id}")
 def delete_plan(
     plan_id: int,
@@ -1338,13 +1392,25 @@ def save_subscription(
     if body.notes is not None:
         sub.notes = body.notes.strip()[:2000]
     if body.limits is not None:
-        # Negotiated overrides on this client's plan (0 / false = keep plan value).
-        base = (
-            P.parse_limits(getattr(sub, "limits_json", None))
-            if P.has_limits(getattr(sub, "limits_json", None))
-            else P.default_limits_for_code((sub.plan_name or "").lower())
+        # Negotiated overrides on this client's plan ("0 / false = keep the plan
+        # value"). Only the keys that really differ are stored, so a later
+        # catalogue change in Billing -> Plans still reaches this client — a full
+        # snapshot used to freeze the tier forever (a Starter client kept
+        # `theme_editor: false` long after the plan turned it on).
+        plan_row = (
+            db.query(BillingPlan).filter(BillingPlan.id == sub.plan_id).first()
+            if sub.plan_id
+            else None
         )
-        sub.limits_json = P.dump_limits(P.normalize_limits(body.limits, base))
+        base = P.parse_limits(
+            getattr(plan_row, "limits_json", None),
+            P.default_limits_for_code(
+                ((plan_row.code if plan_row else sub.plan_name) or "").lower()
+            ),
+        )
+        merged = P.normalize_limits(body.limits, base)
+        delta = {key: value for key, value in merged.items() if value != base.get(key)}
+        sub.limits_json = json.dumps(delta) if delta else "{}"
 
     if not sub.started_on:
         sub.started_on = _today()

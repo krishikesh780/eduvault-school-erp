@@ -11,34 +11,16 @@ import { apiFetch } from '../api/client';
  * When a payment provider is configured the same dialog offers "Pay now"; while
  * payments are disabled (the shipped default) it is a plain request form.
  */
-const PLAN_CHOICES = [
-  {
-    code: 'starter',
-    name: 'Starter',
-    price: '₹499',
-    lines: ['5 website themes', 'Online enquiry form', 'Email on every enquiry', '1 custom domain'],
-  },
-  {
-    code: 'growth',
-    name: 'Growth',
-    price: '₹999',
-    lines: [
-      'Every theme, unlimited edits',
-      'Theme performance report',
-      'Email marketing & automation',
-      'Team roles & permissions',
-    ],
-  },
-  {
-    code: 'custom',
-    name: 'Enterprise',
-    price: 'Custom',
-    lines: ['Custom modules', 'API access & white label', 'Dedicated onboarding'],
-  },
-];
+function planPrice(plan) {
+  if (plan.custom_price) return 'Custom';
+  const price = Number(plan.price || 0);
+  return price === 0 ? 'Free' : `₹${price.toLocaleString('en-IN')}`;
+}
 
 export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' }) {
   const [planCode, setPlanCode] = useState(defaultPlan);
+  const [plans, setPlans] = useState([]);
+  const [loadingPlans, setLoadingPlans] = useState(false);
   const [phone, setPhone] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -50,6 +32,36 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
     setPlanCode(defaultPlan === 'free' ? 'growth' : defaultPlan);
     setSent(false);
   }, [open, defaultPlan]);
+
+  // The upgrade ladder is the plan catalogue, not a copy: a price or bullet
+  // edited in Billing -> Plans must appear here without a frontend deploy.
+  useEffect(() => {
+    if (!open) return undefined;
+    let alive = true;
+    setLoadingPlans(true);
+    apiFetch('/public/plans')
+      .then((data) => {
+        if (!alive) return;
+        const rows = (Array.isArray(data?.plans) ? data.plans : []).filter(
+          (plan) => plan && plan.code !== 'free',
+        );
+        setPlans(rows);
+        if (rows.length && !rows.some((plan) => plan.code === planCode)) {
+          setPlanCode(rows[0].code);
+        }
+      })
+      .catch(() => {
+        if (alive) setPlans([]);
+      })
+      .finally(() => {
+        if (alive) setLoadingPlans(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // `planCode` is intentionally not a dependency: this runs once per open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -68,7 +80,7 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
 
   if (!open) return null;
 
-  const chosen = PLAN_CHOICES.find((p) => p.code === planCode) || PLAN_CHOICES[1];
+  const chosen = plans.find((p) => p.code === planCode) || plans[0] || { code: planCode, name: 'your plan' };
 
   async function submit() {
     setBusy(true);
@@ -146,8 +158,19 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
             </p>
 
             <div className="mt-3 space-y-2">
-              {PLAN_CHOICES.map((plan) => {
+              {loadingPlans && !plans.length ? (
+                <p className="flex items-center gap-2 rounded-xl border border-slate-200 p-3 text-[11px] text-slate-500">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading plans…
+                </p>
+              ) : null}
+              {!loadingPlans && !plans.length ? (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-700">
+                  Plans could not be loaded. Send a request and our team will help you choose.
+                </p>
+              ) : null}
+              {plans.map((plan) => {
                 const active = plan.code === planCode;
+                const lines = Array.isArray(plan.enforced_lines) ? plan.enforced_lines.slice(0, 4) : [];
                 return (
                   <button
                     key={plan.code}
@@ -161,10 +184,10 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-black text-slate-900">{plan.name}</span>
-                      <span className="text-xs font-bold text-slate-700">{plan.price}</span>
+                      <span className="text-xs font-bold text-slate-700">{planPrice(plan)}</span>
                     </div>
                     <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-                      {plan.lines.map((line) => (
+                      {lines.map((line) => (
                         <span key={line} className="flex items-center gap-1 text-[11px] text-slate-500">
                           <CheckCircle2 className="h-3 w-3 text-emerald-500" /> {line}
                         </span>

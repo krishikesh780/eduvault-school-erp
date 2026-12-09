@@ -18,6 +18,8 @@ const MATRIX = {
   tax: ['fees', ...BASE],
   digital_marketing: [...BASE],
   real_estate: [...BASE],
+  it_consultancy: [...BASE],
+  local: [...BASE],
   pharmacy: ['inventory', 'purchases', 'sales', 'catalog', ...BASE],
   pathology: [...BASE],
 };

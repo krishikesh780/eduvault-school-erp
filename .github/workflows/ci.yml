@@ -66,11 +66,33 @@ jobs:
           ruff check backend/app backend/alembic \
             backend/scripts/check_lock.py \
             backend/scripts/check_schema_parity.py \
-            backend/scripts/check_boot_is_ddl_free.py
+            backend/scripts/check_boot_is_ddl_free.py \
+            backend/scripts/check_category_parity.py \
+            backend/scripts/check_plan_consistency.py \
+            backend/scripts/check_rbac_consistency.py \
+            backend/scripts/check_module_parity.py \
+            backend/scripts/sync_plan_catalogue.py
       - name: Requirements and lock must agree
         # Fails when a top-level requirement has no pinned lock entry — the
         # `qrcode` and `pymupdf` runtime failures both started here.
         run: python backend/scripts/check_lock.py
+      - name: Frontend category catalog must match the backend
+        # A backend category missing from the frontend maps used to break its
+        # public URL and the client dashboard preview (iframe bounced to /dashboard).
+        run: python backend/scripts/check_category_parity.py
+      - name: Pricing catalogue must match the enforced entitlements
+        # The landing page and Billing -> Plans render the same rows, so bad seed
+        # copy ("unlimited theme edits" with a cap of 5) is the only way to lie.
+        run: python backend/scripts/check_plan_consistency.py
+      - name: RBAC must have one source of truth
+        # Catches a second role-preset map (this is what let `/admin/clients` and
+        # the login path disagree for the same user) and guards asking for a
+        # permission code that is not in the catalogue.
+        run: python backend/scripts/check_rbac_consistency.py
+      - name: Modules and plugins must match the catalogue
+        # A plugin manifest, a category bundle and the permission catalogue are
+        # three lists; a module in one and not the other is an unreachable page.
+        run: python backend/scripts/check_module_parity.py
       - name: Byte-compile
         run: python -m compileall -q backend/app
 

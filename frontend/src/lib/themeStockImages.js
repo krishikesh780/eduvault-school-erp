@@ -54,6 +54,16 @@ const SETS = {
     [668300, 7578797, 7335565, 7108325, 6129444, 6129152],
     [33916267, 6129242, 32115905, 8667531, 263402, 6129107],
   ],
+  // Office / desk / teamwork photos — never school children.
+  it_consultancy: [
+    [6476192, 7710142, 6476808, 7693692, 34518920, 6326260],
+    [6476257, 12903168, 6476255, 6192762, 577195, 3747070],
+  ],
+  // Neutral people-at-work / interior photos for a generic local business.
+  local: [
+    [6963053, 6927546, 6863330, 8297076, 5816300, 7654131],
+    [8068654, 6863175, 7821551, 5198201, 210990, 6927599],
+  ],
 };
 
 const SLOT_KEYS = ['hero_campus', 'classroom', 'admissions', 'campus_life', 'stats_banner', 'enquiry_banner'];

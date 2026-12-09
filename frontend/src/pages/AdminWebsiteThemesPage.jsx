@@ -212,6 +212,16 @@ const CATEGORY_BRIEF = {
     notes: '50-bed multispeciality hospital in Nagpur, 24x7 emergency and ICU',
     tip: 'Specialities and doctor credibility come first.',
   },
+  it_consultancy: {
+    brand: 'e.g. Northstar Technology Consulting',
+    notes: 'Software and cloud consultancy, product engineering, 40+ launches',
+    tip: 'Capabilities, case studies and a discovery-call CTA.',
+  },
+  local: {
+    brand: 'e.g. Sharma Hair Studio',
+    notes: 'Neighbourhood studio with walk-in service, home visits and packages',
+    tip: 'Services, prices and how to book in one scroll.',
+  },
 };
 
 const DEFAULT_BRIEF = {
@@ -239,6 +249,8 @@ const CATEGORY_NOUN = {
   tax: 'Ledger',
   gym: 'Fitness',
   hospital: 'Care',
+  it_consultancy: 'Tech',
+  local: 'Services',
 };
 
 // Blueprint recommendation: what should a visitor of THIS industry see first?
@@ -284,6 +296,14 @@ const BLUEPRINT_RECOS = {
   hospital: {
     template: 'trust-first',
     reason: 'Specialities and doctor credibility come before appointment forms.',
+  },
+  it_consultancy: {
+    template: 'catalogue',
+    reason: 'Firms win on capabilities and case studies — a service grid beats a long intro.',
+  },
+  local: {
+    template: 'conversion',
+    reason: 'One clear service list, prices and a booking form is the whole funnel.',
   },
 };
 
@@ -475,6 +495,16 @@ const AI_BRIEF_BY_CATEGORY = {
     brand: 'e.g. Aarogya Multispeciality Hospital',
     notes: 'e.g. 120-bed multispeciality hospital, 24x7 emergency, 30+ doctors',
     chips: ['24x7 emergency care', '30+ specialists', 'Insurance & cashless'],
+  },
+  it_consultancy: {
+    brand: 'e.g. Northstar Technology Consulting',
+    notes: 'e.g. Software and cloud consultancy, product engineering for growing teams',
+    chips: ['Cloud & DevOps consulting', 'Product engineering partner', 'Fixed-scope discovery sprints'],
+  },
+  local: {
+    brand: 'e.g. Sharma Hair Studio',
+    notes: 'e.g. Neighbourhood studio with walk-in service, home visits and packages',
+    chips: ['Walk-in + home service', 'Clear price list', 'Bookings on WhatsApp'],
   },
 };
 

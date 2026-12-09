@@ -62,21 +62,9 @@ CODE_CATALOG: List[tuple] = [
 
 ALL_CODES: List[str] = [row[0] for row in CODE_CATALOG]
 
-# Legacy flag <-> codes. Kept identical to `core.auth.LEGACY_PERM_TO_CODES` for
-# the tenant keys; duplicated here so the vocab module has no import cycle.
-LEGACY_BY_CODE: Dict[str, tuple] = {
-    "manage_students": ("students.read", "students.write", "students.export", "admissions.read", "admissions.write"),
-    "manage_fees": ("fees.read", "fees.write", "fees.collect"),
-    "manage_attendance": ("attendance.read", "attendance.write"),
-    "manage_materials": ("materials.read", "materials.write"),
-    "manage_diary": ("diary.read", "diary.write"),
-    "manage_staff": ("staff.read", "staff.write"),
-    # Website editing is a *separate* job from publishing notices / answering
-    # enquiries, so those two get their own legacy flags.
-    "manage_website": ("website.read", "website.request", "website.manage", "website.reviews"),
-    "manage_notices": ("notices.read", "notices.write"),
-    "manage_inquiries": ("inquiries.read", "inquiries.write"),
-}
+# Legacy flag <-> codes lives in ONE place (`core/perm_codes.py`) so this vocab
+# cannot disagree with the guards when a code moves between modules.
+from app.core.perm_codes import LEGACY_PERM_TO_CODES as LEGACY_BY_CODE  # noqa: E402
 
 # Which legacy flags a code turns on (inverse map).
 _LEGACY_FOR: Dict[str, tuple] = {}
@@ -818,6 +806,44 @@ def _sanitize_permission_labels(raw: Any, base: Dict[str, Dict[str, str]]) -> Di
     return out
 
 
+def _catalog_role(role: Dict[str, Any], allowed: Dict[str, Any]) -> Dict[str, Any]:
+    """One role card, with its codes reconciled against the RBAC catalogue.
+
+    A role whose key exists in `SYSTEM_ROLES` (principal, teacher, accountant,
+    front desk, viewer, coordinator, ...) is the *same* role the guards bind by
+    `role_id`. Its card must therefore never be a second, hand-written list: the
+    catalogue's codes come first and anything the vertical still declares is
+    merged on top, both filtered to the codes this category may grant. A role
+    that is not in the catalogue (trainer, faculty, doctor, ...) stays vertical
+    data and keeps its own list.
+
+    Before this, a card promised `materials.write` to a Principal while the
+    bound role did not grant it, and a newly added catalog code never reached
+    any card.
+    """
+    key = str(role.get("key") or "").strip().lower()
+    shared = [code for code in _shared_role_codes().get(key, ()) if code in allowed]
+    declared = [str(code) for code in (role.get("permissions") or []) if str(code) in allowed]
+    if not shared:
+        return {**role, "permissions": list(dict.fromkeys(declared))}
+    return {**role, "permissions": list(dict.fromkeys(shared + declared))}
+
+
+_SHARED_ROLE_CACHE: Optional[Dict[str, List[str]]] = None
+
+
+def _shared_role_codes() -> Dict[str, List[str]]:
+    """System-role slug -> codes, cached (the catalogue is import-time static)."""
+    global _SHARED_ROLE_CACHE
+    if _SHARED_ROLE_CACHE is None:
+        from app.core.perm_codes import system_roles
+
+        _SHARED_ROLE_CACHE = {
+            slug: list(codes) for slug, (_name, codes) in system_roles().items()
+        }
+    return _SHARED_ROLE_CACHE
+
+
 def staff_vocab_for(category: Optional[str]) -> Dict[str, Any]:
     """Built-in staff vocabulary for one vertical (generic fallback, no gaps).
 
@@ -851,7 +877,10 @@ def staff_vocab_for(category: Optional[str]) -> Dict[str, Any]:
     }
     for code, meta in universal.items():
         permissions.setdefault(code, {**generic_labels.get(code, {}), **meta})
-    roles = _essential_roles(key) + [_as_extra(r) for r in (row.get("roles") or GENERIC["roles"])]
+    roles = [
+        _catalog_role(role, permissions)
+        for role in (_essential_roles(key) + [_as_extra(r) for r in (row.get("roles") or GENERIC["roles"])])
+    ]
     return {
         "role_field_label": row.get("role_field_label") or GENERIC["role_field_label"],
         "default_role": "enquiry_desk",

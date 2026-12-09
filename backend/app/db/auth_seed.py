@@ -111,10 +111,20 @@ SYSTEM_ROLES = {
     "school_admin": ("School Admin (Account Owner)", _ALL_TENANT),
     "principal": (
         "Principal",
-        ["students.read", "students.write", "admissions.read", "admissions.write", "admissions.enroll",
+        ["students.read", "students.write", "students.export",
+         "admissions.read", "admissions.write", "admissions.enroll",
          "attendance.read", "attendance.write", "fees.read", "notices.read", "notices.write",
          "staff.read", "staff.write", "website.read", "website.request", "materials.read",
-         "diary.read", "diary.write", "reports.read", "audit.read"],
+         "materials.write", "diary.read", "diary.write", "reports.read", "audit.read"],
+    ),
+    # The academic middle layer: runs admissions, attendance and the diary but
+    # has no money or staffing rights. Previously only a vocab card, so the
+    # Roles grid and the binding path disagreed about what it granted.
+    "coordinator": (
+        "Coordinator",
+        ["students.read", "students.write", "admissions.read", "admissions.write", "admissions.enroll",
+         "attendance.read", "attendance.write", "notices.read", "notices.write",
+         "materials.read", "materials.write", "diary.read", "diary.write", "reports.read"],
     ),
     "accountant": ("Accountant", ["students.read", "fees.read", "fees.write", "fees.collect", "reports.read"]),
     "teacher": (
@@ -135,8 +145,8 @@ LEGACY_ROLE_MAP = {
     # school staff labels
     "school_admin": "school_admin",
     "teacher": "teacher",
-    "coordinator": "principal",
     "accountant": "accountant",
+    "coordinator": "coordinator",
     "viewer": "viewer",
     "front_desk": "front_desk",
     # platform team labels

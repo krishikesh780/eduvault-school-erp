@@ -18,6 +18,8 @@ const GROUPS = {
   real_estate: 'project types',
   pharmacy: 'product groups',
   pathology: 'test groups',
+  it_consultancy: 'service groups',
+  local: 'service groups',
 };
 
 const CARDS = {
@@ -131,6 +133,28 @@ const CARDS = {
     admissionSection: 'Recent Bookings',
     noticeSection: 'Latest Updates',
   },
+  it_consultancy: {
+    students: 'Active Clients',
+    attendance: 'Activity Today',
+    fees: 'Billing Collected',
+    dues: 'Outstanding Invoices',
+    inquiries: 'Website Enquiries',
+    notices: 'Updates Live',
+    feeSection: 'Billing by Service',
+    admissionSection: 'Recent Discovery Calls',
+    noticeSection: 'Latest Updates',
+  },
+  local: {
+    students: 'Registered Customers',
+    attendance: 'Activity Today',
+    fees: 'Collections',
+    dues: 'Outstanding Payments',
+    inquiries: 'Website Enquiries',
+    notices: 'Updates Live',
+    feeSection: 'Collections by Service',
+    admissionSection: 'Recent Bookings',
+    noticeSection: 'Latest Updates',
+  },
 };
 
 const GENERIC = {
@@ -157,6 +181,8 @@ const WORKSPACE = {
   real_estate: 'Developer Workspace',
   pharmacy: 'Pharmacy Workspace',
   pathology: 'Lab Workspace',
+  it_consultancy: 'Firm Workspace',
+  local: 'Business Workspace',
 };
 
 // Inbox board title + sub-copy per vertical.
@@ -171,6 +197,8 @@ const INBOX = {
   real_estate: { title: 'Recent Enquiries', hint: 'Site-visit requests and buyer leads' },
   pharmacy: { title: 'Recent Requests', hint: 'Order and refill requests' },
   pathology: { title: 'Recent Bookings', hint: 'Test bookings and collection requests' },
+  it_consultancy: { title: 'Latest Leads', hint: 'Discovery calls and inbound briefs' },
+  local: { title: 'Recent Enquiries', hint: 'Booking requests and walk-in leads' },
 };
 
 /** "1 member" / "6 members" — the dashboard shows both today. */
