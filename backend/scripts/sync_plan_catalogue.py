@@ -5,16 +5,14 @@ it into `billing_plans`. It is deliberately *additive by code*:
 
 - a plan whose `code` is in the seed file is updated field by field
 - a plan the platform team created in Billing -> Plans is never touched
-- nothing is ever deleted
+- nothing is ever deleted, except an explicit `--drop-plan <code>`
 
 `--dry-run` prints a field-by-field diff. Running it twice reports zero changes.
-The legacy `enterprise` row (hidden, Rs 14,999) is only repaired: capability
-flags that are missing from its stored limits are switched on, so re-activating
-it cannot ship a plan with no theme editor.
 
 Usage (from backend/):
     python scripts/sync_plan_catalogue.py --dry-run
     python scripts/sync_plan_catalogue.py
+    python scripts/sync_plan_catalogue.py --drop-plan enterprise
 """
 from __future__ import annotations
 
@@ -129,28 +127,34 @@ def diff_plan(plan: BillingPlan, values: Dict[str, Any]) -> Dict[str, Any]:
     return changed
 
 
-def repair_legacy_enterprise(db) -> Tuple[Dict[str, Any], List[str]]:
-    """Switch on capability flags the legacy row never stored.
+def drop_plan(db, code: str, dry_run: bool) -> str:
+    """Delete one plan row by code, but only when nobody is subscribed to it.
 
-    Old rows are missing the newer flags entirely, so `parse_limits` fell back to
-    "off" and re-activating Rs 14,999 shipped a plan with no theme editor.
+    A row with subscribers is history: deleting it would orphan those tenants, so
+    the script refuses and asks for an archive instead.
     """
-    row = db.query(BillingPlan).filter(BillingPlan.code == LEGACY_ENTERPRISE).first()
+    from app.models.models import ClientSubscription
+
+    row = db.query(BillingPlan).filter(BillingPlan.code == code).first()
     if row is None:
-        return {}, []
-    try:
-        raw = json.loads(getattr(row, "limits_json", None) or "{}")
-    except (TypeError, ValueError):
-        raw = {}
-    if not isinstance(raw, dict):
-        return {}, []
-    missing = [key for key in P.FEATURE_KEYS if key not in raw]
-    if not missing:
-        return {}, []
-    resolved = P.parse_limits(raw, {})
-    for key in missing:
-        resolved[key] = True
-    return {"limits_json": P.dump_limits(resolved)}, [f"flags enabled: {missing!r}"]
+        return f"- {code}: no such plan (nothing to drop)"
+    used = (
+        db.query(ClientSubscription)
+        .filter(ClientSubscription.plan_id == row.id)
+        .count()
+    )
+    if used:
+        return f"! {code}: refused — {used} client(s) still subscribed, archive it instead"
+    if not dry_run:
+        db.delete(row)
+        db.flush()
+        write_audit(
+            db,
+            "billing.plan.catalog_synced",
+            target=code,
+            meta={"action": "drop_plan"},
+        )
+    return f"- {code}: deleted"
 
 
 def _is_full_snapshot(raw: Any) -> bool:
@@ -207,6 +211,13 @@ def main() -> int:
         "--skip-client-overrides",
         action="store_true",
         help="leave per-client limit snapshots untouched",
+    )
+    ap.add_argument(
+        "--drop-plan",
+        action="append",
+        default=[],
+        metavar="CODE",
+        help="delete a plan row by code (refused while it has subscribers); repeatable",
     )
     args = ap.parse_args()
 
@@ -266,28 +277,9 @@ def main() -> int:
                 meta={"action": "update", "fields": sorted(changed)},
             )
 
-        legacy_changed, notes = repair_legacy_enterprise(db)
-        if legacy_changed:
-            updated += 1
-            print(f"~ {LEGACY_ENTERPRISE}: legacy flags repaired")
-            for note in notes:
-                print(f"    {note}")
-            if not args.dry_run:
-                row = (
-                    db.query(BillingPlan)
-                    .filter(BillingPlan.code == LEGACY_ENTERPRISE)
-                    .first()
-                )
-                if row is not None:
-                    for field, wanted in legacy_changed.items():
-                        setattr(row, field, wanted)
-                    db.flush()
-                    write_audit(
-                        db,
-                        "billing.plan.catalog_synced",
-                        target=LEGACY_ENTERPRISE,
-                        meta={"action": "repair_flags"},
-                    )
+        if args.drop_plan:
+            for code in args.drop_plan:
+                print(drop_plan(db, code.strip().lower(), args.dry_run))
 
         if not args.skip_client_overrides:
             notes = repair_client_overrides(db, args.dry_run)

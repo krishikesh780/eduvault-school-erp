@@ -420,6 +420,13 @@ def resolve_plan_modules(db: Session, school_id: int, category: str = "") -> Tup
     }
 
 
+def _lower_first(text: str) -> str:
+    """Lowercase the first letter only, and never an acronym ("AI page builds")."""
+    if len(text) > 1 and text[0].isupper() and text[1].isupper():
+        return text
+    return text[:1].lower() + text[1:]
+
+
 def limit_label(key: str, value: Any) -> str:
     """Human line for the public pricing card ("5 theme edits / month")."""
     if key in FEATURE_KEYS:
@@ -428,7 +435,7 @@ def limit_label(key: str, value: Any) -> str:
     if not quota:
         return str(key)
     num = _as_int(value)
-    label = str(quota["label"]).lower()
+    label = _lower_first(str(quota["label"]))
     if num == 1:
         # "1 team seat" / "1 ai page build / month" — a pricing card is public.
         for plural, singular in (
@@ -464,12 +471,200 @@ def public_limits_lines(limits: Dict[str, Any]) -> list:
     return lines
 
 
+# ── the pricing card ────────────────────────────────────────────────────────
+#
+# A card is a summary, not a spec sheet. Two rules make it readable:
+#   1. never print the same limit twice — a hand-written bullet ("design editor
+#      on 5 themes") covers the quota and flag lines behind it;
+#   2. never print a contradiction — a bullet is dropped when the limits do not
+#      back it, and "not included" is derived from the limits, not from copy.
+PLAN_CARD_MAX_LINES = 8
+PLAN_CARD_MAX_EXCLUDED = 4
+
+# Order the automatic lines are added in when the copy does not mention them.
+_AUTO_LINE_ORDER: Tuple[str, ...] = (
+    "themes_available",
+    "theme_edits_per_month",
+    "ai_generations_per_month",
+    "staff_seats",
+    "custom_domains",
+    "theme_editor",
+    "site_editor",
+    "inquiry_dashboard",
+    "email_send",
+    "email_automation",
+    "email_scheduler",
+    "appointment_booking",
+    "ai_studio",
+    "team_roles",
+    "theme_reports",
+    "plugins",
+    "api_access",
+    "white_label",
+)
+
+# What a higher tier turns on, in the order a buyer cares about.
+_EXCLUDED_ORDER: Tuple[str, ...] = (
+    "theme_editor",
+    "custom_domains",
+    "inquiry_dashboard",
+    "email_send",
+    "site_editor",
+    "email_automation",
+    "ai_studio",
+    "team_roles",
+    "theme_reports",
+    "plugins",
+    "api_access",
+    "white_label",
+)
+
+_EXCLUDED_LABEL: Dict[str, str] = {
+    "theme_editor": "Design / theme editor",
+    "custom_domains": "Custom domain",
+    "inquiry_dashboard": "Online enquiry form",
+    "email_send": "Enquiry email alerts",
+    "site_editor": "Advanced site editor",
+    "email_automation": "Email marketing & automation",
+    "ai_studio": "AI studio",
+    "team_roles": "Team roles & permissions",
+    "theme_reports": "Theme performance report",
+    "plugins": "Backend plugins",
+    "api_access": "API access",
+    "white_label": "White label",
+}
+
+
+def _strip_no(text: str) -> str:
+    """"No custom domain" -> "Custom domain", so exclusions read as one list."""
+    line = str(text or "").strip()
+    for prefix in ("no ", "not included: "):
+        if line.lower().startswith(prefix):
+            line = line[len(prefix):].strip()
+            break
+    return line[:1].upper() + line[1:] if line else line
+
+
+def _limit_off(limits: Dict[str, Any], key: str) -> bool:
+    """True when this plan really lacks the capability behind `key`.
+
+    Quotas are never "off" (a number is the value, and 0 means unlimited for all
+    but `ZERO_MEANS_NONE`); only the flags and `custom_domains` can be absent.
+    """
+    if key == "custom_domains":
+        return _as_int(limits.get(key)) <= 0
+    if key in QUOTA_FIELDS:
+        return False
+    return not bool(limits.get(key))
+
+
+def _bullet_limit_keys(text: Any) -> set:
+    """Every entitlement a marketing bullet talks about (not just the first)."""
+    low = _bullet_key(text)
+    if not low:
+        return set()
+    keys = {key for needle, _kind, key in _BULLET_RULES if needle in low}
+    # An edit quota is meaningless without the editor, so a bullet about one
+    # covers both (the consistency script enforces the same invariant).
+    if "theme_edits_per_month" in keys:
+        keys.add("theme_editor")
+    return keys
+
+
+def plan_card(limits: Any, features: Any = None, not_included: Any = None) -> Dict[str, Any]:
+    """The one card shape both the public pricing page and Billing -> Plans draw.
+
+    Returns `included` (at most `PLAN_CARD_MAX_LINES`), `excluded` (at most
+    `PLAN_CARD_MAX_EXCLUDED`) and the copy warnings for the editor.
+    """
+    resolved = normalize_limits(limits or {})
+    raw_features = [str(x).strip() for x in (features or []) if str(x).strip()]
+    raw_excluded = [str(x).strip() for x in (not_included or []) if str(x).strip()]
+
+    # Admin wording wins when it names a capability this plan genuinely lacks,
+    # so a stored "No design / theme editor" replaces the generic label instead
+    # of printing next to a tick for the same thing.
+    stored_excluded: Dict[str, str] = {}
+    for line in raw_excluded:
+        for key in _bullet_limit_keys(line):
+            if _limit_off(resolved, key):
+                stored_excluded.setdefault(key, _strip_no(line))
+
+    excluded = []
+    seen_excluded: set = set()
+    for key in _EXCLUDED_ORDER:
+        if len(excluded) >= PLAN_CARD_MAX_EXCLUDED:
+            break
+        if not _limit_off(resolved, key):
+            continue
+        line = (
+            stored_excluded.get(key)
+            or _EXCLUDED_LABEL.get(key)
+            or FEATURE_FIELDS.get(key, {}).get("label", key)
+        )
+        norm = _bullet_key(line)
+        if norm in seen_excluded:
+            continue
+        seen_excluded.add(norm)
+        excluded.append(line)
+
+    included: list = []
+    seen: set = set()
+    covered: set = set()
+    for raw in raw_features:
+        keys = _bullet_limit_keys(raw)
+        # A bullet the limits do not back is a lie the card must not print.
+        if any(_limit_off(resolved, key) for key in keys):
+            covered |= keys
+            continue
+        norm = _bullet_key(raw)
+        if not norm or norm in seen:
+            continue
+        seen.add(norm)
+        covered |= keys
+        included.append(raw)
+        if len(included) >= PLAN_CARD_MAX_LINES:
+            break
+
+    if len(included) < PLAN_CARD_MAX_LINES:
+        for key in _AUTO_LINE_ORDER:
+            if len(included) >= PLAN_CARD_MAX_LINES:
+                break
+            if key in covered:
+                continue
+            if key in QUOTA_FIELDS:
+                value = _as_int(resolved.get(key))
+                if key == "staff_seats" and value == 0:
+                    continue
+                if key in ZERO_MEANS_NONE and value == 0:
+                    continue
+                if key == "theme_edits_per_month" and not resolved.get("theme_editor"):
+                    continue
+                line = limit_label(key, value)
+            else:
+                if not resolved.get(key):
+                    continue
+                line = FEATURE_FIELDS[key]["label"]
+            norm = _bullet_key(line)
+            if norm in seen:
+                continue
+            seen.add(norm)
+            included.append(line)
+
+    return {
+        "included": included,
+        "excluded": excluded,
+        "warnings": plan_copy_warnings(resolved, raw_features, raw_excluded),
+    }
+
+
 # A marketing bullet is only safe when the limit behind it is really on. Each
 # needle maps to the flag (or quota) the wording promises; the first match wins.
 _BULLET_RULES: Tuple[Tuple[str, str, str], ...] = (
     ("theme edit", "quota", "theme_edits_per_month"),
     ("design edit", "quota", "theme_edits_per_month"),
     ("ai build", "quota", "ai_generations_per_month"),
+    ("ai website", "quota", "ai_generations_per_month"),
     ("ai page", "quota", "ai_generations_per_month"),
     ("seat", "quota", "staff_seats"),
     ("staff", "quota", "staff_seats"),
@@ -482,6 +677,7 @@ _BULLET_RULES: Tuple[Tuple[str, str, str], ...] = (
     ("enquiry form", "flag", "inquiry_dashboard"),
     ("inquiry form", "flag", "inquiry_dashboard"),
     ("email marketing", "flag", "email_automation"),
+    ("email alert", "flag", "email_send"),
     ("automation", "flag", "email_automation"),
     ("scheduler", "flag", "email_scheduler"),
     ("appointment", "flag", "appointment_booking"),

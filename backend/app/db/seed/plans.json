@@ -3,7 +3,7 @@
     {
       "code": "free",
       "name": "Free Trial",
-      "description": "A free website for your business: one theme, an AI starter build and the dashboard. Free forever, no card.",
+      "description": "A working website and dashboard, free forever. No card, no expiry.",
       "price": 0,
       "billing_cycle": "monthly",
       "sort_order": 5,
@@ -15,13 +15,14 @@
       },
       "features": [
         "Website builder for all categories",
-        "AI starter website build",
-        "Dashboard & notice board"
+        "1 AI website build",
+        "Dashboard & notice board",
+        "1 website theme",
+        "1 team seat"
       ],
       "not_included": [
         "No design / theme editor",
         "No online enquiry form",
-        "No email sent on enquiry",
         "No custom domain"
       ],
       "limits": {
@@ -50,7 +51,7 @@
     {
       "code": "starter",
       "name": "Starter",
-      "description": "The design editor, more themes, an online enquiry form, your own domain and email alerts. One user.",
+      "description": "Design your own site on five themes, take enquiries online and connect your own domain.",
       "price": 499,
       "billing_cycle": "monthly",
       "sort_order": 10,
@@ -60,9 +61,9 @@
       "features": [
         "Everything in Free Trial",
         "Design editor on 5 website themes",
-        "Online enquiry form",
-        "Email alert on every enquiry",
-        "1 custom domain"
+        "Online enquiry form with email alert",
+        "1 custom domain",
+        "1 team seat"
       ],
       "not_included": [
         "No email marketing / automation",
@@ -95,7 +96,7 @@
     {
       "code": "growth",
       "name": "Growth",
-      "description": "Every theme with unlimited design edits, the advanced site editor, email marketing, reports and a team.",
+      "description": "Every theme, unlimited design edits, email marketing and a real team on one account.",
       "price": 999,
       "billing_cycle": "monthly",
       "sort_order": 20,
@@ -104,11 +105,12 @@
       "modules": {},
       "features": [
         "Everything in Starter",
-        "Every theme, unlimited design edits",
+        "All themes, unlimited design edits",
         "Advanced site editor & AI studio",
         "Email marketing & email scheduler",
-        "Theme performance report",
-        "Team roles · 10 seats · 2 domains"
+        "Team roles with 10 seats",
+        "2 custom domains",
+        "Theme performance report"
       ],
       "not_included": [
         "No backend plugins",
@@ -139,8 +141,8 @@
     },
     {
       "code": "custom",
-      "name": "Enterprise",
-      "description": "Custom pricing, unlimited seats and domains, plugins, API access and a dedicated onboarding team.",
+      "name": "Custom",
+      "description": "A tailored plan for large groups: your modules, your workflows, our team onboarding you.",
       "price": 0,
       "billing_cycle": "monthly",
       "custom_price": true,
@@ -150,9 +152,11 @@
       "modules": {},
       "features": [
         "Everything in Growth",
+        "Every theme, unlimited design edits",
         "Custom modules for your workflow",
-        "API access & white label",
-        "Dedicated onboarding"
+        "Backend plugins & API access",
+        "White label & dedicated onboarding",
+        "Unlimited team seats & domains"
       ],
       "not_included": [],
       "limits": {
