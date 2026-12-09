@@ -988,6 +988,9 @@ class BillingPlan(Base):
     is_public = Column(Boolean, default=True)
     # "Most popular" badge is data, not a hardcoded array index on the pricing grid.
     is_featured = Column(Boolean, default=False)
+    # Per-plan override of the global proration policy: "" inherits, "prorate",
+    # or "none" (charge the full tier on a switch). Data, never a code branch.
+    proration_policy = Column(String(20), default="")
     sort_order = Column(Integer, default=100)
     created_at = Column(DateTime(timezone=True), default=_now)
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
@@ -1050,7 +1053,80 @@ class ClientOrder(Base):
     reference = Column(String(120), nullable=True)  # gateway payment id
     started_on = Column(String(10), default="")
     renews_on = Column(String(10), default="")
+    # Prorated plan change that produced this order (NULL for signup / backfill).
+    change_type = Column(String(20), default="")  # upgrade | downgrade | cycle_change
+    from_plan_code = Column(String(40), default="")
+    # Unused-time credit applied from the previous plan, and what was actually
+    # payable after it. Kept on the order so an old receipt never re-derives.
+    credit_minor = Column(Integer, default=0)
+    amount_due_minor = Column(Integer, default=0)
+    # Deliberately a plain integer, not a FK: `client_plan_changes.applied_order_id`
+    # already points back here, and a mutual FK pair makes table ordering (and
+    # Alembic's forward references) unresolvable for no benefit.
+    plan_change_id = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), default=_now, index=True, nullable=False)
+
+
+class ClientPlanChange(Base):
+    """One intent to change a tenant's plan, priced up front and then applied.
+
+    `client_subscriptions` only holds the live row, so without this a mid-cycle
+    upgrade is invisible: no record of what was credited, what was charged, or
+    which plan the client moved from. This row is that record — quoted first (the
+    client sees the breakdown), then applied exactly once.
+    """
+
+    __tablename__ = "client_plan_changes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+
+    # quoted | awaiting_payment | scheduled | applied | cancelled | expired
+    status = Column(String(20), default="quoted", index=True)
+    change_type = Column(String(20), default="upgrade", index=True)  # upgrade | downgrade | cycle_change | renewal
+
+    # Snapshot of both sides: a later rename or price edit must not rewrite history.
+    from_plan_id = Column(Integer, ForeignKey("billing_plans.id", ondelete="SET NULL"), nullable=True)
+    from_plan_code = Column(String(40), default="")
+    from_plan_name = Column(String(120), default="")
+    from_price_minor = Column(Integer, default=0)
+    from_cycle = Column(String(20), default="")
+
+    to_plan_id = Column(Integer, ForeignKey("billing_plans.id", ondelete="SET NULL"), nullable=True)
+    to_plan_code = Column(String(40), default="")
+    to_plan_name = Column(String(120), default="")
+    to_price_minor = Column(Integer, default=0)
+    to_cycle = Column(String(20), default="")
+
+    # The period the maths was done over.
+    effective_on = Column(String(10), default="", index=True)
+    period_start = Column(String(10), default="")
+    period_end = Column(String(10), default="")
+    days_total = Column(Integer, default=0)
+    days_left = Column(Integer, default=0)
+
+    # Money, in minor units — integers only, rounded once at the end.
+    credit_minor = Column(Integer, default=0)
+    charge_minor = Column(Integer, default=0)
+    tax_percent = Column(Integer, default=0)
+    tax_minor = Column(Integer, default=0)
+    total_minor = Column(Integer, default=0)
+    currency = Column(String(8), default="INR")
+
+    # Anchor the subscription carries after this change lands.
+    renewal_on = Column(String(10), default="")
+    note = Column(Text, default="")
+    source = Column(String(20), default="client")  # client | admin | webhook | job
+    reference = Column(String(120), default="")
+    created_by = Column(String(160), default="")
+
+    applied_at = Column(DateTime(timezone=True), nullable=True)
+    # Plain integers, not FKs: `client_orders.plan_change_id` points back here,
+    # and a mutual FK pair makes table ordering unresolvable.
+    applied_order_id = Column(Integer, nullable=True)
+    document_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_now, index=True)
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
 class PlanUsage(Base):

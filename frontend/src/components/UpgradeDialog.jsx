@@ -26,6 +26,10 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [payments, setPayments] = useState({ configured: false });
+  const [cycle, setCycle] = useState('monthly');
+  const [quote, setQuote] = useState(null);
+  const [quoteBusy, setQuoteBusy] = useState(false);
+  const [quoteError, setQuoteError] = useState('');
 
   useEffect(() => {
     if (!open) return;
@@ -78,9 +82,66 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
     };
   }, [open]);
 
+  // The price the client sees comes from the server's proration maths, never from
+  // a second implementation here: credit, charge, tax and the new renewal date
+  // are all decided by the engine.
+  useEffect(() => {
+    if (!open) return undefined;
+    const plan = plans.find((p) => p.code === planCode);
+    if (!plan?.id) {
+      setQuote(null);
+      return undefined;
+    }
+    let alive = true;
+    setQuoteBusy(true);
+    setQuoteError('');
+    apiFetch(`/billing/me/plan-change/quote?plan_id=${plan.id}&billing_cycle=${encodeURIComponent(cycle)}`)
+      .then((data) => {
+        if (alive) setQuote(data?.ok ? data : null);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setQuote(null);
+        setQuoteError('Could not price this change right now.');
+      })
+      .finally(() => {
+        if (alive) setQuoteBusy(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, planCode, cycle, plans]);
+
   if (!open) return null;
 
   const chosen = plans.find((p) => p.code === planCode) || plans[0] || { code: planCode, name: 'your plan' };
+  const cycles = Array.from(
+    new Map(plans.filter((p) => p.billing_cycle).map((p) => [p.billing_cycle, p.billing_cycle_label || p.billing_cycle])),
+  );
+
+  async function confirmChange() {
+    const plan = plans.find((p) => p.code === planCode);
+    if (!plan?.id) return;
+    setBusy(true);
+    try {
+      const result = await apiFetch('/billing/me/plan-change', {
+        method: 'POST',
+        body: JSON.stringify({ plan_id: plan.id, billing_cycle: cycle, confirm: true, note: note.trim() }),
+      });
+      if (result?.status === 'applied') {
+        toast.success(`${plan.name} is active now.`);
+      } else if (result?.status === 'scheduled') {
+        toast.success(`You will move to ${plan.name} on your next renewal.`);
+      } else {
+        toast.success('Change confirmed. Complete the payment to activate it.');
+      }
+      setSent(true);
+    } catch (err) {
+      toast.error(err.message || 'Could not confirm this change.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submit() {
     setBusy(true);
@@ -136,8 +197,8 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
             <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-500" />
             <h3 className="mt-3 text-base font-black text-slate-900">Request received</h3>
             <p className="mt-1 text-xs text-slate-500">
-              Our team will call you to activate the {chosen.name} plan. Nothing changes on your account
-              until then.
+              {chosen?.name ? `${chosen.name} — ` : ''}we have recorded your request. Nothing changes on your account
+              until it is confirmed.
             </p>
             <button
               type="button"
@@ -200,6 +261,24 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
 
             <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
               <label className="block">
+                <span className="mb-1 block text-[11px] font-bold text-slate-600">Billing cycle</span>
+                <select
+                  value={cycle}
+                  onChange={(e) => setCycle(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-brand-400 focus:outline-none"
+                >
+                  {cycles.length ? (
+                    cycles.map(([id, label]) => (
+                      <option key={id} value={id}>
+                        {label}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="monthly">Monthly</option>
+                  )}
+                </select>
+              </label>
+              <label className="block">
                 <span className="mb-1 block text-[11px] font-bold text-slate-600">Phone</span>
                 <input
                   value={phone}
@@ -208,6 +287,56 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-brand-400 focus:outline-none"
                 />
               </label>
+            </div>
+
+            {quoteBusy ? (
+              <p className="mt-3 flex items-center gap-2 rounded-xl border border-slate-200 p-3 text-[11px] text-slate-500">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Pricing this change…
+              </p>
+            ) : null}
+
+            {!quoteBusy && quote ? (
+              <div className="mt-3 rounded-xl border border-brand-200 bg-brand-50/50 p-3">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wide text-brand-800">
+                  <span>
+                    {quote.change_type === 'upgrade'
+                      ? 'Upgrade now'
+                      : quote.change_type === 'downgrade'
+                        ? 'Switch at renewal'
+                        : quote.change_type === 'cycle_change'
+                          ? 'Change billing cycle'
+                          : 'Renewal'}
+                  </span>
+                  <span>{quote.prorated ? `${quote.days_left} of ${quote.days_total} days left` : 'Full period'}</span>
+                </div>
+                <ul className="mt-2 space-y-1">
+                  {(quote.lines || []).map((line) => (
+                    <li
+                      key={`${line.kind}-${line.label}`}
+                      className={`flex items-center justify-between text-[11px] ${
+                        line.kind === 'total' ? 'border-t border-brand-200 pt-1 font-bold text-slate-900' : 'text-slate-600'
+                      }`}
+                    >
+                      <span>{line.label}</span>
+                      <span className={line.amount_minor < 0 ? 'text-emerald-700' : ''}>
+                        {line.amount_minor < 0 ? '−' : ''}₹{Math.abs(line.amount).toLocaleString('en-IN')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-[10px] text-slate-500">
+                  {quote.effective_on > new Date().toISOString().slice(0, 10)
+                    ? `Effective ${quote.effective_on}, then renews ${quote.renewal_on}.`
+                    : `Active today, renews ${quote.renewal_on}.`}
+                </p>
+              </div>
+            ) : null}
+
+            {!quoteBusy && quoteError ? (
+              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-700">{quoteError}</p>
+            ) : null}
+
+            <div className="mt-3 grid grid-cols-1 gap-2">
               <label className="block">
                 <span className="mb-1 block text-[11px] font-bold text-slate-600">Note (optional)</span>
                 <input
@@ -233,12 +362,16 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
               )}
               <button
                 type="button"
-                onClick={submit}
+                onClick={quote ? confirmChange : submit}
                 disabled={busy}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2 text-xs font-bold text-white hover:bg-brand-700 disabled:opacity-60"
               >
                 {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                Send request
+                {quote
+                  ? quote.total_minor > 0
+                    ? `Confirm and pay ₹${(quote.total_minor / 100).toLocaleString('en-IN')}`
+                    : 'Confirm change'
+                  : 'Send request'}
               </button>
             </div>
             <p className="mt-2 text-[10px] text-slate-400">

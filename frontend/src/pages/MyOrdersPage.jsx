@@ -13,6 +13,7 @@ import {
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import UpgradeDialog from '../components/UpgradeDialog';
+import { toast } from 'sonner';
 
 const STATUS_STYLES = {
   active: 'bg-emerald-50 text-emerald-700 border-emerald-200',
@@ -144,6 +145,35 @@ export default function MyOrdersPage() {
         </div>
       ) : null}
 
+      {sub.pending_change ? (
+        <div className="flex flex-wrap items-start gap-3 rounded-xl border border-brand-200 bg-brand-50 p-4">
+          <Clock className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-brand-900">
+              Switching to {sub.pending_change.to_plan_name} on {dateText(sub.pending_change.effective_on)}
+            </div>
+            <p className="mt-0.5 text-[11px] text-brand-800">
+              Your current plan stays active until then, so nothing is lost and nothing is charged twice.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await apiFetch(`/billing/me/plan-change/${sub.pending_change.id}`, { method: 'DELETE' });
+                toast.success('Scheduled change cancelled.');
+                load();
+              } catch (err) {
+                toast.error(err.message || 'Could not cancel this change.');
+              }
+            }}
+            className="rounded-full border border-brand-300 px-3 py-1.5 text-xs font-bold text-brand-700 hover:bg-brand-100"
+          >
+            Cancel change
+          </button>
+        </div>
+      ) : null}
+
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {stats.map((stat) => (
           <div key={stat.label} className="rounded-xl border border-slate-200 bg-white p-4">
@@ -214,7 +244,13 @@ export default function MyOrdersPage() {
                 </div>
                 <div className="col-span-2 sm:col-span-3">
                   <div className="font-bold text-slate-900">{order.plan_name || order.plan_code}</div>
-                  <div className="text-[10px] capitalize text-slate-400">{order.billing_cycle_label}</div>
+                  <div className="text-[10px] capitalize text-slate-400">
+                    {order.billing_cycle_label}
+                    {order.change_type === 'upgrade' && order.from_plan_code
+                      ? ` · upgraded from ${order.from_plan_code}`
+                      : ''}
+                    {order.change_type === 'cycle_change' ? ' · cycle change' : ''}
+                  </div>
                 </div>
                 <div className="sm:col-span-2">
                   <div className="text-[10px] font-semibold uppercase text-slate-400 sm:hidden">Started</div>
@@ -230,6 +266,11 @@ export default function MyOrdersPage() {
                 <div className="sm:col-span-2 sm:text-right">
                   <div className="text-[10px] font-semibold uppercase text-slate-400 sm:hidden">Amount</div>
                   <span className="font-bold text-slate-900">{money(order.price, order.currency)}</span>
+                  {Number(order.credit_minor) > 0 ? (
+                    <div className="text-[10px] font-semibold text-emerald-700">
+                      {money(order.credit / 1, order.currency)} credit applied
+                    </div>
+                  ) : null}
                 </div>
                 <div className="sm:col-span-1 sm:text-right">
                   <span

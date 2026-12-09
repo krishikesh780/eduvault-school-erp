@@ -21,6 +21,7 @@ import logging
 from datetime import date, timedelta
 from typing import Any, Dict, Optional
 
+from app.core import billing as B
 from sqlalchemy.orm import Session
 
 log = logging.getLogger("eduvault.payments")
@@ -86,7 +87,19 @@ def create_checkout(db: Session, school_id: int, plan_code: str) -> Dict[str, An
         return {"configured": True, "code": "contact_sales", "provider": provider()}
 
     cfg = _settings()
-    amount = max(100, int(plan.price_minor or 0))
+    # A plan change is charged at its quoted total (proration already applied),
+    # never at the list price. A plain purchase quotes the plan's own price.
+    from app.core import plan_changes as PC
+
+    priced = PC.quote(db, int(school_id), plan.id)
+    amount = int(priced.get("total_minor") or 0) if priced.get("ok") else 0
+    if amount <= 0:
+        amount = max(100, int(plan.price_minor or 0))
+    change_id = ""
+    if priced.get("ok") and priced.get("prorated") and priced.get("is_charge"):
+        created = PC.create_change(db, int(school_id), plan.id, source="client", status="awaiting_payment")
+        if created.get("id"):
+            change_id = str(created["id"])
     # Razorpay runs on its own hosted checkout page, so the backend only has to
     # hand over the public key + amount and let the browser collect the payment.
     return {
@@ -99,7 +112,9 @@ def create_checkout(db: Session, school_id: int, plan_code: str) -> Dict[str, An
         "plan_code": plan.code,
         "plan_name": plan.name,
         "school_id": int(school_id),
-        "reference": f"{school_id}:{plan.code}",
+        "reference": f"{school_id}:{plan.code}" + (f":{change_id}" if change_id else ""),
+        "change_id": change_id or None,
+        "quote": priced if priced.get("ok") else None,
     }
 
 
@@ -123,7 +138,9 @@ def activate_paid_plan(
     plan_code: str,
     *,
     provider_ref: str = "",
-    days: int = 30,
+    days: Optional[int] = None,
+    amount_minor: Optional[int] = None,
+    change_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Move a tenant onto a paid plan after a successful payment.
 
@@ -131,9 +148,26 @@ def activate_paid_plan(
     re-applied with `revoke=True` (so a downgrade really downgrades), and the
     cycle dates are stamped. Safe to call twice for the same payment reference —
     the second call simply re-stamps the same tier.
+
+    When the payment belongs to a prorated plan change, that change is applied
+    instead of granting a fresh full period: the change already holds the agreed
+    price, the credit and the anchor. `days` is only honoured for a plain
+    purchase, and even then defaults to the plan's own cycle length.
     """
     from app.core import plans as P
     from app.models.models import BillingPlan, ClientSubscription
+
+    if change_id:
+        from app.core import plan_changes as PC
+
+        change = PC.open_change(db, int(school_id), int(change_id))
+        if change is not None:
+            if (change.status or "") in PC.FINAL_STATUSES and change.status != "applied":
+                return {"ok": False, "reason": "change_cancelled"}
+            result = PC.apply_change(db, change, source="webhook", reference=provider_ref)
+            if result.get("ok"):
+                return {"ok": True, "plan": change.to_plan_code, "renews_on": change.renewal_on, "change_id": change.id}
+            return {"ok": False, "reason": result.get("reason") or "change_failed"}
 
     plan = (
         db.query(BillingPlan)
@@ -144,7 +178,15 @@ def activate_paid_plan(
         return {"ok": False, "reason": "plan_not_found"}
 
     today = date.today()
-    renews = today + timedelta(days=max(1, int(days or 30)))
+    # Cycle length is data: a yearly plan buys twelve months, not "30 days".
+    cycle = (plan.billing_cycle or "monthly")
+    months = B.cycle_months(cycle)
+    if days is not None and int(days) > 0 and months <= 0:
+        renews = today + timedelta(days=int(days))
+    elif months > 0:
+        renews = B.add_months(today, months)
+    else:
+        renews = today + timedelta(days=int(days or 30))  # one-time / legacy rows
     sub = (
         db.query(ClientSubscription)
         .filter(ClientSubscription.school_id == int(school_id))
@@ -156,11 +198,12 @@ def activate_paid_plan(
     sub.plan_id = plan.id
     sub.plan_name = plan.name
     sub.status = "active"
-    sub.billing_cycle = plan.billing_cycle or "monthly"
+    sub.billing_cycle = cycle
     sub.price_minor = int(plan.price_minor or 0)
     sub.currency = plan.currency or "INR"
     sub.started_on = today.isoformat()
     sub.renews_on = renews.isoformat()
+    sub.trial_ends_on = ""
     sub.limits_json = "{}"
     db.commit()
 
@@ -178,6 +221,9 @@ def activate_paid_plan(
             reference=provider_ref or None,
             started_on=today.isoformat(),
             renews_on=renews.isoformat(),
+            price_minor=int(amount_minor) if amount_minor is not None else None,
+            cycle=cycle,
+            change_type="renewal",
         )
     except Exception:  # noqa: BLE001 - a paid upgrade must not fail on history
         db.rollback()
@@ -201,14 +247,24 @@ def activate_paid_plan(
 
 
 def decode_reference(reference: str) -> Optional[Dict[str, str]]:
-    """Split the "<school_id>:<plan_code>" reference a checkout handed out."""
+    """Split `"<school_id>:<plan_code>[:<change_id>]"`.
+
+    The optional third segment is the prorated plan change the checkout was
+    started for; older two-part references (and plain purchases) still parse.
+    """
     raw = (reference or "").strip()
     if ":" not in raw:
         return None
-    head, _, tail = raw.partition(":")
+    parts = raw.split(":")
+    head, tail = parts[0], parts[1]
     if not head.isdigit() or not tail:
         return None
-    return {"school_id": head, "plan_code": tail}
+    change_id = parts[2].strip() if len(parts) > 2 else ""
+    return {
+        "school_id": head,
+        "plan_code": tail,
+        "change_id": change_id if change_id.isdigit() else "",
+    }
 
 
 def b64(value: str) -> str:

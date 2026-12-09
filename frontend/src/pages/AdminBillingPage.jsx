@@ -266,6 +266,7 @@ export default function AdminBillingPage() {
   // Orders tab (the "My Orders" ledger across every tenant).
   const [orders, setOrders] = useState([]);
   const [ordersTotal, setOrdersTotal] = useState(0);
+  const [scheduledChanges, setScheduledChanges] = useState([]);
   const [orderQuery, setOrderQuery] = useState('');
   const [orderStatus, setOrderStatus] = useState('all');
   const [ordersLoading, setOrdersLoading] = useState(false);
@@ -282,8 +283,40 @@ export default function AdminBillingPage() {
       const data = await apiFetch(`/admin/billing/orders?${params.toString()}`);
       setOrders(Array.isArray(data?.items) ? data.items : []);
       setOrdersTotal(Number(data?.total || 0));
+      await loadScheduledChanges();
     } finally {
       setOrdersLoading(false);
+    }
+  }
+
+  // Prorated changes the engine will land on their own (downgrades, deferrals).
+  async function loadScheduledChanges() {
+    try {
+      const data = await apiFetch('/admin/billing/plan-changes?status=scheduled&limit=50');
+      setScheduledChanges(Array.isArray(data?.items) ? data.items : []);
+    } catch {
+      setScheduledChanges([]);
+    }
+  }
+
+  async function applyChangeNow(changeId) {
+    try {
+      await apiFetch(`/admin/billing/plan-changes/${changeId}/apply`, { method: 'POST' });
+      toast.success('Plan change applied.');
+      await loadOrders();
+      await loadClients();
+    } catch (error) {
+      toast.error(error?.message || 'Could not apply this change.');
+    }
+  }
+
+  async function cancelChange(changeId) {
+    try {
+      await apiFetch(`/admin/billing/plan-changes/${changeId}/cancel`, { method: 'POST' });
+      toast.success('Plan change cancelled.');
+      await loadScheduledChanges();
+    } catch (error) {
+      toast.error(error?.message || 'Could not cancel this change.');
     }
   }
 
@@ -454,6 +487,55 @@ export default function AdminBillingPage() {
       await Promise.all([loadOverview(), loadClients()]);
     } catch (error) {
       toast.error(error?.message || 'Could not save subscription.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  // Prorated switch: the engine prices it, the desk reads the breakdown out and
+  // then applies it (or schedules it for the next renewal).
+  async function changePlanProrated() {
+    if (!clientDetail) return;
+    const schoolId = clientDetail.client.school_id;
+    const planId = subForm.plan_id ? Number(subForm.plan_id) : null;
+    if (!planId) {
+      toast.error('Choose a plan first.');
+      return;
+    }
+    setBusy('change-plan');
+    try {
+      const quote = await apiFetch(
+        `/admin/billing/clients/${schoolId}/plan-change/quote?plan_id=${planId}&billing_cycle=${encodeURIComponent(subForm.billing_cycle || '')}`,
+      );
+      const summary = [
+        `Change type: ${String(quote.change_type || '').replace('_', ' ')}`,
+        quote.prorated ? `Unused credit: -${money(quote.credit)}` : null,
+        `Charge: ${money(quote.charge)}`,
+        quote.tax_minor ? `Tax: ${money(quote.tax)}` : null,
+        `Payable: ${money(quote.total)}`,
+        `Effective: ${quote.effective_on}, renews ${quote.renewal_on}`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      if (!window.confirm(`${summary}\n\nApply this change now?`)) {
+        setBusy('');
+        return;
+      }
+      await apiFetch(`/admin/billing/clients/${schoolId}/plan-change`, {
+        method: 'POST',
+        body: JSON.stringify({
+          plan_id: planId,
+          billing_cycle: subForm.billing_cycle || null,
+          confirm: true,
+          apply_now: true,
+          note: subForm.notes || '',
+        }),
+      });
+      toast.success('Plan changed.');
+      await openClient(schoolId);
+      await Promise.all([loadOverview(), loadClients(), loadScheduledChanges()]);
+    } catch (error) {
+      toast.error(error?.message || 'Could not change this plan.');
     } finally {
       setBusy('');
     }
@@ -988,6 +1070,7 @@ export default function AdminBillingPage() {
         is_featured: Boolean(planEditor.is_featured),
         is_active: planEditor.is_active,
         is_public: planEditor.is_public,
+        proration_policy: planEditor.proration_policy || '',
         sort_order: Number(planEditor.sort_order || 100),
       };
       if (planEditor.id) {
@@ -1127,6 +1210,7 @@ export default function AdminBillingPage() {
         modules_by_category: plan.modules_by_category || {},
         custom_price: Boolean(plan.custom_price),
         is_featured: Boolean(plan.is_featured),
+        proration_policy: plan.proration_policy || '',
         is_active: active,
         is_public: active ? Boolean(plan.is_public) : false,
         sort_order: Number(plan.sort_order || 100),
@@ -1527,6 +1611,43 @@ export default function AdminBillingPage() {
       {/* ── ORDERS: the plan-purchase ledger every client sees as "My Orders" ── */}
       {tab === 'orders' && (
         <div className="space-y-4">
+          {scheduledChanges.length ? (
+            <div className="overflow-hidden rounded-2xl border border-orange-100 bg-white shadow-sm">
+              <div className="flex items-center gap-2 border-b border-orange-50 bg-[#FFFDF9] px-4 py-2 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                <CalendarClock className="h-3.5 w-3.5" /> Scheduled plan changes
+              </div>
+              <ul className="divide-y divide-orange-50">
+                {scheduledChanges.map((change) => (
+                  <li key={change.id} className="flex flex-wrap items-center gap-2 px-4 py-2 text-xs">
+                    <span className="font-semibold text-[#1D2B4F]">#{change.school_id}</span>
+                    <span className="text-slate-500">
+                      {change.from_plan_name || '—'} → <span className="font-semibold text-slate-700">{change.to_plan_name}</span>
+                    </span>
+                    <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold capitalize text-amber-700">
+                      {change.change_type.replace('_', ' ')}
+                    </span>
+                    <span className="text-slate-500">on {shortDate(change.effective_on)}</span>
+                    <span className="ml-auto font-semibold text-slate-700">{money(change.total)}</span>
+                    <button
+                      type="button"
+                      onClick={() => applyChangeNow(change.id)}
+                      className="rounded-full border border-emerald-200 px-2.5 py-1 text-[10px] font-bold text-emerald-700 hover:bg-emerald-50"
+                    >
+                      Apply now
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => cancelChange(change.id)}
+                      className="rounded-full border border-rose-200 px-2.5 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50"
+                    >
+                      Cancel
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-orange-100 bg-white p-3 shadow-sm">
             <div className="relative min-w-[220px] flex-1">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -2160,6 +2281,67 @@ export default function AdminBillingPage() {
             </div>
 
             <div className="rounded-2xl border border-orange-100 bg-white p-5 shadow-sm">
+              <h2 className="text-sm font-bold text-[#1D2B4F]">Plan change policy</h2>
+              <p className="mt-0.5 text-xs text-gray-500">
+                How an upgrade, downgrade or billing-cycle change is priced and when it takes effect.
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <Field label="Proration">
+                  <select
+                    value={settingsForm.proration_enabled === false ? 'none' : 'daily'}
+                    onChange={(event) =>
+                      setSettingsForm((prev) => ({ ...prev, proration_enabled: event.target.value === 'daily', proration_mode: event.target.value }))
+                    }
+                    className={inputClass}
+                  >
+                    <option value="daily">Daily proration (credit unused days)</option>
+                    <option value="none">No proration (charge full price)</option>
+                  </select>
+                </Field>
+                <Field label="Minimum charge (₹)">
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={settingsForm.proration_minimum_minor ? settingsForm.proration_minimum_minor / 100 : 0}
+                    onChange={(event) =>
+                      setSettingsForm((prev) => ({ ...prev, proration_minimum_minor: Math.round(Number(event.target.value || 0) * 100) }))
+                    }
+                    className={inputClass}
+                  />
+                </Field>
+                <Field label="Upgrade takes effect">
+                  <select value={settingsForm.upgrade_effective || 'immediate'} onChange={(event) => setSettingsForm((prev) => ({ ...prev, upgrade_effective: event.target.value }))} className={inputClass}>
+                    <option value="immediate">Immediately (prorated)</option>
+                    <option value="next_cycle">At next renewal</option>
+                  </select>
+                </Field>
+                <Field label="Downgrade takes effect">
+                  <select value={settingsForm.downgrade_effective || 'next_cycle'} onChange={(event) => setSettingsForm((prev) => ({ ...prev, downgrade_effective: event.target.value }))} className={inputClass}>
+                    <option value="next_cycle">At next renewal (no refund)</option>
+                    <option value="immediate">Immediately</option>
+                  </select>
+                </Field>
+                <Field label="Cycle change takes effect">
+                  <select value={settingsForm.cycle_change_effective || 'immediate'} onChange={(event) => setSettingsForm((prev) => ({ ...prev, cycle_change_effective: event.target.value }))} className={inputClass}>
+                    <option value="immediate">Immediately (new full period)</option>
+                    <option value="next_cycle">At next renewal</option>
+                  </select>
+                </Field>
+                <Field label="Tax on the net charge %">
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={settingsForm.proration_tax_percent ?? settingsForm.default_tax_percent ?? 18}
+                    onChange={(event) => setSettingsForm((prev) => ({ ...prev, proration_tax_percent: event.target.value }))}
+                    className={inputClass}
+                  />
+                </Field>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-orange-100 bg-white p-5 shadow-sm">
               <h2 className="text-sm font-bold text-[#1D2B4F]">Payment details (shown on invoice &amp; email)</h2>
               <div className="mt-3 space-y-3">
                 <Field label="Account holder name">
@@ -2393,6 +2575,15 @@ export default function AdminBillingPage() {
                 >
                   {busy === 'subscription' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
                   Save subscription
+                </button>
+                <button
+                  type="button"
+                  onClick={changePlanProrated}
+                  disabled={busy === 'change-plan'}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-60"
+                >
+                  {busy === 'change-plan' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CalendarClock className="h-3.5 w-3.5" />}
+                  Change plan (prorated)
                 </button>
                 <button
                   type="button"
@@ -2868,6 +3059,17 @@ export default function AdminBillingPage() {
                 {CYCLES.map((cycle) => (
                   <option key={cycle.id} value={cycle.id}>{cycle.label}</option>
                 ))}
+              </select>
+            </Field>
+            <Field label="Proration on a plan switch" hint="Empty = follow Billing → Settings.">
+              <select
+                value={planEditor.proration_policy || ''}
+                onChange={(event) => setPlanEditor((prev) => ({ ...prev, proration_policy: event.target.value }))}
+                className={inputClass}
+              >
+                <option value="">Inherit platform default</option>
+                <option value="prorate">Prorate this plan</option>
+                <option value="none">Never prorate</option>
               </select>
             </Field>
             <Field label="Description" className="sm:col-span-2">
