@@ -428,6 +428,11 @@ export default function AdminClientsPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [selectedId, setSelectedId] = useState(null);
+  // Bulk permanent delete: ticked client ids on the left list.
+  const [pickedIds, setPickedIds] = useState(() => new Set());
+  const [bulkConfirm, setBulkConfirm] = useState(null); // { ids: number[], names: string[] }
+  const [bulkTyped, setBulkTyped] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [pane, setPane] = useState('profile');
   const [siteMode, setSiteMode] = useState('ai');
 
@@ -786,6 +791,33 @@ export default function AdminClientsPage() {
     });
   }, [rows, search, statusFilter, categoryFilter]);
 
+  // "Select all" means the rows the operator can currently see. Deleting a
+  // client hidden by a filter is exactly the accident this prevents.
+  const visibleIds = useMemo(() => filtered.map((r) => r.id), [filtered]);
+  const pickedVisible = useMemo(
+    () => visibleIds.filter((id) => pickedIds.has(id)),
+    [visibleIds, pickedIds],
+  );
+  const allVisiblePicked = visibleIds.length > 0 && pickedVisible.length === visibleIds.length;
+
+  function togglePick(id) {
+    setPickedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function togglePickAll() {
+    setPickedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisiblePicked) visibleIds.forEach((id) => next.delete(id));
+      else visibleIds.forEach((id) => next.add(id));
+      return next;
+    });
+  }
+
   // Category chips: only categories that actually have clients, with counts.
   const categoryCounts = useMemo(() => {
     const counts = {};
@@ -881,25 +913,54 @@ export default function AdminClientsPage() {
 
   async function deleteClient() {
     if (!selected) return;
-    const typed = window.prompt(
-      `Type the client name to permanently delete "${selected.school_name}". This removes its website, students, fees and staff.`,
-      ''
-    );
-    if (typed === null) return;
-    if (typed.trim() !== selected.school_name.trim()) {
-      toast.error('Name did not match — nothing deleted.');
+    // One confirmation path for both single and bulk: the modal is the only way
+    // a tenant is ever removed, so the copy and the guard cannot drift apart.
+    askBulkDelete([selected.id]);
+  }
+
+  // Ask before a permanent wipe: show what will go and require the word DELETE.
+  function askBulkDelete(ids) {
+    const list = ids?.length ? ids : [...pickedIds];
+    if (!list.length) return;
+    const names = list
+      .map((id) => rows.find((r) => r.id === id)?.school_name || `Client #${id}`)
+      .slice(0, 12);
+    setBulkTyped('');
+    setBulkConfirm({ ids: list, names });
+  }
+
+  async function runBulkDelete() {
+    if (!bulkConfirm) return;
+    if (bulkTyped.trim().toUpperCase() !== 'DELETE') {
+      toast.error('Type DELETE to confirm.');
       return;
     }
-    setBusy('delete');
+    setBulkBusy(true);
     try {
-      const res = await apiFetch(`/website/admin/clients/${selected.id}`, { method: 'DELETE' });
-      toast.success(`${res.school_name || selected.school_name} deleted`);
-      setSelectedId(null);
-      await load();
+      const res = await apiFetch('/website/admin/clients/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ school_ids: bulkConfirm.ids }),
+      });
+      const done = res?.deleted?.length || 0;
+      const skipped = res?.skipped || [];
+      if (done) toast.success(`${done} client${done === 1 ? '' : 's'} permanently deleted.`);
+      if (skipped.length) {
+        toast.warning(
+          `${skipped.length} skipped — ${skipped
+            .map((s) => (String(s.reason).startsWith('protected') ? 'protected' : s.reason))
+            .slice(0, 3)
+            .join(', ')}`
+        );
+      }
+      if (bulkConfirm.ids.includes(selectedId)) setSelectedId(null);
+      setPickedIds(new Set());
+      setBulkConfirm(null);
+      setBulkTyped('');
+      await load(false);
     } catch (err) {
       toast.error(err.message || 'Delete failed');
     } finally {
-      setBusy('');
+      setBulkBusy(false);
     }
   }
 
@@ -1763,6 +1824,30 @@ export default function AdminClientsPage() {
                   </option>
                 ))}
               </select>
+              {/* Bulk delete: selects only what the filters currently show, so a
+                  hidden demo/test client can never be swept up by accident. */}
+              {filtered.length > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-[#FFFDF9] border border-orange-100 px-2 py-1.5">
+                  <label className="flex items-center gap-1.5 text-[10px] font-semibold text-[#1D2B4F] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={allVisiblePicked}
+                      onChange={togglePickAll}
+                      className="h-3 w-3 accent-[#EE6330] cursor-pointer"
+                    />
+                    {allVisiblePicked ? 'Clear all' : `Select all (${filtered.length})`}
+                  </label>
+                  {pickedIds.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => askBulkDelete([...pickedIds])}
+                      className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-rose-700"
+                    >
+                      Delete selected ({pickedIds.size})
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="max-h-[calc(100vh-150px)] overflow-y-auto divide-y divide-orange-50">
@@ -1774,21 +1859,39 @@ export default function AdminClientsPage() {
                 </div>
               ) : (
                 filtered.map((r) => (
-                  <button
+                  <div
                     key={r.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => setSelectedId(r.id)}
-                    className={`w-full text-left px-3 py-2.5 border-l-2 transition ${
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedId(r.id);
+                      }
+                    }}
+                    className={`w-full text-left px-3 py-2.5 border-l-2 transition cursor-pointer ${
                       r.id === selectedId
                         ? 'bg-[#FFF7ED] border-[#EE6330]'
                         : 'border-transparent hover:bg-[#FFFDF9]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-bold text-[#1D2B4F] truncate">{r.school_name}</div>
-                        <div className="text-[10px] text-gray-500 truncate">
-                          {rowCategoryLabel(r)} · {r.city || 'India'}
+                      <div className="flex items-center gap-2 min-w-0">
+                        {/* Ticking is a delete selection, not navigation. */}
+                        <input
+                          type="checkbox"
+                          checked={pickedIds.has(r.id)}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => togglePick(r.id)}
+                          aria-label={`Select ${r.school_name} for deletion`}
+                          className="h-3 w-3 shrink-0 accent-rose-600 cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-bold text-[#1D2B4F] truncate">{r.school_name}</div>
+                          <div className="text-[10px] text-gray-500 truncate">
+                            {rowCategoryLabel(r)} · {r.city || 'India'}
+                          </div>
                         </div>
                       </div>
                       <span
@@ -1812,7 +1915,7 @@ export default function AdminClientsPage() {
                         </span>
                       )}
                     </div>
-                  </button>
+                  </div>
                 ))
               )}
             </div>
@@ -3644,6 +3747,80 @@ export default function AdminClientsPage() {
                 className="px-4 py-2 rounded-lg bg-[#1D2B4F] text-white text-xs font-semibold"
               >
                 Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {bulkConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <div className="flex items-start gap-2">
+              <span className="mt-0.5 rounded-full bg-rose-100 p-1.5 text-rose-600">
+                <Trash2 className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-[#1D2B4F]">
+                  Permanently delete {bulkConfirm.ids.length} client
+                  {bulkConfirm.ids.length === 1 ? '' : 's'}?
+                </h3>
+                <p className="mt-1 text-[11px] leading-relaxed text-gray-500">
+                  This cannot be undone. It removes the website, staff logins, students, fees,
+                  billing, orders and the login itself — so the same email can register again.
+                </p>
+              </div>
+            </div>
+
+            <ul className="mt-3 max-h-32 space-y-1 overflow-y-auto rounded-lg bg-slate-50 p-2">
+              {bulkConfirm.names.map((name, index) => (
+                <li key={`${name}-${index}`} className="truncate text-[11px] font-medium text-slate-700">
+                  · {name}
+                </li>
+              ))}
+              {bulkConfirm.ids.length > bulkConfirm.names.length && (
+                <li className="text-[11px] text-slate-500">
+                  and {bulkConfirm.ids.length - bulkConfirm.names.length} more
+                </li>
+              )}
+            </ul>
+
+            <label className="mt-3 block">
+              <span className="mb-1 block text-[11px] font-bold text-slate-600">
+                Type <code className="font-mono text-rose-600">DELETE</code> to confirm
+              </span>
+              <input
+                autoFocus
+                value={bulkTyped}
+                onChange={(e) => setBulkTyped(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && bulkTyped.trim().toUpperCase() === 'DELETE') runBulkDelete();
+                }}
+                placeholder="DELETE"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-rose-400 focus:outline-none"
+              />
+            </label>
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkConfirm(null);
+                  setBulkTyped('');
+                }}
+                disabled={bulkBusy}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={runBulkDelete}
+                disabled={bulkBusy || bulkTyped.trim().toUpperCase() !== 'DELETE'}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {bulkBusy ? 'Deleting…' : `Delete permanently`}
               </button>
             </div>
           </div>

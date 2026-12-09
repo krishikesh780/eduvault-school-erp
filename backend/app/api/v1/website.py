@@ -67,7 +67,6 @@ from app.models.models import (
     SaasDemoEnquiry,
     SaasSiteContent,
     School,
-    SchoolFeature,
     SchoolNotice,
     SchoolStaffMember,
     SchoolWebsite,
@@ -9336,55 +9335,93 @@ def admin_delete_client_user(
     return {"deleted": True, "id": user_id}
 
 
+class BulkDeleteClientsIn(BaseModel):
+    """Ids ticked in the Clients list. Bounded: a mass wipe must be deliberate."""
+
+    school_ids: List[int] = []
+
+
+@router.post("/website/admin/clients/bulk-delete")
+def admin_bulk_delete_clients(
+    body: BulkDeleteClientsIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    """Permanently remove several test clients in one call.
+
+    Declared before `/{school_id}` so "bulk-delete" is never parsed as an id.
+    The demo tenants and the platform account are refused by the purge guard, so
+    a select-all can never take the public demo logins down.
+    """
+    from app.core.tenant_purge import purge_many
+
+    ids = [int(i) for i in (body.school_ids or []) if str(i).strip()]
+    if not ids:
+        raise HTTPException(status_code=400, detail="Select at least one client to delete.")
+    if len(ids) > 200:
+        raise HTTPException(status_code=400, detail="Delete at most 200 clients per request.")
+    # Dedupe while keeping order, so the response mirrors what was ticked.
+    ids = list(dict.fromkeys(ids))
+
+    result = purge_many(db, ids)
+    write_audit(
+        db,
+        "admin.clients.bulk_deleted",
+        target=f"{result['count']} clients",
+        ip=(request.client.host if request.client else "")[:60],
+        meta={
+            "deleted": result["deleted"],
+            "skipped": result["skipped"],
+        },
+    )
+    db.commit()
+    return result
+
+
 @router.delete("/website/admin/clients/{school_id}")
 def admin_delete_client_school(
     school_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     _: dict = Depends(require_admin_perm("manage_schools")),
 ):
     """Permanently remove a client school and every record that belongs to it."""
+    from app.core.tenant_purge import guard_reason, purge_tenant
+
     school = db.query(School).filter(School.id == school_id).first()
-    if not school:
+    reason = guard_reason(school)
+    if reason == "not_found":
         raise HTTPException(status_code=404, detail="Client school not found.")
-    if (school.role or "") == "super_admin":
+    if reason == "protected:platform":
         raise HTTPException(status_code=400, detail="The platform account cannot be deleted.")
+    if reason == "protected:demo":
+        raise HTTPException(status_code=400, detail="Demo clients cannot be deleted.")
 
-    name = school.school_name
-    for model in (
-        AttendanceRecord,
-        FeePayment,
-        AdmissionApplication,
-        Student,
-        SchoolNotice,
-        WebsiteInquiry,
-        AiWebsiteBuild,
-        SchoolStaffMember,
-        SchoolFeature,
-    ):
-        try:
-            db.query(model).filter(model.school_id == school.id).delete(synchronize_session=False)
-        except Exception:  # noqa: BLE001 — table may not exist yet
-            db.rollback()
-
-    # Auth logins, reminders, diary, materials, theme/domain row.
-    for table in (
-        "auth_users",
-        "fee_reminder_settings",
-        "fee_reminder_schedules",
-        "fee_reminder_logs",
-        "study_materials",
-        "daily_diary_entries",
-        "fee_configurations",
-    ):
-        try:
-            db.execute(text(f"DELETE FROM {table} WHERE school_id = :sid"), {"sid": school.id})
-        except Exception:  # noqa: BLE001
-            db.rollback()
-
-    db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).delete(synchronize_session=False)
-    db.delete(school)
+    result = purge_tenant(db, school_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=404, detail="Client school not found.")
     db.commit()
-    return {"deleted": True, "id": school_id, "school_name": name}
+
+    write_audit(
+        db,
+        "admin.client.deleted",
+        school_id=school_id,
+        target=f"school:{school_id}",
+        ip=(request.client.host if request.client else "")[:60],
+        meta={
+            "school_name": result.get("school_name"),
+            "email": result.get("email"),
+            "counts": result.get("counts"),
+        },
+    )
+    db.commit()
+    return {
+        "deleted": True,
+        "id": school_id,
+        "school_name": result.get("school_name"),
+        "removed": result.get("counts"),
+    }
 
 
 class ClientPortfolioIn(BaseModel):

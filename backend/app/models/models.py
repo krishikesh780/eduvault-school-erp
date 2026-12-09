@@ -32,6 +32,10 @@ class School(Base):
     affiliation_no = Column(String(80), default="")
     school_code = Column(String(60), default="")
     role = Column(String(30), default="school")  # "school" | "super_admin"
+    # Demo tenants ship with the product and are referenced by the landing page
+    # logins. Deletion is blocked for them, so "is this protected?" is data on
+    # the row, not an email comparison scattered through the delete code.
+    is_demo = Column(Boolean, default=False)
     business_category = Column(String(40), default="school", index=True)
     is_active = Column(Boolean, default=True)
     # Self-registration is never trusted: pending → admin review → active.

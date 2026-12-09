@@ -1,0 +1,16 @@
+Bulk permanent delete for test clients
+
+The old delete handler enumerated ~15 tables by hand; 44 tenant tables now
+exist, so a deleted client left subscriptions, orders, invoices, roles and the
+login behind - the email stayed taken and billing history lingered.
+
+- tenant_purge.py: introspects the live schema for every table with school_id
+  and deletes from all of them, retrying parents last; one writer for single
+  and bulk deletion, with a per-tenant commit
+- guard_reason(): platform and demo tenants are refused from row data
+  (schools.is_demo) instead of an email allowlist in the delete code
+- 0028 migration + local boot: is_demo column, demo tenants backfilled
+- POST /website/admin/clients/bulk-delete (max 200) returns per-id
+  deleted/skipped so one blocker cannot abort the batch; both paths audited
+- AdminClientsPage: row checkboxes, select-all over the filtered rows only,
+  Delete selected (N), and one typed-DELETE confirm modal for single + bulk
