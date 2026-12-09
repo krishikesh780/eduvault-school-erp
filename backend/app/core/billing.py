@@ -61,6 +61,15 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "invoice_prefix": "INV",
     "quotation_prefix": "QUO",
     "default_tax_percent": 18,
+    # Plan-change policy. Every value here is data: the upgrade engine reads it
+    # and nothing about a tier is hardcoded. Empty/absent = the defaults below.
+    "proration_enabled": True,
+    "proration_mode": "daily",  # daily | none
+    "upgrade_effective": "immediate",  # immediate | next_cycle
+    "downgrade_effective": "next_cycle",
+    "cycle_change_effective": "immediate",
+    "proration_minimum_minor": 0,
+    "credit_carry_forward": False,
     "default_terms": (
         "Payment due within 7 days of the invoice date. "
         "Services are billed in advance for the selected cycle."
@@ -429,6 +438,7 @@ def plan_out(plan: BillingPlan, db=None, category: str = "") -> Dict[str, Any]:
         "is_active": bool(plan.is_active),
         "is_public": bool(plan.is_public),
         "is_featured": bool(getattr(plan, "is_featured", False)),
+        "proration_policy": getattr(plan, "proration_policy", "") or "",
         "sort_order": int(plan.sort_order or 100),
     }
 

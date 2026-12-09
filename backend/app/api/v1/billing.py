@@ -67,6 +67,7 @@ class PlanIn(BaseModel):
     is_active: bool = True
     is_public: bool = True
     is_featured: Optional[bool] = None
+    proration_policy: Optional[str] = None
     sort_order: int = 100
 
 
@@ -85,6 +86,9 @@ class SubscriptionIn(BaseModel):
     auto_renew: Optional[bool] = None
     notes: Optional[str] = None
     limits: Optional[Dict[str, Any]] = None
+    # "assignment" (default) is the manual override the desk has always used;
+    # "change" routes a plan switch through the prorated engine instead.
+    mode: str = "assignment"
 
 
 class ServiceIn(BaseModel):
@@ -127,6 +131,16 @@ class DocumentIn(BaseModel):
     tax_percent: Optional[float] = None
     notes: Optional[str] = None
     terms: Optional[str] = None
+
+
+class PlanChangeIn(BaseModel):
+    """Request a priced plan change. `confirm` turns a quote into an intent."""
+
+    plan_id: Optional[int] = None
+    billing_cycle: Optional[str] = None
+    note: str = ""
+    confirm: bool = False
+    apply_now: bool = False
 
 
 class PaymentIn(BaseModel):
@@ -288,6 +302,26 @@ def _expiry_info(sub: Optional[ClientSubscription]) -> dict:
         return {"state": "", "grace_ends_on": "", "days_left": None}
 
 
+def _pending_change_info(db: Session, school_id: int) -> Optional[dict]:
+    """The next change that will land on its own — the client banner reads this."""
+    try:
+        from app.core import plan_changes as PC
+
+        row = PC.pending_change(db, school_id)
+        if row is None:
+            return None
+        return {
+            "id": int(row.id),
+            "change_type": row.change_type or "",
+            "to_plan_name": row.to_plan_name or "",
+            "to_plan_code": row.to_plan_code or "",
+            "effective_on": row.effective_on or "",
+            "total_minor": int(row.total_minor or 0),
+        }
+    except Exception:  # noqa: BLE001 - payload must render even if the engine is unavailable
+        return None
+
+
 def _subscription_out(db: Session, school: School, sub: Optional[ClientSubscription]) -> dict:
     if not sub:
         return {
@@ -312,6 +346,7 @@ def _subscription_out(db: Session, school: School, sub: Optional[ClientSubscript
             "expiry_state": "",
             "grace_ends_on": "",
             "days_to_expiry": None,
+            "pending_change": _pending_change_info(db, school.id),
             "monthly_value": 0.0,
         }
     price_minor = int(sub.price_minor or 0)
@@ -328,6 +363,7 @@ def _subscription_out(db: Session, school: School, sub: Optional[ClientSubscript
         else plan_limits
     )
     expiry = _expiry_info(sub)
+    pending = _pending_change_info(db, school.id)
     return {
         "configured": True,
         "id": sub.id,
@@ -354,6 +390,7 @@ def _subscription_out(db: Session, school: School, sub: Optional[ClientSubscript
         "expiry_state": expiry.get("state", ""),
         "grace_ends_on": expiry.get("grace_ends_on", ""),
         "days_to_expiry": expiry.get("days_left"),
+        "pending_change": pending,
         "monthly_value": B.to_major(B.monthly_value_minor(price_minor, sub.billing_cycle)),
         "limits": limits,
         "overrides": P.parse_limits(sub.limits_json) if P.has_limits(getattr(sub, "limits_json", None)) else {},
@@ -968,6 +1005,8 @@ async def payment_webhook(provider_name: str, request: Request, db: Session = De
         int(parsed["school_id"]),
         parsed["plan_code"],
         provider_ref=payment.get("id") or "",
+        amount_minor=int(payment.get("amount") or 0) or None,
+        change_id=int(parsed["change_id"]) if parsed.get("change_id") else None,
     )
     return {"ok": bool(result.get("ok")), **result}
 
@@ -1110,6 +1149,9 @@ def update_plan(
         plan.custom_price = bool(body.custom_price)
     if body.is_featured is not None:
         plan.is_featured = bool(body.is_featured)
+    if body.proration_policy is not None:
+        policy_text = (body.proration_policy or "").strip().lower()
+        plan.proration_policy = policy_text if policy_text in ("", "prorate", "none") else ""
     plan.is_active = bool(body.is_active)
     plan.is_public = bool(body.is_public)
     plan.sort_order = int(body.sort_order or plan.sort_order or 100)
@@ -1376,6 +1418,38 @@ def save_subscription(
     if not sub:
         sub = ClientSubscription(school_id=school.id, plan_name="")
         db.add(sub)
+
+    # A plan *switch* goes through the prorated engine: one quote, one order, one
+    # entitlement pass. The plain assignment below stays for manual overrides
+    # (price, seats, dates) that the engine deliberately does not touch.
+    if (body.mode or "assignment").strip().lower() == "change" and body.plan_id is not None:
+        from app.core import plan_changes as PC
+
+        created = PC.create_change(
+            db,
+            school.id,
+            body.plan_id,
+            to_cycle=body.billing_cycle or None,
+            source="admin",
+            note=body.notes or "",
+            created_by="",
+            status="quoted",
+        )
+        if not created.get("id"):
+            raise HTTPException(status_code=404, detail="Plan not found.")
+        change = PC.open_change(db, school.id, created["id"])
+        if created.get("effective_on") and created["effective_on"] > _today():
+            PC.schedule(db, change)
+            created["status"] = "scheduled"
+        else:
+            result = PC.apply_change(db, change, source="admin")
+            created["status"] = "applied"
+            created["enabled_modules"] = result.get("enabled_modules", [])
+            created["disabled_modules"] = result.get("disabled_modules", [])
+        # Truthful response: the client's sidebar reads this same payload.
+        out = _subscription_out(db, school, _subscription(db, school.id))
+        out["plan_change"] = created
+        return out
 
     # Snapshot what the client had before this save. An order is only written when
     # the plan itself changes — a price tweak or an unassign is not a purchase.
@@ -2314,6 +2388,144 @@ def my_billing(
 
 
 # ── My Orders: the plans this tenant actually received ─────────────────────
+@router.get("/billing/me/plan-change/quote")
+def my_plan_change_quote(
+    plan_id: int = Query(..., ge=1),
+    billing_cycle: str = Query(""),
+    db: Session = Depends(get_db),
+    school: School = Depends(require_school_codes_school("billing.read")),
+):
+    """What would this switch cost today? Pure read — safe on every keystroke."""
+    from app.core import plan_changes as PC
+
+    return PC.quote(db, school.id, plan_id, billing_cycle or None)
+
+
+@router.post("/billing/me/plan-change")
+def my_plan_change(
+    body: PlanChangeIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_current_actor),
+):
+    """Quote, then record the intent, then (when nothing is owed) apply it.
+
+    The tenant is always taken from the token, never the body. A change that
+    costs money waits for payment; a zero-cost change (a scheduled downgrade, or
+    an upgrade the credit fully covers) lands immediately.
+    """
+    from app.core import plan_changes as PC
+
+    school = actor.get("school")
+    if school is None:
+        raise HTTPException(status_code=403, detail="Only client accounts change their plan.")
+    if body.plan_id is None:
+        raise HTTPException(status_code=400, detail="Choose a plan first.")
+    can_change = "billing.change" in set(actor.get("perms") or ())
+    if not can_change:
+        raise HTTPException(status_code=403, detail="You are not allowed to change this plan.")
+
+    priced = PC.quote(db, school.id, body.plan_id, body.billing_cycle or None)
+    if not priced.get("ok"):
+        raise HTTPException(status_code=404, detail="Plan not found.")
+    if not body.confirm:
+        return priced
+
+    created = PC.create_change(
+        db,
+        school.id,
+        body.plan_id,
+        to_cycle=body.billing_cycle or None,
+        source="client",
+        note=body.note,
+        created_by=getattr(actor.get("user"), "email", "") or "",
+        status="quoted",
+    )
+    if not created.get("id"):
+        raise HTTPException(status_code=400, detail="Could not price this change.")
+
+    change = PC.open_change(db, school.id, created["id"])
+    # Nothing to collect, or an admin-driven immediate change: land it now.
+    if int(created.get("total_minor") or 0) <= 0 or body.apply_now:
+        result = PC.apply_change(db, change, source="client")
+        _audit(
+            db,
+            "billing.plan_change.applied",
+            actor,
+            school_id=school.id,
+            target=f"plan:{created.get('to_plan_code')}",
+            request=request,
+            meta={"change_id": created["id"], "total_minor": created.get("total_minor")},
+        )
+        return {"ok": True, "status": "applied", "change": created, "result": result}
+
+    if created.get("effective_on") and created.get("effective_on") > _today():
+        PC.schedule(db, change)
+        created["status"] = "scheduled"
+
+    _audit(
+        db,
+        "billing.plan_change.quoted",
+        actor,
+        school_id=school.id,
+        target=f"plan:{created.get('to_plan_code')}",
+        request=request,
+        meta={
+            "change_id": created["id"],
+            "type": created.get("change_type"),
+            "credit_minor": created.get("credit_minor"),
+            "total_minor": created.get("total_minor"),
+        },
+    )
+    return {
+        "ok": True,
+        "status": created.get("status") or "awaiting_payment",
+        "change": created,
+        "payments_configured": _payments_configured(),
+    }
+
+
+@router.delete("/billing/me/plan-change/{change_id}")
+def my_cancel_plan_change(
+    change_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_current_actor),
+):
+    """Withdraw a scheduled change or an unpaid quote. Tenant-scoped lookup."""
+    from app.core import plan_changes as PC
+
+    school = actor.get("school")
+    if school is None:
+        raise HTTPException(status_code=403, detail="Only client accounts cancel a change.")
+    change = PC.open_change(db, school.id, change_id)
+    if change is None:
+        raise HTTPException(status_code=404, detail="Change not found.")
+    result = PC.cancel_change(
+        db, change, actor=getattr(actor.get("user"), "email", "") or "client"
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail="This change has already been applied.")
+    _audit(
+        db,
+        "billing.plan_change.cancelled",
+        actor,
+        school_id=school.id,
+        target=f"change:{change_id}",
+        request=request,
+    )
+    return result
+
+
+def _payments_configured() -> bool:
+    try:
+        from app.core import payments
+
+        return bool(payments.provider_configured())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 @router.get("/billing/me/orders")
 def my_orders(
     limit: int = Query(100, ge=1, le=500),
@@ -2369,6 +2581,158 @@ def admin_expire_sweep(
     from app.core.jobs import run_plan_expiry
 
     return run_plan_expiry(force=True)
+
+
+@router.get("/admin/billing/plan-changes")
+def admin_plan_changes(
+    school_id: Optional[int] = None,
+    status: str = "",
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_billing")),
+):
+    """Scheduled / applied plan changes across tenants, newest first."""
+    from app.core import plan_changes as PC
+    from app.models.models import ClientPlanChange
+
+    query = db.query(ClientPlanChange)
+    if school_id:
+        query = query.filter(ClientPlanChange.school_id == int(school_id))
+    wanted = (status or "").strip().lower()
+    if wanted and wanted in PC.CHANGE_TYPES + PC.FINAL_STATUSES + PC.OPEN_STATUSES:
+        query = query.filter(ClientPlanChange.status == wanted)
+    rows = query.order_by(ClientPlanChange.id.desc()).limit(limit).all()
+    return {"items": [PC.change_out(db, row) for row in rows], "count": len(rows)}
+
+
+@router.get("/admin/billing/clients/{school_id}/plan-change/quote")
+def admin_plan_change_quote(
+    school_id: int,
+    plan_id: int = Query(..., ge=1),
+    billing_cycle: str = Query(""),
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_billing")),
+):
+    """The same proration the client sees, for the desk to read out or override."""
+    from app.core import plan_changes as PC
+
+    _school_or_404(db, school_id)
+    return PC.quote(db, school_id, plan_id, billing_cycle or None)
+
+
+@router.post("/admin/billing/clients/{school_id}/plan-change")
+def admin_plan_change(
+    school_id: int,
+    body: PlanChangeIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(require_admin_perm("manage_billing")),
+):
+    """Quote, record, and (optionally) apply a plan change on a client's behalf."""
+    from app.core import plan_changes as PC
+
+    school = _school_or_404(db, school_id)
+    if body.plan_id is None:
+        raise HTTPException(status_code=400, detail="Choose a plan first.")
+
+    if not body.confirm:
+        return PC.quote(db, school.id, body.plan_id, body.billing_cycle or None)
+
+    created = PC.create_change(
+        db,
+        school.id,
+        body.plan_id,
+        to_cycle=body.billing_cycle or None,
+        source="admin",
+        note=body.note,
+        created_by="",
+        status="quoted",
+    )
+    if not created.get("id"):
+        raise HTTPException(status_code=400, detail="Could not price this change.")
+
+    change = PC.open_change(db, school.id, created["id"])
+    if body.apply_now:
+        result = PC.apply_change(db, change, source="admin")
+        created["status"] = "applied"
+    elif created.get("effective_on") and created.get("effective_on") > _today():
+        PC.schedule(db, change)
+        created["status"] = "scheduled"
+        result = None
+    else:
+        created["status"] = "awaiting_payment"
+        result = None
+
+    _audit(
+        db,
+        "billing.plan_change.admin",
+        actor,
+        school_id=school.id,
+        target=f"plan:{created.get('to_plan_code')}",
+        request=request,
+        meta={
+            "change_id": created["id"],
+            "type": created.get("change_type"),
+            "applied": bool(body.apply_now),
+            "total_minor": created.get("total_minor"),
+        },
+    )
+    return {"ok": True, "change": created, "result": result}
+
+
+@router.post("/admin/billing/plan-changes/{change_id}/apply")
+def admin_apply_plan_change(
+    change_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(require_admin_perm("manage_billing")),
+):
+    """Land a scheduled or unpaid change now (a confirmed bank transfer, say)."""
+    from app.core import plan_changes as PC
+    from app.models.models import ClientPlanChange
+
+    change = db.query(ClientPlanChange).filter(ClientPlanChange.id == int(change_id)).first()
+    if change is None:
+        raise HTTPException(status_code=404, detail="Change not found.")
+    result = PC.apply_change(db, change, source="admin")
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("reason") or "Could not apply this change.")
+    _audit(
+        db,
+        "billing.plan_change.applied",
+        actor,
+        school_id=int(change.school_id),
+        target=f"change:{change_id}",
+        request=request,
+    )
+    return result
+
+
+@router.post("/admin/billing/plan-changes/{change_id}/cancel")
+def admin_cancel_plan_change(
+    change_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(require_admin_perm("manage_billing")),
+):
+    from app.core import plan_changes as PC
+    from app.models.models import ClientPlanChange
+
+    change = db.query(ClientPlanChange).filter(ClientPlanChange.id == int(change_id)).first()
+    if change is None:
+        raise HTTPException(status_code=404, detail="Change not found.")
+    result = PC.cancel_change(db, change, actor="platform team")
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail="This change has already been applied.")
+    _audit(
+        db,
+        "billing.plan_change.cancelled",
+        actor,
+        school_id=int(change.school_id),
+        target=f"change:{change_id}",
+        request=request,
+    )
+    return result
 
 
 @router.get("/admin/billing/orders")

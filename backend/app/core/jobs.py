@@ -764,8 +764,29 @@ def run_once() -> Dict[str, Any]:
             "lead_steps": run_due_lead_steps(),
             "campaigns": run_due_campaigns(),
             "plan_expiry": run_plan_expiry(),
+            "plan_changes": run_due_plan_changes(),
             "at": _now().isoformat(),
         }
+
+
+def run_due_plan_changes() -> Dict[str, Any]:
+    """Land scheduled downgrades / deferred upgrades whose date has arrived.
+
+    Runs before the expiry sweep in the same tick so a scheduled change wins over
+    the free-tier fallback: the client asked to move, not to lapse.
+    """
+    from app.core.plan_changes import apply_due_changes
+    from app.db.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        return apply_due_changes(db)
+    except Exception as exc:  # noqa: BLE001 - a scheduler tick must not die
+        db.rollback()
+        log.warning("due plan-change sweep failed: %s", exc)
+        return {"error": str(exc)[:200], "applied": 0}
+    finally:
+        db.close()
 
 
 def run_plan_expiry(force: bool = False) -> Dict[str, Any]:

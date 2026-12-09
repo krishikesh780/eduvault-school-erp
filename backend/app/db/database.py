@@ -453,7 +453,21 @@ def init_db():
     _ensure_column("billing_plans", "modules_json", "TEXT DEFAULT '{}'")
     _ensure_column("billing_plans", "custom_price", "BOOLEAN DEFAULT FALSE")
     _ensure_column("billing_plans", "is_featured", "BOOLEAN DEFAULT FALSE")
+    _ensure_column("billing_plans", "proration_policy", "VARCHAR(20) DEFAULT ''")
     _ensure_column("client_subscriptions", "limits_json", "TEXT DEFAULT '{}'")
+    # Prorated plan-change intents (quote -> apply) and the credit/charge columns
+    # the order ledger needs to explain an upgrade without re-deriving it.
+    try:
+        from app.models.models import ClientPlanChange
+
+        _create_table(ClientPlanChange)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not ensure client_plan_changes table: %s", exc)
+    _ensure_column("client_orders", "change_type", "VARCHAR(20) DEFAULT ''")
+    _ensure_column("client_orders", "from_plan_code", "VARCHAR(40) DEFAULT ''")
+    _ensure_column("client_orders", "credit_minor", "INTEGER DEFAULT 0")
+    _ensure_column("client_orders", "amount_due_minor", "INTEGER DEFAULT 0")
+    _ensure_column("client_orders", "plan_change_id", "INTEGER")
     try:
         from app.models.models import PlanUsage
 

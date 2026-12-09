@@ -48,6 +48,7 @@ PERMISSION_CATALOG = [
     ("diary.write", "diary", "Write daily diary"),
     ("reports.read", "reports", "View reports & analytics"),
     ("billing.read", "billing", "View own plan & order history"),
+    ("billing.change", "billing", "Upgrade, downgrade or change the plan"),
     ("auth.users.manage", "auth", "Manage tenant users"),
     ("auth.roles.manage", "auth", "Manage custom roles"),
     ("audit.read", "audit", "View audit logs"),
@@ -81,7 +82,7 @@ _ALL_TENANT = [
     "materials.read", "materials.write",
     "diary.read", "diary.write",
     "reports.read", "auth.users.manage", "auth.roles.manage", "audit.read",
-    "billing.read",
+    "billing.read", "billing.change",
 ]
 
 _ALL_PLATFORM = [

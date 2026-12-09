@@ -255,6 +255,19 @@ def sync_subscription(
     if sub is None:
         return {"changed": False, "state": STATE_NONE}
     today = today or date.today()
+
+    # A scheduled plan change wins over the expiry fallback: the client chose to
+    # move tiers, so land that first and re-evaluate the new row.
+    try:
+        from app.core import plan_changes as PC
+
+        change = PC.pending_change(db, int(sub.school_id))
+        if change is not None and (change.effective_on or "") <= today.isoformat():
+            PC.apply_change(db, change, source="job")
+            db.refresh(sub)
+    except Exception:  # noqa: BLE001 - the expiry path must still run
+        db.rollback()
+
     info = expiry_state(sub, today)
     state = info["state"]
 

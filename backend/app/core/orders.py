@@ -44,6 +44,11 @@ def record_plan_order(
     renews_on: str = "",
     price_minor: Optional[int] = None,
     cycle: Optional[str] = None,
+    change_type: str = "",
+    from_plan_code: str = "",
+    credit_minor: int = 0,
+    amount_due_minor: Optional[int] = None,
+    plan_change_id: Optional[int] = None,
 ) -> Optional[ClientOrder]:
     """Append one order for a plan the tenant has just been granted.
 
@@ -79,6 +84,11 @@ def record_plan_order(
         reference=ref,
         started_on=(started_on or date.today().isoformat())[:10],
         renews_on=(renews_on or "")[:10],
+        change_type=(change_type or "")[:20],
+        from_plan_code=(from_plan_code or "").strip().lower()[:40],
+        credit_minor=max(0, int(credit_minor or 0)),
+        amount_due_minor=max(0, int(amount_due_minor if amount_due_minor is not None else price)),
+        plan_change_id=int(plan_change_id) if plan_change_id else None,
     )
     db.add(row)
     db.commit()
@@ -113,6 +123,13 @@ def order_out(row: ClientOrder) -> Dict[str, Any]:
         "reference": row.reference or "",
         "started_on": row.started_on or "",
         "renews_on": row.renews_on or "",
+        "change_type": row.change_type or "",
+        "from_plan_code": row.from_plan_code or "",
+        "credit_minor": int(row.credit_minor or 0),
+        "credit": round(int(row.credit_minor or 0) / 100, 2),
+        "amount_due_minor": int(row.amount_due_minor or 0),
+        "amount_due": round(int(row.amount_due_minor or 0) / 100, 2),
+        "plan_change_id": row.plan_change_id,
         "created_at": row.created_at.isoformat() if row.created_at else "",
     }
 
