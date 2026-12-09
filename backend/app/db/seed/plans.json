@@ -3,7 +3,7 @@
     {
       "code": "free",
       "name": "Free Trial",
-      "description": "A working website and dashboard, free forever. No card, no expiry.",
+      "description": "A working website, any one theme from your industry to design, and the dashboard. Free forever, no card.",
       "price": 0,
       "billing_cycle": "monthly",
       "sort_order": 5,
@@ -16,14 +16,15 @@
       "features": [
         "Website builder for all categories",
         "1 AI website build",
+        "Any 1 theme from your industry",
+        "Design editor with unlimited edits",
         "Dashboard & notice board",
-        "1 website theme",
         "1 team seat"
       ],
       "not_included": [
-        "No design / theme editor",
         "No online enquiry form",
-        "No custom domain"
+        "No custom domain",
+        "No team accounts"
       ],
       "limits": {
         "theme_edits_per_month": 0,
@@ -39,7 +40,7 @@
         "api_access": false,
         "priority_support": false,
         "white_label": false,
-        "theme_editor": false,
+        "theme_editor": true,
         "site_editor": false,
         "email_scheduler": false,
         "setup_support": false,

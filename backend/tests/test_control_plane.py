@@ -111,14 +111,17 @@ def test_plan_card_is_a_summary_not_a_spec_sheet():
         assert not card["warnings"], f"{code}: {card['warnings']}"
 
 
-def test_free_tier_does_not_sell_the_design_editor():
+def test_free_tier_sells_one_editable_theme():
+    """Free = any one theme from your industry, and you may design it."""
     from app.core import plans as P
 
     free = next(p for p in P.DEFAULT_PLANS if p["code"] == "free")
-    assert free["limits"]["theme_editor"] is False
+    assert free["limits"]["theme_editor"] is True
+    assert free["limits"]["themes_available"] == 1
     card = P.plan_card(free["limits"], free["features"], free["not_included"])
-    assert not any("theme edit" in line.lower() for line in card["included"])
-    assert any("editor" in line.lower() for line in card["excluded"])
+    joined = " ".join(card["included"]).lower()
+    assert "theme" in joined and "design editor" in joined
+    assert not any("theme editor" in line.lower() or "design /" in line.lower() for line in card["excluded"])
 
 
 def test_no_hardcoded_vertical_lists_in_ui():

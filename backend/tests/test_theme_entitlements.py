@@ -41,7 +41,7 @@ def _rows(category="school", count=8):
 
 @pytest.mark.parametrize(
     "code,edits,themes,editor",
-    [("free", 0, 1, False), ("starter", 5, 5, True), ("growth", 0, 0, True)],
+    [("free", 0, 1, True), ("starter", 5, 5, True), ("growth", 0, 0, True)],
 )
 def test_plan_ladder_matches_pricing(code, edits, themes, editor):
     import json
@@ -55,14 +55,15 @@ def test_plan_ladder_matches_pricing(code, edits, themes, editor):
     assert row["limits"]["theme_editor"] is editor
 
 
-def test_free_plan_cannot_edit_design(monkeypatch):
-    _patch(monkeypatch, _limits(theme_edits_per_month=0, themes_available=1), used_themes=0)
+def test_free_plan_can_design_its_one_theme(monkeypatch):
+    """Free = any one theme of your industry, and unlimited edits on it."""
+    _patch(monkeypatch, _limits(theme_edits_per_month=0, themes_available=1, theme_editor=True), used_themes=0)
     ok, reason, _usage = P.theme_can_be_edited(None, 1, "royal", require_editor=True)
-    assert ok is False and "editor" in reason.lower()
+    assert ok is True, reason
 
 
 def test_free_plan_can_still_switch_theme(monkeypatch):
-    _patch(monkeypatch, _limits(theme_edits_per_month=0, themes_available=1), used_themes=0)
+    _patch(monkeypatch, _limits(theme_edits_per_month=0, themes_available=1, theme_editor=True), used_themes=0)
     ok, _reason, _usage = P.theme_can_be_edited(None, 1, "royal")
     assert ok is True
 
@@ -104,13 +105,42 @@ def test_growth_is_unlimited(monkeypatch):
     assert P.theme_can_be_edited(None, 1, "brand-new", require_editor=True)[0] is True
 
 
-@pytest.mark.parametrize(
-    "theme_cap,expected",
-    [(1, ["t0"]), (5, ["t0", "t1", "t2", "t3", "t4"]), (0, [f"t{i}" for i in range(8)])],
-)
-def test_allowed_theme_keys_follow_the_cap(monkeypatch, theme_cap, expected):
-    _patch(monkeypatch, _limits(themes_available=theme_cap))
-    assert P.allowed_theme_keys(None, 1, "school", _rows()) == expected
+def test_allowed_theme_keys_offer_any_design_until_the_cap_is_spent(monkeypatch):
+    """The cap is how many you may keep, not which ones — free gets a choice."""
+    _patch(monkeypatch, _limits(themes_available=1))
+    assert P.allowed_theme_keys(None, 1, "school", _rows()) == [f"t{i}" for i in range(8)]
+    monkeypatch.setattr(
+        P,
+        "usage_summary",
+        lambda db, school_id, period=None: {
+            "period": "2026-12",
+            "theme_edits_used": 1,
+            "themes_edited": ["t5"],
+            "ai_builds_used": 0,
+        },
+    )
+    assert P.allowed_theme_keys(None, 1, "school", _rows()) == ["t5"]
+
+
+def test_allowed_theme_keys_follow_the_cap(monkeypatch):
+    _patch(monkeypatch, _limits(themes_available=5))
+    assert P.allowed_theme_keys(None, 1, "school", _rows()) == [f"t{i}" for i in range(8)]
+    monkeypatch.setattr(
+        P,
+        "usage_summary",
+        lambda db, school_id, period=None: {
+            "period": "2026-12",
+            "theme_edits_used": 5,
+            "themes_edited": ["t0", "t1", "t2", "t3", "t4"],
+            "ai_builds_used": 0,
+        },
+    )
+    assert P.allowed_theme_keys(None, 1, "school", _rows()) == ["t0", "t1", "t2", "t3", "t4"]
+
+
+def test_unlimited_plan_unlocks_every_theme(monkeypatch):
+    _patch(monkeypatch, _limits(themes_available=0))
+    assert P.allowed_theme_keys(None, 1, "school", _rows()) == [f"t{i}" for i in range(8)]
 
 
 def test_allowed_theme_keys_stay_in_category(monkeypatch):

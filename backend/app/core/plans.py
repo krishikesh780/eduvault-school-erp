@@ -958,7 +958,14 @@ def theme_can_be_edited(
 
 
 def allowed_theme_keys(db: Session, school_id: int, category: str, rows) -> list:
-    """Theme keys unlocked by the plan, in catalogue order."""
+    """Theme keys the plan unlocks, in catalogue order.
+
+    A cap is **how many designs the tenant may keep**, not *which* ones: until
+    the allowance is spent every design of their own industry is selectable, so
+    the free tier is "any one theme of your choice", not one hard-coded theme.
+    Once the picks are used up the list narrows to the themes they already
+    have, which is what makes a further switch an upgrade prompt.
+    """
     limits, _ = resolve_limits(db, school_id)
     cap = _as_int(limits.get("themes_available"))
     cat = (category or "school").strip().lower()
@@ -968,7 +975,11 @@ def allowed_theme_keys(db: Session, school_id: int, category: str, rows) -> list
     keys = [r.theme_key for r in ordered]
     if cap == UNLIMITED or cap >= len(keys):
         return keys
-    return keys[:cap]
+    used_keys = set(usage_summary(db, school_id)["themes_edited"])
+    used = [key for key in keys if key in used_keys]
+    if len(used) < cap:
+        return keys
+    return used
 
 
 def entitlements_out(
