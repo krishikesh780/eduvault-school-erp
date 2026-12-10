@@ -113,6 +113,36 @@ NOTICE_FILE_TYPES = {
 }
 
 
+COMPLIANCE_CERT_TYPES = {
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+
+
+@router.post("/compliance-cert")
+async def upload_compliance_cert(
+    file: UploadFile = File(...),
+    _: dict = Depends(get_media_actor),
+):
+    """Drug licence certificate or registered pharmacist certificate (PDF / image)."""
+    data = await file.read()
+    if not data or len(data) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Certificate must be under 10 MB.")
+
+    original = (file.filename or "certificate").strip()
+    suffix = ("." + original.rsplit(".", 1)[-1].lower()) if "." in original else ""
+    content_type = COMPLIANCE_CERT_TYPES.get(suffix)
+    if not content_type:
+        raise HTTPException(status_code=400, detail="Use PDF, JPG, PNG or WEBP.")
+
+    fname = f"cert_{uuid.uuid4().hex[:14]}{suffix}"
+    url = save_bytes(f"pharmacy_certs/{fname}", data, content_type)
+    return {"url": url}
+
+
 @router.post("/notice-attachment")
 async def upload_notice_attachment(
     file: UploadFile = File(...),

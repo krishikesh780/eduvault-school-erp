@@ -434,6 +434,8 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
   const isPharmacySite = String(site?.category || w?.category || '').toLowerCase() === 'pharmacy';
   if (isPharmacySite && !slugOverride && site) {
     navLinks.push({ id: 'price_list', label: 'Price List', to: `/pharmacy/${slug}/catalog` });
+    // UP FSDA disclosure: licence + registered pharmacist + weekly stock.
+    navLinks.push({ id: 'compliance', label: 'Licence & Pharmacist', to: `/pharmacy/${slug}/compliance` });
   }
 
   // ── Editor bridge: which page is open, and which pages exist ────────────────
@@ -594,7 +596,11 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
 
   const waHref = whatsappLink(
     w.whatsapp || w.phone,
-    `Hello ${w.brand_name}, I would like information about admissions for ${admissionSession(w)}.`,
+    // A pharmacy is not selling admissions — the prefilled message asks about
+    // medicine availability instead of an academic session.
+    isPharmacySite
+      ? `Hello ${w.brand_name}, I would like to check medicine availability and price.`
+      : `Hello ${w.brand_name}, I would like information about admissions for ${admissionSession(w)}.`,
   );
 
   // Plan gate: the free tier has no enquiry form, so every form is replaced by

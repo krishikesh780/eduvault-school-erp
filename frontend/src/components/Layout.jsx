@@ -393,6 +393,7 @@ export default function Layout({ children }) {
     label: p.label,
     icon: ADMIN_ICONS[p.icon] || LayoutDashboard,
     key: p.key,
+    group: p.group || '',
     external: Boolean(p.external),
     badge:
       p.key === 'clients'
@@ -407,17 +408,17 @@ export default function Layout({ children }) {
     ? adminNavFromRegistry.length
       ? adminNavFromRegistry
       : [
-          { to: '/admin/clients', label: 'Clients & Schools', icon: Building2, tour: 'nav-clients', badge: pendingCount },
-          { to: '/admin/website-requests', label: 'Website Requests', icon: Inbox, badge: designRequests },
-          { to: '/admin/saas-website', label: 'Platform Website', icon: Monitor },
-          { to: '/admin/billing', label: 'Billing & Subscriptions', icon: ReceiptIndianRupee },
-          { to: '/admin/themes', label: 'Themes & Templates', icon: Palette },
-          { to: '/admin/plugins', label: 'Plugins & Modules', icon: Blocks },
-          { to: '/admin/ai-studio', label: 'AI Studio', icon: Sparkles },
-          { to: '/admin/automation', label: 'Automation & Emails', icon: Workflow },
-          { to: '/admin/security', label: 'Security & Audit', icon: ShieldCheck },
-          { to: '/admin/settings', label: 'Team & Settings', icon: Settings },
-          { to: '/site', label: 'Live Site', icon: ExternalLink, external: true },
+          { to: '/admin/saas-website', label: 'Platform Website', icon: Monitor, group: 'My Platform' },
+          { to: '/admin/automation', label: 'Automation & Emails', icon: Workflow, group: 'My Platform' },
+          { to: '/admin/security', label: 'Security & Audit', icon: ShieldCheck, group: 'My Platform' },
+          { to: '/admin/settings', label: 'Team & Settings', icon: Settings, group: 'My Platform' },
+          { to: '/admin/clients', label: 'Client Control', icon: Building2, tour: 'nav-clients', badge: pendingCount, group: 'Client Operations' },
+          { to: '/admin/billing', label: 'Billing & Subscriptions', icon: ReceiptIndianRupee, group: 'Client Operations' },
+          { to: '/admin/themes', label: 'Themes & Templates', icon: Palette, group: 'Client Operations' },
+          { to: '/admin/website-requests', label: 'Website Requests', icon: Inbox, badge: designRequests, group: 'Client Operations' },
+          { to: '/admin/plugins', label: 'Plugins & Modules', icon: Blocks, group: 'Client Operations' },
+          { to: '/admin/ai-studio', label: 'AI Studio', icon: Sparkles, group: 'Client Operations' },
+          { to: '/site', label: 'Live Site', icon: ExternalLink, external: true, group: '' },
         ]
     : clientNav;
 
@@ -511,7 +512,7 @@ export default function Layout({ children }) {
           )}
           {navItems.map(({ to, label, icon: Icon, tour, badge, external, status }, idx) => {
             const prevGroup = idx > 0 ? navItems[idx - 1].group : null;
-            const showGroup = !isAdmin && navItems[idx].group && navItems[idx].group !== prevGroup;
+            const showGroup = Boolean(navItems[idx].group) && navItems[idx].group !== prevGroup;
             const itemClass = (isActive) =>
               `flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold transition-all ${
                 isActive
@@ -546,7 +547,11 @@ export default function Layout({ children }) {
             return (
               <React.Fragment key={`${to}-${idx}`}>
                 {showGroup && (
-                  <div className="px-3 pt-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <div
+                    className={`px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 ${
+                      idx === 0 ? 'pt-1' : 'pt-3'
+                    }`}
+                  >
                     {navItems[idx].group}
                   </div>
                 )}

@@ -134,6 +134,17 @@ DEFAULT_MODULES: List[Dict[str, Any]] = [
         "sort_order": 55,
     },
     {
+        "module_key": "compliance",
+        "label": "Compliance & Licences",
+        "group_label": "Growth",
+        "icon": "ShieldCheck",
+        "path": "/pharmacy/compliance",
+        "permission": "compliance.read",
+        "description": "UP FSDA disclosures — drug licence, pharmacist, premises, stock and PTR/PTC.",
+        "is_core": False,
+        "sort_order": 56,
+    },
+    {
         "module_key": "website",
         "label": "AI Website Builder",
         "group_label": "Growth",
@@ -951,7 +962,7 @@ def admin_features_overview(
 
     # Pharmacy adoption: tenants of that vertical with at least one store module
     # switched on (the Super Admin console shows this as the vertical's usage).
-    pharmacy_keys = ("inventory", "purchases", "sales", "catalog")
+    pharmacy_keys = ("inventory", "purchases", "sales", "catalog", "compliance")
     defaults = {m.module_key: bool(m.default_enabled) for m in modules}
     pharmacy_clients = sum(
         1

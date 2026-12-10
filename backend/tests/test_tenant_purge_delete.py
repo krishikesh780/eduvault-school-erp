@@ -100,6 +100,62 @@ def _counts(school_id: int) -> dict:
         db.close()
 
 
+def test_bulk_delete_is_one_statement_per_table_not_per_client():
+    """Deleting 3 clients must not cost 3x the statements of deleting 1.
+
+    The old path introspected the schema and issued ~44 deletes for every single
+    client; on a hosted Postgres that is what made a 25-client wipe feel hung.
+    """
+    import sqlalchemy as sa
+    from app.db.database import engine
+
+    counter = {"n": 0}
+
+    def count(*_args, **_kwargs):
+        counter["n"] += 1
+
+    with TestClient(app) as client:
+        _, sid_one, _ = _register(client)
+        _, sid_two, _ = _register(client)
+        _, sid_three, _ = _register(client)
+        admin = _admin(client)
+
+        # Warm the schema cache so the measurement is the purge, not discovery.
+        from app.core.tenant_purge import tenant_scoped_tables
+        from app.db.database import SessionLocal
+
+        warm = SessionLocal()
+        try:
+            tenant_scoped_tables(warm)
+        finally:
+            warm.close()
+
+        sa.event.listen(engine, "before_cursor_execute", count)
+        try:
+            res = client.post(
+                "/api/v1/website/admin/clients/bulk-delete",
+                json={"school_ids": [sid_one]},
+                headers=admin,
+            )
+            assert res.status_code == 200, res.text
+            one = counter["n"]
+            counter["n"] = 0
+            res = client.post(
+                "/api/v1/website/admin/clients/bulk-delete",
+                json={"school_ids": [sid_two, sid_three]},
+                headers=admin,
+            )
+            assert res.status_code == 200, res.text
+            two = counter["n"]
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", count)
+
+        assert set(res.json()["deleted"]) == {sid_two, sid_three}
+        # One extra id adds at most a few statements (guards + audit), nowhere
+        # near another full sweep of the tenant tables.
+        assert two <= one + 12, (one, two)
+
+
 def test_bulk_delete_removes_every_tenant_row():
     with TestClient(app) as client:
         headers, sid_a, _ = _register(client)

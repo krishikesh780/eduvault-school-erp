@@ -118,12 +118,13 @@ _STRUCTURE: Dict[str, Dict[str, Any]] = {
     "pharmacy": {
         "emoji": "💊",
         "edu": False,
-        "module_keys": ["inventory", "purchases", "sales", "catalog"],
+        "module_keys": ["inventory", "purchases", "sales", "catalog", "compliance"],
         "module_labels": {
             "inventory": "Stock & Batches",
             "purchases": "Purchase Bills",
             "sales": "Sales Bills",
             "catalog": "Public Price List",
+            "compliance": "Compliance & Licences",
             "admissions": "Orders & Refills",
             "notices": "Announcements",
             "inquiries": "Enquiries",
@@ -133,6 +134,7 @@ _STRUCTURE: Dict[str, Dict[str, Any]] = {
             "purchases": "Stock",
             "sales": "Billing",
             "catalog": "Growth",
+            "compliance": "Growth",
         },
     },
     "pathology": {
@@ -267,15 +269,16 @@ def seed_categories(db: Session) -> None:
 # Admin who later removes a module is never overruled by a reboot.
 _SEED_PATCHES: Dict[str, Dict[str, Any]] = {
     "pharmacy": {
-        "marker": "pharmacy_modules_v1",
-        "module_keys": ["inventory", "purchases", "sales", "catalog"],
+        "marker": "pharmacy_modules_v2",
+        "module_keys": ["inventory", "purchases", "sales", "catalog", "compliance"],
         "module_labels": {
             "inventory": "Stock & Batches",
             "purchases": "Purchase Bills",
             "sales": "Sales Bills",
             "catalog": "Public Price List",
+            "compliance": "Compliance & Licences",
         },
-        "module_groups": {"inventory": "Stock", "purchases": "Stock", "sales": "Billing", "catalog": "Growth"},
+        "module_groups": {"inventory": "Stock", "purchases": "Stock", "sales": "Billing", "catalog": "Growth", "compliance": "Growth"},
     },
 }
 

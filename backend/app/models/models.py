@@ -1261,6 +1261,7 @@ class PharmacyProduct(Base):
     id = Column(Integer, primary_key=True, index=True)
     school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
     name = Column(String(200), nullable=False)
+    generic_name = Column(String(200), default="")  # hospital disclosure: generic/salt name
     brand = Column(String(160), default="")  # company / manufacturer
     category = Column(String(60), default="Tablet", index=True)  # Tablet, Syrup, Injection...
     pack_size = Column(String(60), default="")  # "10 tab", "100 ml"
@@ -1377,12 +1378,14 @@ class PharmacySaleItem(Base):
 
 
 class PharmacyImportJob(Base):
-    """A PDF bill upload. Parsed rows always need human review before commit."""
+    """A PDF bill upload or a register/paper stock upload. Rows always need
+    human review before commit."""
 
     __tablename__ = "pharmacy_import_jobs"
 
     id = Column(Integer, primary_key=True, index=True)
     school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    kind = Column(String(20), default="bill")  # bill | stock
     pdf_url = Column(String(400), default="")
     original_name = Column(String(240), default="")
     provider = Column(String(30), default="text")  # text | table | ai
@@ -1424,4 +1427,52 @@ class PharmacyCatalogPublication(Base):
     published_by = Column(String(160), default="")
     published_at = Column(DateTime(timezone=True), default=_now)
     created_at = Column(DateTime(timezone=True), default=_now)
+
+
+class PharmacyComplianceProfile(Base):
+    """UP FSDA statutory disclosures for one pharmacy store (draft → publish).
+
+    Draft columns are edited from the client dashboard; `published_json` is the
+    immutable snapshot served on the public compliance page.
+    """
+
+    __tablename__ = "pharmacy_compliance_profiles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), unique=True, nullable=False)
+
+    # Drug licence
+    dl_number = Column(String(80), default="")
+    dl_form = Column(String(20), default="20")  # 20 | 21
+    dl_holder_name = Column(String(200), default="")
+    dl_issuing_authority = Column(String(200), default="")
+    dl_valid_from = Column(String(10), default="")  # YYYY-MM-DD
+    dl_valid_to = Column(String(10), default="")
+    dl_cert_url = Column(String(300), default="")
+
+    # Registered pharmacist
+    pharmacist_name = Column(String(200), default="")
+    pharmacist_reg_no = Column(String(80), default="")
+    pharmacist_council = Column(String(200), default="")
+    pharmacist_valid_from = Column(String(10), default="")
+    pharmacist_valid_to = Column(String(10), default="")
+    pharmacist_photo_url = Column(String(300), default="")
+
+    # Licensed premises
+    premises_line1 = Column(String(240), default="")
+    premises_line2 = Column(String(240), default="")
+    premises_city = Column(String(100), default="")
+    premises_state = Column(String(100), default="")
+    premises_pin = Column(String(20), default="")
+    premises_phone = Column(String(40), default="")
+
+    # Hospital pharmacy pricing transparency (PTR / PTC / MRP)
+    is_hospital_pharmacy = Column(Boolean, default=False)
+
+    # Publish state
+    is_published = Column(Boolean, default=False, index=True)
+    published_json = Column(Text, default="{}")
+    published_at = Column(DateTime(timezone=True), nullable=True)
+    published_by = Column(String(160), default="")
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
 

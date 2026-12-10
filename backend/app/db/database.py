@@ -569,6 +569,7 @@ def init_db():
             PharmacyBatch,
             PharmacyCatalogPublication,
             PharmacyCatalogSetting,
+            PharmacyComplianceProfile,
             PharmacyImportJob,
             PharmacyProduct,
             PharmacyPurchase,
@@ -587,10 +588,15 @@ def init_db():
             PharmacyImportJob,
             PharmacyCatalogSetting,
             PharmacyCatalogPublication,
+            PharmacyComplianceProfile,
         ):
             _create_table(_model)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure pharmacy tables: %s", exc)
+    # UP FSDA: generic/salt name on existing products (dev-only additive column).
+    _ensure_column("pharmacy_products", "generic_name", "VARCHAR(200) DEFAULT ''")
+    # Register/paper stock import mode (dev-only additive column).
+    _ensure_column("pharmacy_import_jobs", "kind", "VARCHAR(20) DEFAULT 'bill'")
     # Public notice board: exam/result/activity details with image + file attachment.
     _ensure_column("school_notices", "event_date", "VARCHAR(20) DEFAULT ''")
     _ensure_column("school_notices", "image_url", "VARCHAR(500) DEFAULT ''")

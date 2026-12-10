@@ -1039,6 +1039,34 @@ def plan_catalog(
     return data
 
 
+@router.post("/admin/billing/plans/preview")
+def preview_plan(
+    body: PlanIn,
+    actor: dict = Depends(require_admin_perm("manage_billing")),
+):
+    """Card lines for an unsaved draft — the same function `plan_out` uses.
+
+    Read-only: no row, no audit. The editor calls this while typing so its
+    preview cannot drift from what `GET /public/plans` will publish.
+    """
+    code = (body.code or body.name or "").strip().lower().replace(" ", "-")[:40]
+    limits = P.normalize_limits(
+        body.limits,
+        P.default_limits_for_code(code) if body.limits is None else P.SAFE_DEFAULTS,
+    )
+    features = [str(f).strip() for f in (body.features or []) if str(f).strip()]
+    not_included = [str(f).strip() for f in (body.not_included or []) if str(f).strip()]
+    return {
+        "code": code,
+        "billing_cycle": B.normalize_cycle(body.billing_cycle),
+        "billing_cycle_label": B.cycle_label(body.billing_cycle),
+        "limits": limits,
+        "features": features,
+        "not_included": not_included,
+        **B.plan_card_out(limits, features, not_included),
+    }
+
+
 @router.post("/admin/billing/plans")
 def create_plan(
     body: PlanIn,

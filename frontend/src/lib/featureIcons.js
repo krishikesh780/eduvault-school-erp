@@ -18,6 +18,7 @@ import {
   QrCode,
   ReceiptIndianRupee,
   Settings,
+  ShieldCheck,
   Sparkles,
   Truck,
   Users,
@@ -46,6 +47,7 @@ export const FEATURE_ICONS = {
   Truck,
   ReceiptIndianRupee,
   QrCode,
+  ShieldCheck,
 };
 
 export function resolveFeatureIcon(name) {

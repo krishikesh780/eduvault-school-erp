@@ -111,8 +111,13 @@ export default function ImportReviewPage() {
         method: 'POST',
         body: JSON.stringify({ ...header, rows: cleanRows }),
       });
-      toast.success(`Saved to stock — bill total ${money(res.purchase?.total || 0)}`);
-      navigate('/pharmacy/purchases');
+      if (job?.kind === 'stock') {
+        toast.success(`${res.rows_saved} stock row(s) saved`);
+        navigate('/pharmacy/inventory');
+      } else {
+        toast.success(`Saved to stock — bill total ${money(res.purchase?.total || 0)}`);
+        navigate('/pharmacy/purchases');
+      }
     } catch (err) {
       toast.error(err.message || 'Could not save to stock');
     } finally {
@@ -132,11 +137,11 @@ export default function ImportReviewPage() {
     <div className="mx-auto max-w-6xl space-y-4 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <button type="button" onClick={() => navigate('/pharmacy/purchases')} className="mb-1 inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800">
-            <ArrowLeft className="h-3.5 w-3.5" /> Purchase bills
+          <button type="button" onClick={() => navigate(job?.kind === 'stock' ? '/pharmacy/inventory' : '/pharmacy/purchases')} className="mb-1 inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800">
+            <ArrowLeft className="h-3.5 w-3.5" /> {job?.kind === 'stock' ? 'Inventory' : 'Purchase bills'}
           </button>
           <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900">
-            <FileWarning className="h-5 w-5 text-brand-600" /> Review extracted bill
+            <FileWarning className="h-5 w-5 text-brand-600" /> {job?.kind === 'stock' ? 'Review register rows' : 'Review extracted bill'}
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
             {job?.original_name} · {job?.provider === 'ai' ? 'AI extraction' : job?.provider === 'table' ? 'Table extraction' : 'Manual grid'} ·{' '}
@@ -145,7 +150,7 @@ export default function ImportReviewPage() {
               <>
                 {' · '}
                 <a href={resolveMediaUrl(job.pdf_url)} target="_blank" rel="noreferrer" className="font-semibold text-brand-700 hover:underline">
-                  open PDF
+                  open file
                 </a>
               </>
             ) : null}
@@ -165,23 +170,25 @@ export default function ImportReviewPage() {
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">{job.error}</div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-3 sm:grid-cols-4">
-        <Field label="Supplier">
-          <input value={header.supplier_name} onChange={(e) => setHeader({ ...header, supplier_name: e.target.value })} className={inputCls} />
-        </Field>
-        <Field label="Bill no">
-          <input value={header.bill_no} onChange={(e) => setHeader({ ...header, bill_no: e.target.value })} className={inputCls} />
-        </Field>
-        <Field label="Bill date">
-          <input type="date" value={header.bill_date} onChange={(e) => setHeader({ ...header, bill_date: e.target.value })} className={inputCls} />
-        </Field>
-        <div className="flex items-end text-[11px] text-slate-600">
-          <div>
-            Subtotal {money(totals.subtotal)} · GST {money(totals.tax)}
-            <div className="font-bold text-slate-900">Total {money(totals.subtotal + totals.tax)}</div>
+      {job?.kind !== 'stock' ? (
+        <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-3 sm:grid-cols-4">
+          <Field label="Supplier">
+            <input value={header.supplier_name} onChange={(e) => setHeader({ ...header, supplier_name: e.target.value })} className={inputCls} />
+          </Field>
+          <Field label="Bill no">
+            <input value={header.bill_no} onChange={(e) => setHeader({ ...header, bill_no: e.target.value })} className={inputCls} />
+          </Field>
+          <Field label="Bill date">
+            <input type="date" value={header.bill_date} onChange={(e) => setHeader({ ...header, bill_date: e.target.value })} className={inputCls} />
+          </Field>
+          <div className="flex items-end text-[11px] text-slate-600">
+            <div>
+              Subtotal {money(totals.subtotal)} · GST {money(totals.tax)}
+              <div className="font-bold text-slate-900">Total {money(totals.subtotal + totals.tax)}</div>
+            </div>
           </div>
         </div>
-      </div>
+      ) : null}
 
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
         <div className="min-w-[860px]">
