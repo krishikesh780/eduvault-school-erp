@@ -2044,6 +2044,20 @@ def _dns_instructions(
 
     last = {} if is_preview else _json_safe(getattr(site, "dns_last_check_json", "") or "")
     connection = _connection_state(site, live, registrar, bool(domain), {} if is_preview else last)
+    # Keep only checks that still compare against the records we now show: a
+    # check from before a provider/record change must not paint "Wrong" on a
+    # live domain (its `expected` was a different target).
+    checks: list[dict] = []
+    for check in last.get("checks") or []:
+        key = str(check.get("key") or "")
+        expected = str(check.get("expected") or "")
+        if key == "www" and target not in expected:
+            continue
+        if key == "apex" and not any(ip in expected for ip in apex_ips):
+            continue
+        if key == "platform" and platform_txt and platform_txt not in expected:
+            continue
+        checks.append(check)
 
     return {
         "domain": domain,
@@ -2072,7 +2086,7 @@ def _dns_instructions(
         "steps": steps,
         "docs_url": registrar.get("docs_url") or summary.get("docs_url") or "",
         "connection": connection,
-        "checks": last.get("checks") or [],
+        "checks": checks,
         "checked_at": last.get("checked_at") or "",
     }
 
