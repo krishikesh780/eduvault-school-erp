@@ -476,7 +476,7 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
             className="inline-flex items-center justify-center gap-1 rounded-md bg-[#EE6330] px-3 py-1.5 text-[10px] font-semibold text-white hover:bg-[#d95526] disabled:opacity-40"
           >
             {busy === 'save' ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-            {storedDomain ? (isDirty ? 'Save changes' : 'Re-save domain') : 'Add domain'}
+            {storedDomain ? (isDirty ? 'Save changes' : 'Save domain') : 'Add domain'}
           </button>
           {storedDomain ? (
             <button
