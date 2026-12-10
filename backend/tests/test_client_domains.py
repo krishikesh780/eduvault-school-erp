@@ -14,6 +14,8 @@ import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 _TEST_DB = Path(tempfile.gettempdir()) / "eduvault_ci_client_domains.db"
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{_TEST_DB.as_posix()}")
 os.environ.setdefault("RUN_DB_SEED", "1")
@@ -62,6 +64,20 @@ def _admin(client) -> dict:
     res = client.post("/api/v1/auth/login", json={"email": "admin@eduvault.in", "password": "admin123"})
     assert res.status_code == 200, res.text
     return {"Authorization": f"Bearer {res.json()['access_token']}"}
+
+
+@pytest.fixture(autouse=True)
+def _offline_registrar(monkeypatch):
+    """Never hit DNS-over-HTTPS from unit tests: the panel copy is deterministic."""
+    from app.api.v1 import website as website_mod
+
+    fallback = {
+        "id": "other", "label": "", "panel_url": "", "docs_url": "",
+        "note": "", "auto": False, "nameservers": [],
+    }
+    monkeypatch.setattr(
+        website_mod, "_registrar_info", lambda domain, allow_network=True: dict(fallback)
+    )
 
 
 def _register(client) -> tuple[dict, int, str]:
@@ -353,3 +369,136 @@ def test_auto_apply_reports_unsupported_registrar(monkeypatch):
         assert body["state"] in ("unsupported", "manual"), body
         assert body["ok"] is False
         assert body["dns"]["records"], body
+
+
+# ── stale snapshots, canonical records and the guided panel payload ────────
+_STALE_CLOUD_RUN = {
+    "state": "provisioning",
+    "ready": False,
+    "provider": "",
+    "records": [
+        {"type": "A", "name": _DOMAIN, "value": "216.239.32.21"},
+        {"type": "CNAME", "name": f"www.{_DOMAIN}", "value": "ghs.googlehosted.com"},
+    ],
+}
+
+
+def _plain_site(**over) -> SimpleNamespace:
+    base = {
+        "custom_domain": _DOMAIN,
+        "dns_record_type": "CNAME",
+        "dns_token": "abc123",
+        "domain_status": "pending_dns",
+        "domain_mapping_json": "{}",
+        "domain_mapping_status": "none",
+        "dns_last_check_json": "{}",
+    }
+    base.update(over)
+    return SimpleNamespace(**base)
+
+
+def test_stale_cloud_run_snapshot_is_ignored():
+    from app.api.v1.website import _dns_instructions
+
+    info = _dns_instructions(_plain_site(), None, mapping=_STALE_CLOUD_RUN)
+    values = " ".join(r["value"] for r in info["records"])
+    assert "216.239." not in values
+    assert "ghs.googlehosted.com" not in values
+    assert info["target"] == f"{_SITE}.web.app"
+
+    by_key = {(r["type"], r["host"], r["key"]) for r in info["records"]}
+    assert ("A", "@", "apex") in by_key
+    assert ("CNAME", "www", "www") in by_key
+    assert ("TXT", "@", "platform") in by_key
+    assert ("TXT", f"_smartweb.{_DOMAIN}", "ownership") in by_key
+    assert "199.36.158.100" in values
+    platform = [r for r in info["records"] if r["key"] == "platform"][0]
+    assert platform["value"] == f"hosting-site={_SITE}"
+
+
+def test_registrar_detection_maps_nameservers():
+    from app.core import dns_providers
+
+    assert dns_providers.detect(["ns1.dns-parking.com", "ns2.dns-parking.com"])["id"] == "hostinger"
+    assert dns_providers.detect(["ns1.domaincontrol.com"])["id"] == "godaddy"
+    assert dns_providers.detect(["kai.ns.cloudflare.com"])["id"] == "cloudflare"
+    assert dns_providers.detect(["dns1.registrar-servers.com"])["id"] == "namecheap"
+    assert dns_providers.detect(["ns1.bigrock.in"])["id"] == "bigrock"
+    assert dns_providers.detect(["NS1.DNS-PARKING.COM."])["id"] == "hostinger"
+    assert dns_providers.detect(["ns1.example.net"])["id"] == "other"
+
+
+def test_registrar_panel_url_and_steps():
+    from app.core import dns_providers
+
+    assert "livicafe.in" in dns_providers._panel_url("hostinger", "livicafe.in")
+    assert "livicafe.in" in dns_providers._panel_url("godaddy", "livicafe.in")
+    assert dns_providers._panel_url("other", "livicafe.in") == ""
+    steps = dns_providers.instructions("cloudflare", "livicafe.in", _SITE)
+    assert any("livicafe.in" in s for s in steps)
+    assert any("DNS only" in s for s in steps)  # proxy-off warning
+    assert any("hosting-site=" in s for s in steps)
+
+
+def test_verify_accepts_firebase_hosting_txt(monkeypatch):
+    from app.api.v1 import website as website_mod
+
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        admin = _admin(client)
+        domain = f"verify-{uuid.uuid4().hex[:8]}.in"
+        saved = client.put(
+            f"/api/v1/website/admin/clients/{sid}/dns",
+            json={"custom_domain": domain},
+            headers=admin,
+        )
+        assert saved.status_code == 200, saved.text
+
+    answers = {
+        (domain, "A"): ["199.36.158.100"],
+        (domain, "TXT"): [f"hosting-site={_SITE}"],
+        (f"www.{domain}", "CNAME"): [f"{_SITE}.web.app"],
+        (f"www.{domain}", "A"): [],
+        (f"_smartweb.{domain}", "TXT"): [],  # no platform token at all
+    }
+    monkeypatch.setattr(website_mod, "_doh", lambda name, rtype: answers.get((name, rtype), []))
+    monkeypatch.setattr(website_mod, "_platform_a_records", lambda: ["199.36.158.100"])
+    monkeypatch.setattr(website_mod, "_platform_cname", lambda: f"{_SITE}.web.app")
+
+    with TestClient(app) as client:
+        admin = _admin(client)
+        res = client.post(f"/api/v1/website/admin/clients/{sid}/dns/verify", headers=admin)
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["ok"] is True, body
+        assert body["platform_ok"] is True
+        assert body["connection"]["state"] == "connected"
+        assert "mapping" in body and "connection" in body
+        keys = {c["key"] for c in body["checks"]}
+        assert {"ownership", "platform", "apex", "www"} <= keys
+        assert body["dns"]["records"], body
+
+
+def test_get_dns_preview_does_not_save():
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        admin = _admin(client)
+        preview = f"preview-{uuid.uuid4().hex[:8]}.in"
+        res = client.get(
+            f"/api/v1/website/admin/clients/{sid}/dns",
+            params={"domain": preview},
+            headers=admin,
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["custom_domain"] == ""
+        assert body["preview_domain"] == preview
+        assert body["dns"]["domain"] == preview
+        assert body["dns"]["records"]
+        assert all(r["key"] != "ownership" for r in body["dns"]["records"])
+        assert body["dns"]["connection"]["state"] == "add_records"
+
+        stored = client.get(f"/api/v1/website/admin/clients/{sid}/dns", headers=admin)
+        assert stored.status_code == 200
+        assert stored.json()["custom_domain"] == ""
+
