@@ -23,6 +23,7 @@ from app.core.auth import (
     school_is_approved,
 )
 from app.core.config import get_settings
+from app.core.pharmacy_import import MARG_EXTS, parse_spreadsheet
 from app.core.pharmacy_pdf import extract_bill, normalize_expiry
 from app.core.pharmacy_qr import qr_png
 from app.core.storage import save_bytes
@@ -32,6 +33,7 @@ from app.models.models import (
     PharmacyBatch,
     PharmacyCatalogPublication,
     PharmacyCatalogSetting,
+    PharmacyComplianceProfile,
     PharmacyImportJob,
     PharmacyProduct,
     PharmacyPurchase,
@@ -41,16 +43,58 @@ from app.models.models import (
     School,
     SchoolWebsite,
 )
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+
+def require_store_actor(actor: dict = Depends(get_school_actor)) -> dict:
+    """Router-level guard: this workspace belongs to a store, not the platform.
+
+    Without it a Super Admin session resolved zero tenant permission codes and the
+    first `require_permission("compliance.read")` answered with a bare
+    "Permission ... required." — misleading, because the platform account simply
+    may not read tenant data. The tenant check runs first so the real reason is
+    the one the user sees.
+    """
+    school = actor.get("school")
+    if actor.get("kind") != "school" or school is None or getattr(school, "role", "") == "super_admin":
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "This is a store workspace. Log in with the store's own account "
+                "(for example jagdamba@eduvault.in) to open stock, price list or compliance."
+            ),
+        )
+    return actor
+
+
 router = APIRouter(tags=["pharmacy"])
 
 LOW_STOCK_DEFAULT = 10
 MAX_PDF_BYTES = 15 * 1024 * 1024
+_IMPORT_CT = {
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+}
+_STOCK_EXTS = tuple(_IMPORT_CT.keys())
+
+
+def _commit_stock_rows(db: Session, school: School, rows: List[Dict[str, Any]]) -> int:
+    """Upsert products + batches from normalized rows (Marg/register import)."""
+    committed = 0
+    for row in rows:
+        if int(row.get("qty") or 0) <= 0:
+            continue
+        product = _find_or_create_product(db, school, row)
+        _upsert_batch(db, school, product, row, None, "import")
+        committed += 1
+    return committed
 
 DEFAULT_VISIBILITY: Dict[str, Any] = {
     "mrp": True,
@@ -282,10 +326,13 @@ def _find_or_create_product(db: Session, school: School, row: Dict[str, Any]) ->
     if existing:
         if not existing.is_active:
             existing.is_active = True
+        if row.get("generic_name"):
+            existing.generic_name = _clean(row.get("generic_name"), 200)
         return existing
     product = PharmacyProduct(
         school_id=school.id,
         name=name,
+        generic_name=_clean(row.get("generic_name"), 200),
         brand=brand,
         category=_clean(row.get("category"), 60) or "Tablet",
         pack_size=pack,
@@ -420,18 +467,46 @@ class CatalogSettingsIn(BaseModel):
     settings: Dict[str, Any] = {}
 
 
+class ComplianceProfileIn(BaseModel):
+    dl_number: str = ""
+    dl_form: str = "20"
+    dl_holder_name: str = ""
+    dl_issuing_authority: str = ""
+    dl_valid_from: str = ""
+    dl_valid_to: str = ""
+    dl_cert_url: str = ""
+    pharmacist_name: str = ""
+    pharmacist_reg_no: str = ""
+    pharmacist_council: str = ""
+    pharmacist_valid_from: str = ""
+    pharmacist_valid_to: str = ""
+    pharmacist_photo_url: str = ""
+    premises_line1: str = ""
+    premises_line2: str = ""
+    premises_city: str = ""
+    premises_state: str = ""
+    premises_pin: str = ""
+    premises_phone: str = ""
+    is_hospital_pharmacy: bool = False
+
+
 # --------------------------------------------------------------------------
 # Inventory (module: inventory)
 # --------------------------------------------------------------------------
 
-INV_READ = [Depends(require_feature("inventory")), Depends(require_permission("inventory.read"))]
-INV_WRITE = [Depends(require_feature("inventory")), Depends(require_permission("inventory.write"))]
-PUR_READ = [Depends(require_feature("purchases")), Depends(require_permission("purchases.read"))]
-PUR_WRITE = [Depends(require_feature("purchases")), Depends(require_permission("purchases.write"))]
-SAL_READ = [Depends(require_feature("sales")), Depends(require_permission("sales.read"))]
-SAL_WRITE = [Depends(require_feature("sales")), Depends(require_permission("sales.write"))]
-CAT_READ = [Depends(require_feature("catalog")), Depends(require_permission("catalog.read"))]
-CAT_WRITE = [Depends(require_feature("catalog")), Depends(require_permission("catalog.publish"))]
+# Every tenant route starts with `require_store_actor`, so a Super Admin session
+# gets "this is a store workspace" instead of a misleading permission error.
+_TENANT = [Depends(require_store_actor)]
+INV_READ = [*_TENANT, Depends(require_feature("inventory")), Depends(require_permission("inventory.read"))]
+INV_WRITE = [*_TENANT, Depends(require_feature("inventory")), Depends(require_permission("inventory.write"))]
+PUR_READ = [*_TENANT, Depends(require_feature("purchases")), Depends(require_permission("purchases.read"))]
+PUR_WRITE = [*_TENANT, Depends(require_feature("purchases")), Depends(require_permission("purchases.write"))]
+SAL_READ = [*_TENANT, Depends(require_feature("sales")), Depends(require_permission("sales.read"))]
+SAL_WRITE = [*_TENANT, Depends(require_feature("sales")), Depends(require_permission("sales.write"))]
+CAT_READ = [*_TENANT, Depends(require_feature("catalog")), Depends(require_permission("catalog.read"))]
+CAT_WRITE = [*_TENANT, Depends(require_feature("catalog")), Depends(require_permission("catalog.publish"))]
+COMP_READ = [*_TENANT, Depends(require_feature("compliance")), Depends(require_permission("compliance.read"))]
+COMP_WRITE = [*_TENANT, Depends(require_feature("compliance")), Depends(require_permission("compliance.write"))]
 
 
 @router.get("/pharmacy/products", dependencies=INV_READ)
@@ -1065,6 +1140,7 @@ def _job_out(job: PharmacyImportJob) -> Dict[str, Any]:
     payload = _job_payload(job)
     return {
         "id": job.id,
+        "kind": job.kind or "bill",
         "pdf_url": job.pdf_url,
         "original_name": job.original_name,
         "provider": job.provider,
@@ -1093,11 +1169,67 @@ def list_imports(db: Session = Depends(get_db), actor: dict = Depends(get_school
 @router.post("/pharmacy/imports", dependencies=PUR_WRITE)
 async def upload_import(
     file: UploadFile = File(...),
+    kind: str = Form("bill"),
+    auto: bool = Form(False),
+    request: Request = None,
     db: Session = Depends(get_db),
     actor: dict = Depends(get_school_actor),
 ):
     school = _school(actor)
     filename = _clean(file.filename, 240)
+    kind = "stock" if (kind or "").strip().lower() == "stock" else "bill"
+    ip = (request.client.host if request and request.client else "")
+
+    # Register / paper stock upload — PDFs are auto-extracted (when auto=true),
+    # images are review-only (no OCR for handwriting) or entered by hand.
+    if kind == "stock":
+        suffix = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
+        if suffix not in _STOCK_EXTS:
+            raise HTTPException(status_code=400, detail="Upload a PDF or image (JPG, PNG, WEBP) of the register page.")
+        data = await file.read()
+        if not data or len(data) > MAX_PDF_BYTES:
+            raise HTTPException(status_code=400, detail="File must be under 15 MB.")
+        rel = f"pharmacy_imports/{uuid.uuid4().hex[:18]}{suffix}"
+        url = save_bytes(rel, data, _IMPORT_CT[suffix])
+        job = PharmacyImportJob(
+            school_id=school.id,
+            kind="stock",
+            pdf_url=url,
+            original_name=filename,
+            status="uploaded",
+            created_by=_actor_label(actor),
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+
+        if auto:
+            rows: List[Dict[str, Any]] = []
+            if suffix == ".pdf":
+                result = await extract_bill(data, filename, _ai_call_credentials(db))
+                rows = result.get("rows") or []
+                job.provider = result.get("provider") or "none"
+                job.error = result.get("warning") or ""
+            if not rows:
+                job.status = "failed"
+                db.commit()
+                return {"job": _job_out(job), "rows": [], "header": {}, "auto": False,
+                        "warning": "Could not auto-read rows from this register. Open it for review or upload CSV/Excel (Marg)."}
+            committed = _commit_stock_rows(db, school, rows)
+            if committed == 0:
+                raise HTTPException(status_code=400, detail="No valid stock rows found — every row needs a name and quantity.")
+            job.status = "committed"
+            job.committed_at = datetime.now(timezone.utc)
+            _save_job_payload(job, rows, {})
+            db.commit()
+            write_audit(
+                db, "pharmacy.import.committed", school_id=school.id, actor_user_id=_actor_user_id(actor),
+                target=job.original_name or f"job #{job.id}", ip=ip, meta={"rows": committed, "kind": "stock", "auto": True},
+            )
+            return {"message": "Imported to stock.", "rows_saved": committed, "job": _job_out(job), "auto": True}
+
+        return {"job": _job_out(job), "rows": [], "header": {}, "warning": "Add or confirm the stock rows, then commit."}
+
     if not filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Upload a PDF bill. Use the manual grid for other formats.")
     data = await file.read()
@@ -1110,6 +1242,7 @@ async def upload_import(
     url = save_bytes(rel, data, "application/pdf")
     job = PharmacyImportJob(
         school_id=school.id,
+        kind="bill",
         pdf_url=url,
         original_name=filename,
         status="parsing",
@@ -1120,13 +1253,94 @@ async def upload_import(
     db.refresh(job)
 
     result = await extract_bill(data, filename, _ai_call_credentials(db))
+    rows = result.get("rows") or []
+    header = result.get("header") or {}
     job.provider = result.get("provider") or "none"
     job.error = result.get("warning") or ""
-    job.status = "parsed" if result.get("rows") else "failed"
-    _save_job_payload(job, result.get("rows") or [], result.get("header") or {})
+    job.status = "parsed" if rows else "failed"
+    _save_job_payload(job, rows, header)
+
+    if auto and rows:
+        body_in = PurchaseIn(
+            bill_no=header.get("bill_no") or "",
+            supplier_name=header.get("supplier_name") or "",
+            bill_date=header.get("bill_date") or _today(),
+            pdf_url=url,
+            import_job_id=job.id,
+            items=[PurchaseItemIn(**{k: v for k, v in row.items() if k in PurchaseItemIn.model_fields}) for row in rows],
+        )
+        purchase = _apply_purchase(db, school, body_in)
+        purchase.created_by = _actor_label(actor)
+        job.status = "committed"
+        job.committed_at = datetime.now(timezone.utc)
+        _save_job_payload(job, rows, header)
+        db.commit()
+        db.refresh(purchase)
+        write_audit(
+            db, "pharmacy.import.committed", school_id=school.id, actor_user_id=_actor_user_id(actor),
+            target=job.original_name or f"job #{job.id}", ip=ip,
+            meta={"rows": len(rows), "total": _rupees(purchase.total_minor), "auto": True},
+        )
+        return {"message": "Imported.", "purchase": _purchase_out(purchase, len(rows)), "job": _job_out(job), "auto": True}
+
     db.commit()
     db.refresh(job)
-    return {"job": _job_out(job), "rows": result.get("rows") or [], "header": result.get("header") or {}, "warning": result.get("warning") or ""}
+    return {"job": _job_out(job), "rows": rows, "header": header, "warning": result.get("warning") or ""}
+
+
+@router.post("/pharmacy/imports/marg", dependencies=PUR_WRITE)
+async def upload_marg(
+    file: UploadFile = File(...),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_school_actor),
+):
+    """Marg ERP CSV/Excel stock export -> auto-import to products + batches.
+
+    Marg exports the live stock snapshot (item, company, batch, expiry, qty,
+    PTR, MRP), so there is nothing to review — every row is upserted at once.
+    """
+    school = _school(actor)
+    filename = _clean(file.filename, 240)
+    suffix = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
+    if suffix not in MARG_EXTS:
+        raise HTTPException(status_code=400, detail="Upload a Marg CSV or Excel (.xlsx) export.")
+    data = await file.read()
+    if not data or len(data) > MAX_PDF_BYTES:
+        raise HTTPException(status_code=400, detail="File must be under 15 MB.")
+
+    try:
+        parsed = parse_spreadsheet(data, filename)
+    except Exception as exc:  # noqa: BLE001 - surface a clean message
+        raise HTTPException(status_code=400, detail=f"Could not read this file: {exc}")
+
+    rows = parsed.get("rows") or []
+    if not rows:
+        raise HTTPException(status_code=400, detail="No stock rows found. Check the header row (item, company, batch, expiry, qty, PTR, MRP).")
+
+    job = PharmacyImportJob(
+        school_id=school.id,
+        kind="stock",
+        original_name=filename,
+        provider="marg",
+        status="committed",
+        created_by=_actor_label(actor),
+        committed_at=datetime.now(timezone.utc),
+    )
+    _save_job_payload(job, rows, {})
+    committed = _commit_stock_rows(db, school, rows)
+    if committed == 0:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="No valid stock rows — every row needs a name and quantity.")
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    write_audit(
+        db, "pharmacy.import.committed", school_id=school.id, actor_user_id=_actor_user_id(actor),
+        target=job.original_name or f"job #{job.id}", ip=(request.client.host if request and request.client else ""),
+        meta={"rows": committed, "kind": "marg", "auto": True},
+    )
+    return {"message": "Marg import complete.", "rows_saved": committed, "job": _job_out(job)}
 
 
 @router.get("/pharmacy/imports/{job_id}", dependencies=PUR_READ)
@@ -1172,6 +1386,24 @@ def commit_import(
     if not rows:
         raise HTTPException(status_code=400, detail="No rows to save. Add at least one line.")
     header = payload["header"] or {}
+
+    # Register / paper stock import → upsert products + batches directly, no
+    # supplier bill. Every row still goes through human review first.
+    if job.kind == "stock":
+        committed = _commit_stock_rows(db, school, rows)
+        if committed == 0:
+            raise HTTPException(status_code=400, detail="Every stock row needs a quantity greater than zero.")
+        job.status = "committed"
+        job.committed_at = datetime.now(timezone.utc)
+        _save_job_payload(job, rows, header)
+        db.commit()
+        write_audit(
+            db, "pharmacy.import.committed", school_id=school.id, actor_user_id=_actor_user_id(actor),
+            target=job.original_name or f"job #{job.id}", ip=(request.client.host if request.client else ""),
+            meta={"rows": committed, "kind": "stock"},
+        )
+        return {"message": "Saved to stock.", "rows_saved": committed, "job": _job_out(job)}
+
     body_in = PurchaseIn(
         bill_no=body.bill_no or header.get("bill_no") or "",
         supplier_name=body.supplier_name or header.get("supplier_name") or "",
@@ -1241,6 +1473,7 @@ def _build_catalog_rows(db: Session, school: School, settings: Dict[str, Any]) -
         row: Dict[str, Any] = {
             "id": product.id,
             "name": product.name,
+            "generic_name": product.generic_name or "",
             "brand": product.brand or "",
             "category": product.category or "",
             "pack_size": product.pack_size or "",
@@ -1519,10 +1752,233 @@ def public_catalog_qr(
     db: Session = Depends(get_db),
 ):
     site, _school = _public_site(db, slug)
-    base = str(request.base_url).rstrip("/")
+    # A printed poster must point at the public app, not the API origin
+    # (`:8020`), so PUBLIC_APP_URL wins whenever it is configured.
+    base = str(getattr(get_settings(), "PUBLIC_APP_URL", "") or "").rstrip("/") or str(request.base_url).rstrip("/")
     # Public QR is intentionally token-free so a printed code always resolves to
     # the store's *current* list; the old token URL keeps working for old prints.
     url = f"{base}/pharmacy/{site.slug}/catalog"
+    return Response(content=qr_png(url, size=size), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+# --------------------------------------------------------------------------
+# UP FSDA compliance: draft → publish → QR (module: compliance)
+# --------------------------------------------------------------------------
+
+_COMPLIANCE_FIELDS = (
+    "dl_number", "dl_form", "dl_holder_name", "dl_issuing_authority",
+    "dl_valid_from", "dl_valid_to", "dl_cert_url",
+    "pharmacist_name", "pharmacist_reg_no", "pharmacist_council",
+    "pharmacist_valid_from", "pharmacist_valid_to", "pharmacist_photo_url",
+    "premises_line1", "premises_line2", "premises_city", "premises_state",
+    "premises_pin", "premises_phone", "is_hospital_pharmacy",
+)
+
+
+def _compliance_profile(db: Session, school_id: int) -> PharmacyComplianceProfile:
+    row = (
+        db.query(PharmacyComplianceProfile)
+        .filter(PharmacyComplianceProfile.school_id == school_id)
+        .first()
+    )
+    if not row:
+        row = PharmacyComplianceProfile(school_id=school_id)
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+    return row
+
+
+def _compliance_draft(profile: PharmacyComplianceProfile) -> Dict[str, Any]:
+    return {f: getattr(profile, f) for f in _COMPLIANCE_FIELDS}
+
+
+def _public_compliance_url(slug: str) -> str:
+    cfg = get_settings()
+    base = str(getattr(cfg, "PUBLIC_APP_URL", "") or "").rstrip("/")
+    return f"{base}/pharmacy/{slug}/compliance"
+
+
+def _compliance_stock_rows(db: Session, school: School, hospital: bool) -> List[Dict[str, Any]]:
+    settings = dict(DEFAULT_VISIBILITY)
+    settings["mrp"] = True
+    settings["sale_rate"] = True
+    settings["stock_qty"] = True
+    settings["batch_no"] = True
+    settings["expiry"] = True
+    settings["show_out_of_stock"] = False
+    settings["purchase_rate"] = bool(hospital)
+    return _build_catalog_rows(db, school, settings)
+
+
+@router.get("/pharmacy/compliance", dependencies=COMP_READ)
+def get_compliance(db: Session = Depends(get_db), actor: dict = Depends(get_school_actor)):
+    school = _school(actor)
+    profile = _compliance_profile(db, school.id)
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    published = {}
+    if profile.published_json:
+        try:
+            published = json.loads(profile.published_json or "{}")
+        except (TypeError, ValueError):
+            published = {}
+    return {
+        "draft": _compliance_draft(profile),
+        "is_published": bool(profile.is_published),
+        "published": published,
+        "published_at": profile.published_at.isoformat() if profile.published_at else None,
+        "published_by": profile.published_by or "",
+        "slug": site.slug if site else "",
+        "public_path": _public_compliance_url(site.slug) if site else "",
+        "site_live": bool(site and site.is_published),
+    }
+
+
+@router.put("/pharmacy/compliance", dependencies=COMP_WRITE)
+def save_compliance(
+    body: ComplianceProfileIn,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_school_actor),
+):
+    school = _school(actor)
+    profile = _compliance_profile(db, school.id)
+    data = body.model_dump()
+    for field in _COMPLIANCE_FIELDS:
+        setattr(profile, field, data.get(field))
+    profile.is_published = False
+    db.commit()
+    db.refresh(profile)
+    return {"draft": _compliance_draft(profile), "is_published": False}
+
+
+@router.post("/pharmacy/compliance/publish", dependencies=COMP_WRITE)
+def publish_compliance(
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_school_actor),
+):
+    school = _school(actor)
+    profile = _compliance_profile(db, school.id)
+    draft = _compliance_draft(profile)
+    if not (draft.get("dl_number") or "").strip() and not (draft.get("pharmacist_reg_no") or "").strip():
+        raise HTTPException(status_code=400, detail="Add your drug licence number or registered pharmacist details before publishing.")
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    if not site:
+        raise HTTPException(status_code=400, detail="Create your website first so the compliance page has a public URL.")
+
+    profile.published_json = json.dumps(draft, ensure_ascii=False)
+    profile.is_published = True
+    profile.published_at = datetime.now(timezone.utc)
+    profile.published_by = _actor_label(actor)
+    db.commit()
+    db.refresh(profile)
+    write_audit(
+        db, "pharmacy.compliance.published", school_id=school.id, actor_user_id=_actor_user_id(actor),
+        target=site.slug, ip=(request.client.host if request.client else ""),
+    )
+    return {
+        "message": "Compliance details published.",
+        "is_published": True,
+        "public_path": _public_compliance_url(site.slug),
+        "published_at": profile.published_at.isoformat() if profile.published_at else None,
+    }
+
+
+@router.post("/pharmacy/compliance/unpublish", dependencies=COMP_WRITE)
+def unpublish_compliance(
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_school_actor),
+):
+    school = _school(actor)
+    profile = _compliance_profile(db, school.id)
+    changed = bool(profile.is_published)
+    profile.is_published = False
+    db.commit()
+    write_audit(db, "pharmacy.compliance.unpublished", school_id=school.id, actor_user_id=_actor_user_id(actor),
+                ip=(request.client.host if request.client else ""))
+    return {"message": "Compliance details unpublished." if changed else "It was not published.", "changed": changed}
+
+
+@router.get("/pharmacy/compliance/qr.png", dependencies=COMP_READ)
+def compliance_qr(
+    request: Request,
+    size: int = Query(512, ge=128, le=1024),
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_school_actor),
+):
+    school = _school(actor)
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    if not site:
+        raise HTTPException(status_code=400, detail="Create your website first.")
+    url = _public_compliance_url(site.slug)
+    if not str(getattr(get_settings(), "PUBLIC_APP_URL", "") or "").strip():
+        url = str(request.base_url).rstrip("/") + f"/pharmacy/{site.slug}/compliance"
+    png = qr_png(url, size=size)
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+# --------------------------------------------------------------------------
+# Public compliance page (no auth — published snapshot + live stock)
+# --------------------------------------------------------------------------
+
+@router.get("/public/pharmacy/{slug}/compliance")
+def public_compliance(
+    slug: str,
+    db: Session = Depends(get_db),
+):
+    site, school = _public_site(db, slug)
+    category = (school.business_category or "").strip().lower()
+    if category != "pharmacy":
+        raise HTTPException(status_code=404, detail="This store does not publish compliance details.")
+    if not module_enabled_for_school(db, school, "compliance"):
+        raise HTTPException(status_code=404, detail="Compliance details are not enabled for this store.")
+
+    profile = (
+        db.query(PharmacyComplianceProfile)
+        .filter(PharmacyComplianceProfile.school_id == school.id)
+        .first()
+    )
+    if not profile or not profile.is_published:
+        raise HTTPException(status_code=404, detail="The store has not published its compliance details yet.")
+
+    try:
+        compliance = json.loads(profile.published_json or "{}")
+    except (TypeError, ValueError):
+        compliance = {}
+
+    hospital = bool(compliance.get("is_hospital_pharmacy", False))
+    rows = _compliance_stock_rows(db, school, hospital)
+
+    return {
+        "store": {
+            "name": site.brand_name or school.school_name,
+            "slug": site.slug,
+            "logo_url": site.logo_url or "",
+            "phone": school.phone or "",
+            "city": school.city or "",
+            "theme_color": site.theme_color or "royal",
+        },
+        "compliance": compliance,
+        "is_hospital_pharmacy": hospital,
+        "rows": rows,
+        "row_count": len(rows),
+        "published_at": profile.published_at.isoformat() if profile.published_at else None,
+    }
+
+
+@router.get("/public/pharmacy/{slug}/compliance/qr.png")
+def public_compliance_qr(
+    slug: str,
+    request: Request,
+    size: int = Query(512, ge=128, le=1024),
+    db: Session = Depends(get_db),
+):
+    site, _school = _public_site(db, slug)
+    # Same rule as the price-list QR: encode the public app origin, never the
+    # API host, so a scanned counter poster opens the customer page.
+    base = str(getattr(get_settings(), "PUBLIC_APP_URL", "") or "").rstrip("/") or str(request.base_url).rstrip("/")
+    url = f"{base}/pharmacy/{site.slug}/compliance"
     return Response(content=qr_png(url, size=size), media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 

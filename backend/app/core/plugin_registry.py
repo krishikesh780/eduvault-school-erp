@@ -200,6 +200,14 @@ PLUGIN_MANIFESTS: Dict[str, Dict[str, Any]] = {
         "page": "/pharmacy/catalog",
         "probe": "pharmacy_qr",
     },
+    "compliance": {
+        "title": "UP FSDA Compliance & Licences",
+        "summary": "Drug licence, registered pharmacist, premises, weekly stock and hospital PTR/PTC disclosures.",
+        "tables": ["pharmacy_compliance_profiles"],
+        "permissions": ["compliance.read", "compliance.write"],
+        "api_prefixes": ["/api/v1/pharmacy/compliance", "/api/v1/public/pharmacy"],
+        "page": "/pharmacy/compliance",
+    },
 }
 
 STAGES = ("draft", "testing", "live")

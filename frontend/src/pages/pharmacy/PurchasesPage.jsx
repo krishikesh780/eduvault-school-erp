@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FileUp, Loader2, Plus, ReceiptText, Search, Trash2, Truck } from 'lucide-react';
+import { FileSpreadsheet, FileUp, Loader2, Plus, ReceiptText, ScanLine, Search, Trash2, Truck } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../../api/client';
 import { SkeletonTable } from '../../components/ui/Loading';
@@ -29,6 +29,8 @@ function today() {
 export default function PurchasesPage() {
   const navigate = useNavigate();
   const fileRef = useRef(null);
+  const margRef = useRef(null);
+  const registerRef = useRef(null);
   const [rows, setRows] = useState([]);
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -36,6 +38,7 @@ export default function PurchasesPage() {
   const [open, setOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [autoCommit, setAutoCommit] = useState(false);
   const [header, setHeader] = useState({ bill_no: '', supplier_name: '', bill_date: today(), notes: '' });
   const [lines, setLines] = useState([emptyLine()]);
 
@@ -144,15 +147,62 @@ export default function PurchasesPage() {
     setUploading(true);
     const body = new FormData();
     body.append('file', file);
+    if (autoCommit) body.append('auto', 'true');
     try {
       const res = await apiFetch('/pharmacy/imports', { method: 'POST', body });
-      toast.success(res.rows?.length ? `${res.rows.length} rows extracted — review before saving` : 'PDF uploaded — add rows manually');
-      navigate(`/pharmacy/imports/${res.job.id}`);
+      if (res.auto) {
+        toast.success(`Imported — bill total ${money(res.purchase?.total || 0)}`);
+        load();
+      } else {
+        toast.success(res.rows?.length ? `${res.rows.length} rows extracted — review before saving` : 'PDF uploaded — add rows manually');
+        navigate(`/pharmacy/imports/${res.job.id}`);
+      }
     } catch (err) {
       toast.error(err.message || 'Could not read this PDF');
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = '';
+    }
+  }
+
+  async function uploadMarg(file) {
+    if (!file) return;
+    setUploading(true);
+    const body = new FormData();
+    body.append('file', file);
+    try {
+      const res = await apiFetch('/pharmacy/imports/marg', { method: 'POST', body });
+      toast.success(`${res.rows_saved} medicine(s) imported from Marg`);
+      load();
+    } catch (err) {
+      toast.error(err.message || 'Could not import the Marg file');
+    } finally {
+      setUploading(false);
+      if (margRef.current) margRef.current.value = '';
+    }
+  }
+
+  async function uploadRegister(file) {
+    if (!file) return;
+    setUploading(true);
+    const body = new FormData();
+    body.append('file', file);
+    body.append('kind', 'stock');
+    if (autoCommit) body.append('auto', 'true');
+    try {
+      const res = await apiFetch('/pharmacy/imports', { method: 'POST', body });
+      if (res.auto) {
+        toast.success(`${res.rows_saved} stock row(s) imported from the register`);
+        load();
+      } else {
+        toast.success(res.warning || 'Register uploaded — add or confirm the stock rows');
+        navigate(`/pharmacy/imports/${res.job.id}`);
+      }
+    } catch (err) {
+      toast.error(err.message || 'Could not read the register');
+    } finally {
+      setUploading(false);
+      if (registerRef.current) registerRef.current.value = '';
     }
   }
 
@@ -175,7 +225,7 @@ export default function PurchasesPage() {
             <Truck className="h-5 w-5 text-brand-600" /> Purchase Bills
           </h1>
           <p className="mt-0.5 text-xs text-slate-500">
-            Upload a supplier PDF (AI reads the table, you confirm) or enter a bill by hand.
+            Upload a supplier PDF (AI reads the table), a Marg CSV/Excel export, or a register page — then confirm or auto-import.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -186,14 +236,41 @@ export default function PurchasesPage() {
             className="hidden"
             onChange={(e) => uploadPdf(e.target.files?.[0])}
           />
+          <input
+            ref={margRef}
+            type="file"
+            accept=".csv,.xlsx"
+            className="hidden"
+            onChange={(e) => uploadMarg(e.target.files?.[0])}
+          />
+          <input
+            ref={registerRef}
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp"
+            className="hidden"
+            onChange={(e) => uploadRegister(e.target.files?.[0])}
+          />
           <button type="button" className={btnGhost} onClick={() => fileRef.current?.click()} disabled={uploading}>
             {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />} Upload PDF
+          </button>
+          <button type="button" className={btnGhost} onClick={() => margRef.current?.click()} disabled={uploading}>
+            <FileSpreadsheet className="h-4 w-4" /> Marg CSV/Excel
+          </button>
+          <button type="button" className={btnGhost} onClick={() => registerRef.current?.click()} disabled={uploading}>
+            <ScanLine className="h-4 w-4" /> Register
           </button>
           <button type="button" className={btnPrimary} onClick={openNew}>
             <Plus className="h-4 w-4" /> New Bill
           </button>
         </div>
       </div>
+
+      <label className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-[11px] text-slate-600">
+        <input type="checkbox" checked={autoCommit} onChange={(e) => setAutoCommit(e.target.checked)} className="h-3.5 w-3.5 rounded border-slate-300" />
+        <span>
+          Auto-import (skip review) — extracted rows are saved straight to stock. Leave off to review before saving.
+        </span>
+      </label>
 
       <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3">
         <div className="relative flex-1">

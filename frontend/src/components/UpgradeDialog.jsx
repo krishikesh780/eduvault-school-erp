@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Loader2, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
+import PlanCard from './billing/PlanCard';
 
 /**
  * Ask to move up a tier. Self-serve tenants cannot assign themselves a paid plan,
@@ -11,11 +12,6 @@ import { apiFetch } from '../api/client';
  * When a payment provider is configured the same dialog offers "Pay now"; while
  * payments are disabled (the shipped default) it is a plain request form.
  */
-function planPrice(plan) {
-  if (plan.custom_price) return 'Custom';
-  const price = Number(plan.price || 0);
-  return price === 0 ? 'Free' : `₹${price.toLocaleString('en-IN')}`;
-}
 
 export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' }) {
   const [planCode, setPlanCode] = useState(defaultPlan);
@@ -231,7 +227,6 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
               ) : null}
               {plans.map((plan) => {
                 const active = plan.code === planCode;
-                const lines = Array.isArray(plan.enforced_lines) ? plan.enforced_lines.slice(0, 4) : [];
                 return (
                   <button
                     key={plan.code}
@@ -243,17 +238,7 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
                         : 'border-slate-200 hover:border-slate-300'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-black text-slate-900">{plan.name}</span>
-                      <span className="text-xs font-bold text-slate-700">{planPrice(plan)}</span>
-                    </div>
-                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-                      {lines.map((line) => (
-                        <span key={line} className="flex items-center gap-1 text-[11px] text-slate-500">
-                          <CheckCircle2 className="h-3 w-3 text-emerald-500" /> {line}
-                        </span>
-                      ))}
-                    </div>
+                    <PlanCard plan={plan} variant="compact" maxLines={4} />
                   </button>
                 );
               })}

@@ -367,6 +367,22 @@ def new_public_token() -> str:
 
 
 # ── serialisers ────────────────────────────────────────────────────────────
+def plan_card_out(limits: Any, features: Any, not_included: Any) -> Dict[str, Any]:
+    """The card checklist every surface draws, straight from `P.plan_card`.
+
+    Kept in one place so a draft preview (no DB row) and a saved plan produce
+    byte-identical lines: same order, same wording, same dedupe and caps.
+    `enforced_lines` is the legacy alias the older widgets still read.
+    """
+    card = P.plan_card(limits, features, not_included)
+    return {
+        "included_lines": card["included"],
+        "excluded_lines": card["excluded"],
+        "enforced_lines": card["included"],
+        "warnings": card["warnings"],
+    }
+
+
 def plan_out(plan: BillingPlan, db=None, category: str = "") -> Dict[str, Any]:
     try:
         features = json.loads(plan.features_json or "[]")
@@ -408,7 +424,6 @@ def plan_out(plan: BillingPlan, db=None, category: str = "") -> Dict[str, Any]:
             .scalar()
             or 0
         )
-    card = P.plan_card(limits, features, not_included)
     return {
         "id": plan.id,
         "code": plan.code,
@@ -425,10 +440,7 @@ def plan_out(plan: BillingPlan, db=None, category: str = "") -> Dict[str, Any]:
         # The card checklist comes from the limits the backend enforces, never
         # from hand-written copy alone. `included` already folds in the manual
         # bullets, so no line is printed twice (features + quota + flag).
-        "included_lines": card["included"],
-        "excluded_lines": card["excluded"],
-        "enforced_lines": card["included"],
-        "warnings": card["warnings"],
+        **plan_card_out(limits, features, not_included),
         "subscribers": subscribers,
         **P.plan_modules_out(plan),
         "resolved_modules": list(resolved or []),

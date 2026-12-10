@@ -21,23 +21,27 @@ router = APIRouter(tags=["admin-panels"])
 
 # (key, label, path, icon, permission code, group, sort_order, external)
 #
-# Order is the Super Admin's daily priority: the client roster first, then the
-# platform's own site, then money, then the design/build tools, then ops. The
-# `permission` is a global catalog code (`platform.*`), never a role name and
-# never the deprecated `manage_*` flag — the server filters on the caller's
-# `/auth/me.permission_codes` set.
+# Order is the Super Admin's daily priority, read top to bottom in two sections:
+# "My Platform" (the platform's own surfaces and governance) then "Client
+# Operations" (the roster, money and the build tools). Live Site closes the rail
+# with no header. The `permission` is a global catalog code (`platform.*`), never
+# a role name and never the deprecated `manage_*` flag — the server filters on
+# the caller's `/auth/me.permission_codes` set.
+GROUP_PLATFORM = "My Platform"
+GROUP_CLIENTS = "Client Operations"
+
 PANEL_SEED: List[Dict[str, Any]] = [
-    {"key": "clients", "label": "Clients & Schools", "path": "/admin/clients", "icon": "Building2", "permission": "platform.tenants.manage", "sort_order": 10},
-    {"key": "website_requests", "label": "Website Requests", "path": "/admin/website-requests", "icon": "Inbox", "permission": "platform.tenants.manage", "sort_order": 22},
-    {"key": "my_website", "label": "Platform Website", "path": "/admin/saas-website", "icon": "Monitor", "permission": "platform.websites.manage", "sort_order": 20},
-    {"key": "billing", "label": "Billing & Subscriptions", "path": "/admin/billing", "icon": "ReceiptIndianRupee", "permission": "platform.billing.manage", "sort_order": 25},
-    {"key": "themes", "label": "Themes & Templates", "path": "/admin/themes", "icon": "Palette", "permission": "platform.themes.manage", "sort_order": 30},
-    {"key": "plugins", "label": "Plugins & Modules", "path": "/admin/plugins", "icon": "Blocks", "permission": "platform.tenants.manage", "sort_order": 32},
-    {"key": "ai_studio", "label": "AI Studio", "path": "/admin/ai-studio", "icon": "Sparkles", "permission": "platform.ai_studio.manage", "sort_order": 40},
-    {"key": "automation", "label": "Automation & Emails", "path": "/admin/automation", "icon": "Workflow", "permission": "platform.automation.manage", "sort_order": 50},
-    {"key": "security", "label": "Security & Audit", "path": "/admin/security", "icon": "ShieldCheck", "permission": "platform.security.manage", "sort_order": 60},
-    {"key": "settings", "label": "Team & Settings", "path": "/admin/settings", "icon": "Settings", "permission": "platform.team.manage", "sort_order": 70},
-    {"key": "live_site", "label": "Live Site", "path": "/site", "icon": "ExternalLink", "permission": "", "group": "Site", "sort_order": 80, "external": True},
+    {"key": "my_website", "label": "Platform Website", "path": "/admin/saas-website", "icon": "Monitor", "permission": "platform.websites.manage", "group": GROUP_PLATFORM, "sort_order": 10},
+    {"key": "automation", "label": "Automation & Emails", "path": "/admin/automation", "icon": "Workflow", "permission": "platform.automation.manage", "group": GROUP_PLATFORM, "sort_order": 20},
+    {"key": "security", "label": "Security & Audit", "path": "/admin/security", "icon": "ShieldCheck", "permission": "platform.security.manage", "group": GROUP_PLATFORM, "sort_order": 30},
+    {"key": "settings", "label": "Team & Settings", "path": "/admin/settings", "icon": "Settings", "permission": "platform.team.manage", "group": GROUP_PLATFORM, "sort_order": 40},
+    {"key": "clients", "label": "Client Control", "path": "/admin/clients", "icon": "Building2", "permission": "platform.tenants.manage", "group": GROUP_CLIENTS, "sort_order": 50},
+    {"key": "billing", "label": "Billing & Subscriptions", "path": "/admin/billing", "icon": "ReceiptIndianRupee", "permission": "platform.billing.manage", "group": GROUP_CLIENTS, "sort_order": 60},
+    {"key": "themes", "label": "Themes & Templates", "path": "/admin/themes", "icon": "Palette", "permission": "platform.themes.manage", "group": GROUP_CLIENTS, "sort_order": 70},
+    {"key": "website_requests", "label": "Website Requests", "path": "/admin/website-requests", "icon": "Inbox", "permission": "platform.tenants.manage", "group": GROUP_CLIENTS, "sort_order": 80},
+    {"key": "plugins", "label": "Plugins & Modules", "path": "/admin/plugins", "icon": "Blocks", "permission": "platform.tenants.manage", "group": GROUP_CLIENTS, "sort_order": 90},
+    {"key": "ai_studio", "label": "AI Studio", "path": "/admin/ai-studio", "icon": "Sparkles", "permission": "platform.ai_studio.manage", "group": GROUP_CLIENTS, "sort_order": 100},
+    {"key": "live_site", "label": "Live Site", "path": "/site", "icon": "ExternalLink", "permission": "", "group": "", "sort_order": 110, "external": True},
 ]
 
 # Panels seeded before the code migration. A row still carrying exactly the old
@@ -57,17 +61,21 @@ PANEL_PERMISSION_FIXES: Dict[str, Dict[str, str]] = {
 
 # Labels shipped by an earlier seed. Rows still carrying the old wording are
 # refreshed on boot; a label an operator has edited by hand is left alone.
+# Order is owned by the section migration below, not by this table.
 PANEL_LABEL_FIXES: Dict[str, Dict[str, str]] = {
-    "clients": {"from": "Clients", "label": "Clients & Schools", "sort_order": 10},
-    "my_website": {"from": "My Website", "label": "Platform Website", "sort_order": 20},
-    "billing": {"from": "Billing & Plans", "label": "Billing & Subscriptions", "sort_order": 25},
-    "themes": {"from": "Website Themes", "label": "Themes & Templates", "sort_order": 30},
-    "ai_studio": {"from": "AI Studio", "label": "AI Studio", "sort_order": 40},
-    "automation": {"from": "Automation", "label": "Automation & Emails", "sort_order": 50},
-    "security": {"from": "Security & Keys", "label": "Security & Audit", "sort_order": 60},
-    "settings": {"from": "Team & Settings", "label": "Team & Settings", "sort_order": 70},
-    "live_site": {"from": "Live Site", "label": "Live Site", "sort_order": 80},
+    "clients": {"from": "Clients & Schools", "label": "Client Control"},
+    "my_website": {"from": "My Website", "label": "Platform Website"},
+    "billing": {"from": "Billing & Plans", "label": "Billing & Subscriptions"},
+    "themes": {"from": "Website Themes", "label": "Themes & Templates"},
+    "automation": {"from": "Automation", "label": "Automation & Emails"},
+    "security": {"from": "Security & Keys", "label": "Security & Audit"},
 }
+
+
+# Groups shipped by an earlier seed (or the column default). A row still sitting
+# in one of them is moved into the two-section rail on boot; a group an operator
+# has edited by hand is left alone.
+LEGACY_GROUPS = {"", "Platform", "Site"}
 
 
 def seed_admin_panels(db: Session) -> None:
@@ -99,11 +107,30 @@ def seed_admin_panels(db: Session) -> None:
         row = db.query(AdminPanel).filter(AdminPanel.key == key).first()
         if row is None or (row.label or "") != patch["from"]:
             continue
-        if row.label != patch["label"] or int(row.sort_order or 0) != patch["sort_order"]:
-            row.label = patch["label"]
-            row.sort_order = patch["sort_order"]
-            fixed = True
+        row.label = patch["label"]
+        fixed = True
     if fixed:
+        db.commit()
+
+    # Section layout: rows still sitting in an old/default group move into the
+    # seeded section, and every seeded row adopts the seeded order (the rail has
+    # no editor, so `PANEL_SEED` is the authority — a custom `group` is kept and
+    # only its position is left alone). Runs last so the label migration above
+    # cannot leave an old sort_order behind.
+    relaid = False
+    for panel in PANEL_SEED:
+        row = db.query(AdminPanel).filter(AdminPanel.key == panel["key"]).first()
+        if row is None:
+            continue
+        if (row.group or "") in LEGACY_GROUPS and row.group != panel["group"]:
+            row.group = panel["group"]
+            row.sort_order = panel["sort_order"]
+            relaid = True
+            continue
+        if row.group == panel["group"] and int(row.sort_order or 0) != panel["sort_order"]:
+            row.sort_order = panel["sort_order"]
+            relaid = True
+    if relaid:
         db.commit()
 
 

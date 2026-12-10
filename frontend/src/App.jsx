@@ -37,11 +37,13 @@ import MyOrdersPage from './pages/MyOrdersPage';
 import FeatureModulePage from './pages/FeatureModulePage';
 import PublicSchoolWebsitePage from './pages/PublicSchoolWebsitePage';
 import PublicPharmacyCatalogPage from './pages/PublicPharmacyCatalogPage';
+import PublicPharmacyCompliancePage from './pages/PublicPharmacyCompliancePage';
 import InventoryPage from './pages/pharmacy/InventoryPage';
 import PurchasesPage from './pages/pharmacy/PurchasesPage';
 import ImportReviewPage from './pages/pharmacy/ImportReviewPage';
 import SalesPage from './pages/pharmacy/SalesPage';
 import CatalogPage from './pages/pharmacy/CatalogPage';
+import CompliancePage from './pages/pharmacy/CompliancePage';
 import ThemePreviewPage from './pages/ThemePreviewPage';
 import PendingApprovalPage from './pages/PendingApprovalPage';
 import { tenantSlug, appLoginUrl, isCustomHost, resolveCustomHost } from './lib/tenantHost';
@@ -205,7 +207,9 @@ export default function App() {
           <Route path="/pharmacy/imports/:jobId" element={<Protected><FeatureGuard moduleKey="purchases"><ImportReviewPage /></FeatureGuard></Protected>} />
           <Route path="/pharmacy/sales" element={<Protected><FeatureGuard moduleKey="sales"><SalesPage /></FeatureGuard></Protected>} />
           <Route path="/pharmacy/catalog" element={<Protected><FeatureGuard moduleKey="catalog"><CatalogPage /></FeatureGuard></Protected>} />
+          <Route path="/pharmacy/compliance" element={<Protected><FeatureGuard moduleKey="compliance"><CompliancePage /></FeatureGuard></Protected>} />
           <Route path="/pharmacy/:slug/catalog" element={<PublicPharmacyCatalogPage />} />
+          <Route path="/pharmacy/:slug/compliance" element={<PublicPharmacyCompliancePage />} />
           <Route path="/school/:slug" element={<PublicSchoolWebsitePage />} />
           <Route path="/school/:slug/:section" element={<PublicSchoolWebsitePage />} />
           <Route path="/theme-preview/:key" element={<ThemePreviewPage />} />

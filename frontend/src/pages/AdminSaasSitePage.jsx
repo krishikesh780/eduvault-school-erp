@@ -27,6 +27,8 @@ import { categoryLabelFor, useCatalog } from '../lib/catalog';
 import { SkeletonPanel } from '../components/ui/Loading';
 import { siteHref } from '../lib/siteRoutes';
 import AdminSaasSectionsPanel from './AdminSaasSectionsPanel';
+import PlanCard from '../components/billing/PlanCard';
+import { previewPlan } from '../lib/planCard';
 
 const TABS = [
   { id: 'home', label: 'Home', icon: Home },
@@ -97,12 +99,54 @@ function PlanEditorRow({ plan, onChanged }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState(() => planDraft(plan));
+  // Same server card the published grid draws, so the editor cannot preview a
+  // list the live page would never render.
+  const [preview, setPreview] = useState(null);
 
   useEffect(() => {
     setDraft(planDraft(plan));
   }, [plan]);
 
   const patch = (next) => setDraft((prev) => ({ ...prev, ...next }));
+
+  const previewKey = JSON.stringify([
+    draft.name,
+    draft.description,
+    draft.price,
+    draft.custom_price,
+    draft.billing_cycle,
+    draft.features,
+    draft.not_included,
+  ]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      apiFetch('/admin/billing/plans/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: plan.code,
+          name: draft.name,
+          description: draft.description,
+          price: draft.custom_price ? null : Number(draft.price || 0),
+          billing_cycle: draft.billing_cycle,
+          custom_price: Boolean(draft.custom_price),
+          features: bulletLines(draft.features),
+          not_included: bulletLines(draft.not_included),
+          limits: plan.limits || {},
+        }),
+        signal: controller.signal,
+      })
+        .then((res) => setPreview(res))
+        .catch(() => {});
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, previewKey]);
 
   async function save() {
     setBusy(true);
@@ -190,6 +234,27 @@ function PlanEditorRow({ plan, onChanged }) {
 
       {open && (
         <div className="space-y-3 border-t border-slate-100 bg-slate-50/60 p-3">
+          <div>
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
+              Live card preview
+            </div>
+            <PlanCard
+              variant="preview"
+              plan={previewPlan(
+                {
+                  name: draft.name,
+                  description: draft.description,
+                  price: Number(draft.price || 0),
+                  custom_price: draft.custom_price,
+                  billing_cycle: draft.billing_cycle,
+                  billing_cycle_label: draft.billing_cycle,
+                  is_featured: draft.is_featured,
+                  is_active: draft.is_active,
+                },
+                preview,
+              )}
+            />
+          </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Input label="Plan name" value={draft.name} onChange={(v) => patch({ name: v })} />
             <Input

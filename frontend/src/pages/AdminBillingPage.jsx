@@ -13,7 +13,6 @@ import {
   FileText,
   Loader2,
   Mail,
-  Minus,
   Pencil,
   Plug,
   Plus,
@@ -37,6 +36,8 @@ import { apiFetch } from '../api/client';
 import { money as fmtMoney, setCurrency, currencySymbol } from '../lib/currency';
 import { useAuth } from '../context/AuthContext';
 import { SkeletonPanel } from '../components/ui/Loading';
+import PlanCard from '../components/billing/PlanCard';
+import { previewPlan } from '../lib/planCard';
 
 const ACCENT = '#EE6330';
 
@@ -93,29 +94,6 @@ const PAYMENT_METHODS = [
 ];
 
 const money = (value, override) => fmtMoney(value, override);
-
-// Plans where 0 means "none" rather than "unlimited" (mirrors plans.py).
-const ZERO_MEANS_NONE = new Set(['custom_domains']);
-
-/** One pricing-card line, worded exactly like `plans.limit_label()` on the API. */
-function quotaLine(row, value) {
-  const num = Number(value ?? 0);
-  let label = String(row?.label || row?.key || '').toLowerCase();
-  if (num === 1) {
-    [
-      ['themes', 'theme'],
-      ['builds', 'build'],
-      ['seats', 'seat'],
-      ['domains', 'domain'],
-      ['edits', 'edit'],
-    ].forEach(([plural, singular]) => {
-      label = label.replace(plural, singular);
-    });
-  }
-  if (ZERO_MEANS_NONE.has(row?.key)) return `${num} ${label}`;
-  if (num === 0) return `Unlimited ${label}`;
-  return `${num} ${label}`;
-}
 
 
 const shortDate = (value) => {
@@ -261,6 +239,10 @@ export default function AdminBillingPage() {
   const [payTarget, setPayTarget] = useState(null);
   const [payForm, setPayForm] = useState({ amount: '', method: 'upi', reference: '', paid_on: todayIso(), note: '' });
   const [planEditor, setPlanEditor] = useState(null);
+  // Card lines for the unsaved draft, straight from the same server helper the
+  // saved plan and `/public/plans` use — the preview cannot invent its own list.
+  const [planPreview, setPlanPreview] = useState(null);
+  const [planPreviewBusy, setPlanPreviewBusy] = useState(false);
   const [reminderDays, setReminderDays] = useState(30);
 
   // Orders tab (the "My Orders" ledger across every tenant).
@@ -272,6 +254,58 @@ export default function AdminBillingPage() {
   const [ordersLoading, setOrdersLoading] = useState(false);
 
   const activePlanList = useMemo(() => plans.filter((p) => p.is_active), [plans]);
+
+  // One debounced call to the server preview while the editor is open. The
+  // editor used to rebuild the list locally, so its order and wording drifted
+  // from the published card; now both read `plans.plan_card` output.
+  const previewDraft = planEditor
+    ? {
+        code: planEditor.code || '',
+        name: planEditor.name || '',
+        description: planEditor.description || '',
+        price: planEditor.custom_price ? null : Number(planEditor.price || 0),
+        billing_cycle: planEditor.billing_cycle,
+        custom_price: Boolean(planEditor.custom_price),
+        features: String(planEditor.features_text || '')
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean),
+        not_included: String(planEditor.not_included_text || '')
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean),
+        limits: planEditor.limits || {},
+      }
+    : null;
+  const previewKey = previewDraft ? JSON.stringify(previewDraft) : '';
+
+  useEffect(() => {
+    if (!previewDraft) {
+      setPlanPreview(null);
+      return undefined;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      setPlanPreviewBusy(true);
+      apiFetch('/admin/billing/plans/preview', {
+        method: 'POST',
+        body: JSON.stringify(previewDraft),
+        signal: controller.signal,
+      })
+        .then((res) => setPlanPreview(res))
+        .catch((error) => {
+          if (error?.name !== 'AbortError') {
+            /* keep the last good lines; the save path still validates */
+          }
+        })
+        .finally(() => setPlanPreviewBusy(false));
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewKey]);
 
   async function loadOrders() {
     setOrdersLoading(true);
@@ -1036,12 +1070,27 @@ export default function AdminBillingPage() {
     setPlanEditor((prev) => ({ ...prev, limits: { ...(prev.limits || {}), [key]: value } }));
   }
 
-  // Rewrite the marketing bullets from the limits the backend enforces, so the
-  // public card can never claim something the plan does not give.
-  function generateBullets() {
-    setPlanEditor((prev) =>
-      prev ? { ...prev, features_text: entitlementLines(prev.limits).join('\n') } : prev,
-    );
+  // Rewrite the marketing bullets from the limits the backend enforces, using
+  // the server's own card lines so the saved copy is worded and ordered exactly
+  // like the published card.
+  async function generateBullets() {
+    if (!planEditor) return;
+    setBusy('bullets');
+    try {
+      const res = await apiFetch('/admin/billing/plans/preview', {
+        method: 'POST',
+        body: JSON.stringify(previewDraft),
+      });
+      setPlanEditor((prev) =>
+        prev ? { ...prev, features_text: (res?.included_lines || []).join('\n') } : prev,
+      );
+      setPlanPreview(res);
+      toast.success('Bullets now match the enforced limits.');
+    } catch (error) {
+      toast.error(error?.message || 'Could not build bullets.');
+    } finally {
+      setBusy('');
+    }
   }
 
   async function savePlan() {
@@ -1103,73 +1152,9 @@ export default function AdminBillingPage() {
     }
   }
 
-  // The pricing card checklist, computed for an unsaved editor exactly like the
-  // public `/public/plans` rows (same skip rules, same wording).
-  function entitlementLines(limits) {
-    const out = [];
-    (catalog?.quotas || []).forEach((row) => {
-      const value = Number(limits?.[row.key] ?? row.default ?? 0);
-      if (row.key === 'staff_seats' && value === 0) return;
-      if (ZERO_MEANS_NONE.has(row.key) && value === 0) return;
-      if (row.key === 'theme_edits_per_month' && !limits?.theme_editor) return;
-      out.push(quotaLine(row, value));
-    });
-    (catalog?.features || []).forEach((row) => {
-      if (limits?.[row.key]) out.push(row.label);
-    });
-    return out;
-  }
-
-  // Same contradictions the server reports in `plan.warnings`, so the editor
-  // warns before saving instead of only after the public page looks wrong.
-  function copyWarnings(limits, featuresText, notIncludedText) {
-    const notes = [];
-    const excluded = new Set(
-      String(notIncludedText || '')
-        .split('\n')
-        .map((line) => line.trim().toLowerCase().replace(/^no\s+/, ''))
-        .filter(Boolean),
-    );
-    const capRules = [
-      ['theme edit', 'theme_edits_per_month'],
-      ['design edit', 'theme_edits_per_month'],
-      ['themes', 'themes_available'],
-      ['ai build', 'ai_generations_per_month'],
-      ['seats', 'staff_seats'],
-      ['domains', 'custom_domains'],
-    ];
-    const flagRules = [
-      ['enquiry form', 'inquiry_dashboard'],
-      ['email marketing', 'email_automation'],
-      ['automation', 'email_automation'],
-      ['scheduler', 'email_scheduler'],
-      ['api access', 'api_access'],
-      ['white label', 'white_label'],
-      ['team roles', 'team_roles'],
-      ['plugins', 'plugins'],
-    ];
-    String(featuresText || '')
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .forEach((line) => {
-        const low = line.toLowerCase();
-        const key = low.replace(/^no\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim();
-        if (excluded.has(key)) notes.push(`“${line}” is also listed under Not included.`);
-        const capRule = capRules.find(([needle]) => low.includes(needle));
-        if (capRule && /unlimited|every |all /.test(low)) {
-          const cap = Number(limits?.[capRule[1]] ?? 0);
-          const isUnlimited = ZERO_MEANS_NONE.has(capRule[1]) ? cap >= 50 : cap === 0;
-          if (!isUnlimited) notes.push(`“${line}” claims no cap but ${capRule[1]} is ${cap}.`);
-        }
-        flagRules.forEach(([needle, flag]) => {
-          if (low.includes(needle) && !limits?.[flag]) {
-            notes.push(`“${line}” needs ${flag} switched on.`);
-          }
-        });
-      });
-    return [...new Set(notes)];
-  }
+  // The pricing card checklist used to be rebuilt here. It now comes from
+  // `POST /admin/billing/plans/preview` (same code as `/public/plans`), so this
+  // editor cannot disagree with the published card on order or wording.
 
   async function duplicatePlan(plan) {
     setBusy(`plan-${plan.id}`);
@@ -2051,125 +2036,99 @@ export default function AdminBillingPage() {
           </div>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             {plans.map((plan) => (
-              <div key={plan.id} className="flex flex-col rounded-2xl border border-orange-100 bg-white p-5 shadow-sm">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-sm font-bold text-[#1D2B4F]">
-                      {plan.name}
-                      {plan.is_featured && (
-                        <span className="rounded-full bg-[#EE6330] px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wide text-white">
-                          Most popular
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 text-[10px] uppercase tracking-wide text-slate-400">
+              <PlanCard
+                key={plan.id}
+                plan={plan}
+                variant="admin"
+                footer={
+                  <div className="mt-3 space-y-2">
+                    <div className="text-[10px] uppercase tracking-wide text-slate-400">
                       {plan.billing_cycle_label} · {plan.code}
                     </div>
-                  </div>
-                  <Chip status={plan.is_active ? 'active' : 'draft'}>{plan.is_active ? 'Active' : 'Hidden'}</Chip>
-                </div>
-                <div className="mt-3 text-2xl font-extrabold text-[#1D2B4F]">
-                  {plan.custom_price ? (
-                    <>Custom<span className="ml-1 text-xs font-medium text-slate-400">· quote</span></>
-                  ) : (
-                    <>{money(plan.price)}<span className="text-xs font-medium text-slate-400"> / {plan.billing_cycle_label.toLowerCase()}</span></>
-                  )}
-                </div>
-                {plan.description && <p className="mt-1 text-[11px] text-slate-500">{plan.description}</p>}
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-full bg-[#1D2B4F]/5 px-2 py-0.5 text-[10px] font-semibold text-[#1D2B4F]">
-                    {plan.subscribers || 0} {Number(plan.subscribers || 0) === 1 ? 'client' : 'clients'}
-                  </span>
-                  {Number(plan.subscribers || 0) > 0 && (
-                    <span className="text-[10px] text-slate-400">delete locked — archive instead</span>
-                  )}
-                </div>
-                {Array.isArray(plan.warnings) && plan.warnings.length > 0 && (
-                  <div
-                    className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10px] font-medium text-amber-800"
-                    title={plan.warnings.join('\n')}
-                  >
-                    {plan.warnings.length} copy issue{plan.warnings.length === 1 ? '' : 's'} —{' '}
-                    {plan.warnings[0]}
-                  </div>
-                )}
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {(() => {
-                    const explicit = (plan.modules || []).length > 0 || Object.keys(plan.modules_by_category || {}).length > 0;
-                    const count = explicit
-                      ? new Set([...(plan.modules || []), ...Object.values(plan.modules_by_category || {}).flat()]).size
-                      : null;
-                    return (
-                      <span
-                        className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700"
-                        title={explicit ? (plan.modules || []).join(', ') || 'Per-category bundles' : 'Uses each category\u2019s built-in modules'}
-                      >
-                        {explicit ? `${count} modules assigned` : 'Category MVP modules'}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="rounded-full bg-[#1D2B4F]/5 px-2 py-0.5 text-[10px] font-semibold text-[#1D2B4F]">
+                        {plan.subscribers || 0} {Number(plan.subscribers || 0) === 1 ? 'client' : 'clients'}
                       </span>
-                    );
-                  })()}
-                </div>
-                {/* One included list and one excluded list. The quota chips that
-                    used to sit here repeated the same lines as `included_lines`. */}
-                <ul className="mt-3 flex-1 space-y-1.5">
-                  {(plan.included_lines?.length ? plan.included_lines : plan.enforced_lines?.length ? plan.enforced_lines : plan.features || []).map(
-                    (line) => (
-                      <li key={line} className="flex items-start gap-1.5 text-[11px] text-slate-600">
-                        <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-500" />
-                        {line}
-                      </li>
-                    ),
-                  )}
-                  {(plan.excluded_lines || []).map((line) => (
-                    <li key={`out-${line}`} className="flex items-start gap-1.5 text-[11px] text-slate-400">
-                      <Minus className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
-                      <span className="line-through decoration-amber-300">{line}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-4 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => editPlan(plan)}
-                    className="inline-flex items-center gap-1 rounded-full border border-orange-200 px-3 py-1.5 text-[11px] font-semibold text-[#1D2B4F] hover:text-[#EE6330]"
-                  >
-                    <Pencil className="h-3 w-3" /> Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => duplicatePlan(plan)}
-                    disabled={busy === `plan-${plan.id}`}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:text-[#EE6330] disabled:opacity-40"
-                  >
-                    <Copy className="h-3 w-3" /> Duplicate
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPlanActive(plan, !plan.is_active)}
-                    disabled={busy === `plan-${plan.id}` || plan.code === 'free'}
-                    title={plan.code === 'free' ? 'The Free plan is the signup contract and stays active.' : ''}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:border-amber-300 hover:text-amber-700 disabled:opacity-40"
-                  >
-                    {plan.is_active ? <Archive className="h-3 w-3" /> : <RotateCcw className="h-3 w-3" />}
-                    {plan.is_active ? 'Archive' : 'Restore'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => deletePlan(plan)}
-                    disabled={plan.code === 'free' || Number(plan.subscribers || 0) > 0}
-                    title={
-                      plan.code === 'free'
-                        ? 'The Free plan cannot be deleted.'
-                        : Number(plan.subscribers || 0) > 0
-                          ? `${plan.subscribers} client(s) are on this plan — archive it instead.`
-                          : 'Delete this plan.'
-                    }
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-500 hover:border-rose-300 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:text-slate-500"
-                  >
-                    <Trash2 className="h-3 w-3" /> Delete
-                  </button>
-                </div>
-              </div>
+                      {Number(plan.subscribers || 0) > 0 && (
+                        <span className="text-[10px] text-slate-400">delete locked — archive instead</span>
+                      )}
+                    </div>
+                    {Array.isArray(plan.warnings) && plan.warnings.length > 0 && (
+                      <div
+                        className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10px] font-medium text-amber-800"
+                        title={plan.warnings.join('\n')}
+                      >
+                        {plan.warnings.length} copy issue{plan.warnings.length === 1 ? '' : 's'} — {plan.warnings[0]}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap gap-1.5">
+                      {(() => {
+                        const explicit =
+                          (plan.modules || []).length > 0 || Object.keys(plan.modules_by_category || {}).length > 0;
+                        const count = explicit
+                          ? new Set([...(plan.modules || []), ...Object.values(plan.modules_by_category || {}).flat()]).size
+                          : null;
+                        return (
+                          <span
+                            className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700"
+                            title={
+                              explicit
+                                ? (plan.modules || []).join(', ') || 'Per-category bundles'
+                                : 'Uses each category\u2019s built-in modules'
+                            }
+                          >
+                            {explicit ? `${count} modules assigned` : 'Category MVP modules'}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                  </div>
+                }
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => editPlan(plan)}
+                      className="inline-flex items-center gap-1 rounded-full border border-orange-200 px-3 py-1.5 text-[11px] font-semibold text-[#1D2B4F] hover:text-[#EE6330]"
+                    >
+                      <Pencil className="h-3 w-3" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => duplicatePlan(plan)}
+                      disabled={busy === `plan-${plan.id}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:text-[#EE6330] disabled:opacity-40"
+                    >
+                      <Copy className="h-3 w-3" /> Duplicate
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPlanActive(plan, !plan.is_active)}
+                      disabled={busy === `plan-${plan.id}` || plan.code === 'free'}
+                      title={plan.code === 'free' ? 'The Free plan is the signup contract and stays active.' : ''}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 hover:border-amber-300 hover:text-amber-700 disabled:opacity-40"
+                    >
+                      {plan.is_active ? <Archive className="h-3 w-3" /> : <RotateCcw className="h-3 w-3" />}
+                      {plan.is_active ? 'Archive' : 'Restore'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deletePlan(plan)}
+                      disabled={plan.code === 'free' || Number(plan.subscribers || 0) > 0}
+                      title={
+                        plan.code === 'free'
+                          ? 'The Free plan cannot be deleted.'
+                          : Number(plan.subscribers || 0) > 0
+                            ? `${plan.subscribers} client(s) are on this plan — archive it instead.`
+                            : 'Delete this plan.'
+                      }
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-500 hover:border-rose-300 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-slate-200 disabled:hover:text-slate-500"
+                    >
+                      <Trash2 className="h-3 w-3" /> Delete
+                    </button>
+                  </>
+                }
+              />
             ))}
           </div>
 
@@ -3245,52 +3204,31 @@ export default function AdminBillingPage() {
             <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-white p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-bold text-[#1D2B4F]">Public card preview</div>
-                <span className="text-[10px] text-slate-400">exactly what /site#pricing renders</span>
+                <span className="text-[10px] text-slate-400">
+                  {planPreviewBusy ? 'updating…' : 'server card — same lines as /site#pricing'}
+                </span>
               </div>
-              <div className="mt-2 rounded-xl border border-slate-200 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] font-bold text-[#1D2B4F]">
-                    {planEditor.name || 'Plan name'}
-                  </span>
-                  {planEditor.is_featured && (
-                    <span className="rounded-full bg-[#EE6330] px-2 py-0.5 text-[8px] font-black uppercase tracking-wide text-white">
-                      Most popular
-                    </span>
+              <div className="mt-2">
+                <PlanCard
+                  variant="preview"
+                  plan={previewPlan(
+                    {
+                      name: planEditor.name,
+                      description: planEditor.description,
+                      price: Number(planEditor.price || 0),
+                      custom_price: planEditor.custom_price,
+                      billing_cycle: planEditor.billing_cycle,
+                      billing_cycle_label:
+                        CYCLES.find((c) => c.id === planEditor.billing_cycle)?.label || 'Monthly',
+                      is_featured: planEditor.is_featured,
+                      is_active: planEditor.is_active,
+                    },
+                    planPreview,
                   )}
-                </div>
-                <div className="mt-1 text-lg font-extrabold text-[#1D2B4F]">
-                  {planEditor.custom_price ? 'Custom' : money(Number(planEditor.price || 0))}
-                  {!planEditor.custom_price && (
-                    <span className="ml-1 text-[10px] font-medium text-slate-400">
-                      / {(CYCLES.find((c) => c.id === planEditor.billing_cycle)?.label || 'Monthly').toLowerCase()}
-                    </span>
-                  )}
-                </div>
-                <ul className="mt-2 space-y-1">
-                  {entitlementLines(planEditor.limits).map((line) => (
-                    <li key={line} className="flex items-start gap-1.5 text-[11px] text-slate-600">
-                      <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-emerald-500" />
-                      {line}
-                    </li>
-                  ))}
-                  {String(planEditor.not_included_text || '')
-                    .split('\n')
-                    .map((line) => line.trim())
-                    .filter(Boolean)
-                    .map((line) => (
-                      <li key={`no-${line}`} className="flex items-start gap-1.5 text-[11px] text-slate-400">
-                        <X className="mt-0.5 h-3 w-3 shrink-0 text-amber-400" />
-                        <span className="line-through decoration-amber-300">{line}</span>
-                      </li>
-                    ))}
-                </ul>
+                />
               </div>
               {(() => {
-                const warnings = copyWarnings(
-                  planEditor.limits,
-                  planEditor.features_text,
-                  planEditor.not_included_text,
-                );
+                const warnings = planPreview?.warnings || [];
                 if (!warnings.length) return null;
                 return (
                   <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">

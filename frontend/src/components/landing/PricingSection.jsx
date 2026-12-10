@@ -1,13 +1,7 @@
 import React from 'react';
-import { CheckCircle2, Minus } from 'lucide-react';
 import SectionHead from './SectionHead';
-
-function priceLabel(plan) {
-  if (plan.custom_price) return { value: 'Custom', unit: '' };
-  const price = Number(plan.price || 0);
-  if (price === 0) return { value: 'Free', unit: 'forever' };
-  return { value: price.toLocaleString('en-IN'), unit: `/${plan.billing_cycle_label?.toLowerCase() || 'month'}`, rupee: true };
-}
+import PlanCard from '../billing/PlanCard';
+import { priceView } from '../../lib/planCard';
 
 /**
  * Plans come from `/public/plans` (the same rows the product enforces), so the
@@ -36,99 +30,30 @@ export default function PricingSection({ copy = {}, plans = [], onFree, onChoose
         >
           {plans.map((plan) => {
             const featured = Boolean(plan.is_featured);
-            const isFreePlan = plan.code === 'free';
-            // One list, one exclusion list: the backend already merged the admin
-            // bullets with the enforced limits and dropped every duplicate, so
-            // the card renders what it is told instead of re-deriving (and
-            // re-printing) the same quota twice.
-            const included = Array.isArray(plan.included_lines)
-              ? plan.included_lines
-              : Array.isArray(plan.enforced_lines)
-                ? plan.enforced_lines
-                : Array.isArray(plan.features)
-                  ? plan.features
-                  : [];
-            const excluded = Array.isArray(plan.excluded_lines)
-              ? plan.excluded_lines
-              : Array.isArray(plan.not_included)
-                ? plan.not_included
-                : [];
-            const price = priceLabel(plan);
+            const isFreePlan = plan.code === 'free' || priceView(plan).isFree;
             return (
-              <div
-                key={plan.id}
-                className={`relative flex w-[86%] shrink-0 snap-start flex-col rounded-2xl border p-5 sm:w-auto ${
-                  featured
-                    ? 'border-[#EE6330]/70 bg-gradient-to-b from-[#FFF7ED] to-white shadow-[0_16px_40px_-24px_rgba(238,99,48,0.55)]'
-                    : 'border-slate-200 bg-white shadow-sm'
-                }`}
-              >
-                {featured ? (
-                  <span className="absolute -top-2.5 left-4 rounded-full bg-[#EE6330] px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
-                    Most popular
-                  </span>
-                ) : null}
-
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-[13px] font-bold text-[#1D2B4F]">{plan.name}</p>
-                  {isFreePlan ? (
-                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-emerald-600">
-                      No card
-                    </span>
-                  ) : null}
-                </div>
-
-                <div className="mt-2 flex items-end gap-1">
-                  {price.rupee ? (
-                    <span className="mb-0.5 text-base font-bold text-[#1D2B4F]">₹</span>
-                  ) : null}
-                  <span className="text-[30px] font-extrabold leading-none tracking-tight text-[#1D2B4F]">
-                    {price.value}
-                  </span>
-                  {price.unit ? (
-                    <span className="mb-1 text-[10px] font-semibold text-slate-400">{price.unit}</span>
-                  ) : null}
-                </div>
-
-                <p className="mt-2 line-clamp-2 min-h-[28px] text-[11px] leading-snug text-slate-500">
-                  {plan.description}
-                </p>
-
-                <div className="mt-3 h-px bg-slate-100" />
-
-                <ul className="mt-3 flex-1 space-y-2">
-                  {included.map((line) => (
-                    <li
-                      key={`in-${plan.id}-${line}`}
-                      className="flex items-start gap-2 text-[11.5px] font-medium leading-snug text-slate-700"
+              <div key={plan.id} className="w-[86%] shrink-0 snap-start sm:w-auto">
+                <PlanCard
+                  plan={plan}
+                  variant="public"
+                  cta={
+                    <button
+                      type="button"
+                      onClick={() => (isFreePlan ? onFree?.() : onChoose?.(plan))}
+                      className={`inline-flex min-h-[44px] w-full items-center justify-center rounded-xl px-4 text-xs font-bold transition ${
+                        featured
+                          ? 'bg-[#EE6330] text-white hover:bg-[#d9582a]'
+                          : 'border border-slate-300 text-[#1D2B4F] hover:border-[#EE6330] hover:text-[#EE6330]'
+                      }`}
                     >
-                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                      {line}
-                    </li>
-                  ))}
-                  {excluded.map((line) => (
-                    <li key={`out-${plan.id}-${line}`} className="flex items-start gap-2 text-[11.5px] leading-snug text-slate-400">
-                      <Minus className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-                      <span className="line-through decoration-amber-300">{line}</span>
-                    </li>
-                  ))}
-                </ul>
-
-                <button
-                  type="button"
-                  onClick={() => (isFreePlan ? onFree?.() : onChoose?.(plan))}
-                  className={`mt-4 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl px-4 text-xs font-bold transition ${
-                    featured
-                      ? 'bg-[#EE6330] text-white hover:bg-[#d9582a]'
-                      : 'border border-slate-300 text-[#1D2B4F] hover:border-[#EE6330] hover:text-[#EE6330]'
-                  }`}
-                >
-                  {isFreePlan
-                    ? 'Start free'
-                    : plan.custom_price
-                      ? copy.cta_custom_label || 'Talk to us'
-                      : copy.cta_label || 'Book a demo'}
-                </button>
+                      {isFreePlan
+                        ? 'Start free'
+                        : plan.custom_price
+                          ? copy.cta_custom_label || 'Talk to us'
+                          : copy.cta_label || 'Book a demo'}
+                    </button>
+                  }
+                />
               </div>
             );
           })}

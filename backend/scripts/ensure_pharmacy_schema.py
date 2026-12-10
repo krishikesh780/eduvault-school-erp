@@ -19,6 +19,7 @@ from app.models.models import (  # noqa: E402
     PharmacyBatch,
     PharmacyCatalogPublication,
     PharmacyCatalogSetting,
+    PharmacyComplianceProfile,
     PharmacyImportJob,
     PharmacyProduct,
     PharmacyPurchase,
@@ -37,6 +38,7 @@ TABLES = (
     PharmacyImportJob,
     PharmacyCatalogSetting,
     PharmacyCatalogPublication,
+    PharmacyComplianceProfile,
 )
 
 

@@ -57,7 +57,7 @@ def client():
             db.flush()
         if not db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first():
             db.add(SchoolWebsite(school_id=school.id, slug="pytest-pharmacy", brand_name="Pytest Pharmacy"))
-        for key in ("inventory", "purchases", "sales", "catalog"):
+        for key in ("inventory", "purchases", "sales", "catalog", "compliance"):
             row = (
                 db.query(SchoolFeature)
                 .filter(SchoolFeature.school_id == school.id, SchoolFeature.module_key == key)
@@ -157,6 +157,89 @@ def test_pdf_import_extracts_rows(client):
     committed = client.post(f"/api/v1/pharmacy/imports/{data['job']['id']}/commit", json={})
     assert committed.status_code == 200, committed.text
     assert committed.json()["purchase"]["item_count"] >= 2
+
+
+def test_compliance_publish_and_public_page(client):
+    # Unpublished → public page 404.
+    assert client.get("/api/v1/public/pharmacy/pytest-pharmacy/compliance").status_code == 404
+
+    saved = client.put(
+        "/api/v1/pharmacy/compliance",
+        json={
+            "dl_number": "DL/UP/20B/9999",
+            "dl_form": "20",
+            "dl_holder_name": "Pytest Pharmacy",
+            "pharmacist_name": "Dr. Test",
+            "pharmacist_reg_no": "UP-PH-12345",
+            "premises_line1": "1 Test Street",
+            "premises_city": "Lucknow",
+            "premises_state": "Uttar Pradesh",
+            "premises_pin": "226001",
+            "is_hospital_pharmacy": True,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["draft"]["dl_number"] == "DL/UP/20B/9999"
+
+    published = client.post("/api/v1/pharmacy/compliance/publish")
+    assert published.status_code == 200, published.text
+    assert published.json()["is_published"] is True
+
+    public = client.get("/api/v1/public/pharmacy/pytest-pharmacy/compliance")
+    assert public.status_code == 200, public.text
+    payload = public.json()
+    assert payload["compliance"]["dl_number"] == "DL/UP/20B/9999"
+    assert payload["is_hospital_pharmacy"] is True
+    # Hospital pharmacy forces PTR/PTC/MRP on every stock row.
+    assert payload["row_count"] >= 1
+    row = payload["rows"][0]
+    assert "purchase_rate" in row and "mrp" in row and "sale_rate" in row
+
+    qr = client.get("/api/v1/pharmacy/compliance/qr.png?size=256")
+    assert qr.status_code == 200 and qr.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+    assert client.post("/api/v1/pharmacy/compliance/unpublish").status_code == 200
+    assert client.get("/api/v1/public/pharmacy/pytest-pharmacy/compliance").status_code == 404
+
+
+def test_marg_csv_auto_import(client):
+    csv_bytes = (
+        "Item Name,Company,Batch,Expiry,Qty,PTR,MRP,GST\r\n"
+        "Rabeprazole 20,Sun Pharma,RB7,09/2028,30,45.10,62.00,12\r\n"
+        "Montelukast 10,Cipla,MK2,11/2027,25,80.00,112.00,12\r\n"
+    ).encode("utf-8")
+    res = client.post(
+        "/api/v1/pharmacy/imports/marg",
+        files={"file": ("marg-stock.csv", csv_bytes, "text/csv")},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["rows_saved"] == 2
+
+    products = client.get("/api/v1/pharmacy/products?q=Rabeprazole").json()["items"]
+    assert products, "Marg product should exist"
+    batches = client.get(f"/api/v1/pharmacy/products/{products[0]['id']}/batches").json()["batches"]
+    assert any(b["batch_no"] == "RB7" and b["stock"] == 30 for b in batches)
+
+
+def test_pdf_auto_import_bill(client):
+    fitz = pytest.importorskip("fitz")
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((40, 60), "Auto Supplier  Bill No: AUTO-1", fontsize=10)
+    page.insert_text((40, 90), "Azithromycin 500   AZ7   10/2028   20   90.00   118.00", fontsize=10)
+    buf = io.BytesIO()
+    doc.save(buf)
+    doc.close()
+
+    res = client.post(
+        "/api/v1/pharmacy/imports",
+        files={"file": ("bill.pdf", buf.getvalue(), "application/pdf")},
+        data={"auto": "true"},
+    )
+    assert res.status_code == 200, res.text
+    data = res.json()
+    assert data.get("auto") is True
+    assert data["purchase"]["item_count"] >= 1
 
 
 def test_sale_cannot_exceed_stock(client):

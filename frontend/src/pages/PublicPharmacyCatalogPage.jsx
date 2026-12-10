@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
-import { Loader2, MapPin, Phone, Pill, Printer, Search, ShieldCheck } from 'lucide-react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Home, Loader2, MapPin, Phone, Pill, Printer, Search, ShieldCheck } from 'lucide-react';
 import { apiFetch } from '../api/client';
 
 const THEMES = {
@@ -85,18 +85,32 @@ export default function PublicPharmacyCatalogPage() {
           <Pill className="mx-auto mb-3 h-8 w-8 text-slate-300" />
           <h1 className="text-base font-bold text-slate-900">Price list unavailable</h1>
           <p className="mt-1 text-xs text-slate-500">{error || 'This store has not published its price list yet.'}</p>
+          {slug ? (
+            <Link
+              to={`/pharmacy/${encodeURIComponent(slug)}`}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Home className="h-3.5 w-3.5" /> Back to store home
+            </Link>
+          ) : null}
         </div>
       </div>
     );
   }
 
   const store = data.store || {};
+  // Every public pharmacy page needs a way back to the store site itself.
+  const homeHref = `/pharmacy/${encodeURIComponent(store.slug || slug || '')}`;
 
   return (
     <div className="min-h-screen bg-slate-50 pb-12">
       <header className="border-b border-slate-200 bg-white" style={{ borderTopColor: accent, borderTopWidth: 4 }}>
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-5 py-4">
-          <div className="flex items-center gap-3">
+          <Link
+            to={homeHref}
+            title={`${store.name || 'Store'} home`}
+            className="flex items-center gap-3 hover:opacity-85"
+          >
             {store.logo_url ? (
               <img src={store.logo_url} alt={store.name} className="h-10 w-10 rounded-xl object-contain" />
             ) : (
@@ -119,14 +133,22 @@ export default function PublicPharmacyCatalogPage() {
                 ) : null}
               </div>
             </div>
+          </Link>
+          <div className="no-print flex items-center gap-2">
+            <Link
+              to={homeHref}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Home className="h-3.5 w-3.5" /> Home
+            </Link>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <Printer className="h-3.5 w-3.5" /> Print
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="no-print inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Printer className="h-3.5 w-3.5" /> Print
-          </button>
         </div>
       </header>
 

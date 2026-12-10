@@ -58,6 +58,26 @@ def test_super_admin_panels_resolve_to_known_permissions(client):
         assert not perm.startswith("manage_"), f"panel {item['key']} still gates on a legacy flag"
 
 
+def test_super_admin_sidebar_is_grouped_into_two_sections(client):
+    """The rail reads top-down: platform surfaces, then client operations.
+
+    Live Site closes it with no header, so the group list must be contiguous —
+    a section interrupted by another one would render a duplicate header.
+    """
+    headers = _login(client, "admin@eduvault.in", "admin123")
+    res = client.get("/api/v1/admin/panels", headers=headers)
+    assert res.status_code == 200, res.text
+    items = res.json()["items"]
+
+    groups = [item.get("group") or "" for item in items]
+    assert set(groups) <= {"My Platform", "Client Operations", ""}, groups
+    assert items[-1]["key"] == "live_site" and groups[-1] == "", "Live Site must close the rail"
+    sections = [g for g in groups if g]
+    collapsed = [g for i, g in enumerate(sections) if i == 0 or sections[i - 1] != g]
+    assert collapsed == ["My Platform", "Client Operations"], sections
+    assert sorted(sections, key=["My Platform", "Client Operations"].index) == sections
+
+
 def _force_staff(school_email: str, role_id: int, email: str) -> None:
     """Create a staff seat without spending the plan's seat quota.
 

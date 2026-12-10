@@ -434,7 +434,10 @@ export default function GenericThemeView({
   const secondaryCta = isSample
     ? content.secondary_cta || 'Enquire Now'
     : customText('hero_cta_secondary') || content.secondary_cta || (isEduSite ? 'Apply online' : 'Contact us');
-  const secondaryHref = '#admissions';
+  // Pharmacy sites have no admissions section: their secondary action opens the
+  // public price list instead of scrolling to an anchor that never renders.
+  const secondaryHref =
+    siteCat === 'pharmacy' ? `/pharmacy/${slug}/catalog` : '#admissions';
   const topBarCta = isSample
     ? content.primary_cta || content.secondary_cta || ''
     : isEduSite
