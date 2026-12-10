@@ -29,6 +29,7 @@ import {
   X,
   Sparkles,
   Settings2,
+  Wand2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
@@ -1251,8 +1252,46 @@ export default function AdminClientsPage() {
     }
   }
 
-  async function saveFeatures() {
+  // Write the platform's records straight into the client's registrar (Hostinger).
+  async function autoApplyDns() {
     if (!selected) return;
+    if (!normalizeDomainInput(site.custom_domain)) {
+      toast.error('Add a custom domain first');
+      return;
+    }
+    setBusy('autoapply');
+    try {
+      const typed = normalizeDomainInput(site.custom_domain);
+      const stored = normalizeDomainInput(selected.website?.custom_domain || '');
+      if (typed && typed !== stored) {
+        const saved = await apiFetch(`/website/admin/clients/${selected.id}/dns`, {
+          method: 'PUT',
+          body: JSON.stringify({ custom_domain: typed }),
+        });
+        if (saved.dns) setDnsInfo(saved.dns);
+        setSite((s) => ({ ...s, custom_domain: saved.custom_domain, domain_status: saved.domain_status }));
+      }
+      const res = await apiFetch(`/website/admin/clients/${selected.id}/dns/auto-apply`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (res.dns) setDnsInfo(res.dns);
+      if (res.mapping) setDnsCheck((c) => ({ ...(c || {}), mapping: res.mapping }));
+      if (res.ok) {
+        toast.success(`DNS configured at ${res.registrar || 'registrar'} — ${res.applied?.length || 0} record(s) written`);
+        await load(false);
+        await verifyDns();
+      } else {
+        toast.info(res.message || 'Could not configure DNS automatically');
+      }
+    } catch (err) {
+      toast.error(err.message || 'Could not configure DNS');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function saveFeatures() {    if (!selected) return;
     setBusy('features');
     // Never ship another category's modules (school Admissions on a gym, etc.).
     const scopedKeys = featDraft.filter((k) => clientModules.some((m) => m.module_key === k));
@@ -1465,14 +1504,28 @@ export default function AdminClientsPage() {
     site.root_domain || selected?.website?.root_domain || hosting.root_domain || 'selectionaim.com';
   const domainVerified =
     (site.domain_status ?? selected?.website?.domain_status ?? 'none') === 'verified_ssl';
-  const domainStatusKey = site.domain_status ?? selected?.website?.domain_status ?? 'none';
   const DOMAIN_BADGES = {
     none: ['No domain', 'bg-gray-100 text-gray-500 border-gray-200'],
     pending_dns: ['Pending verification', 'bg-amber-50 text-amber-700 border-amber-200'],
     misconfigured: ['Misconfigured', 'bg-rose-50 text-rose-700 border-rose-200'],
     verified_ssl: ['Valid configuration', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
   };
-  const [domainLabel, domainBadgeCls] = DOMAIN_BADGES[domainStatusKey] || DOMAIN_BADGES.none;
+  // The hosting provider's own state is the truth for a custom domain: records
+  // can be right while Google is still issuing the certificate, and a live
+  // certificate means the domain works even before our TXT is added.
+  const mappingState = dnsCheck?.mapping?.state || dnsInfo?.mapping_state || 'none';
+  const mappingReady = Boolean(dnsCheck?.mapping?.ready) || mappingState === 'active';
+  const customDomainLive = mappingReady || domainVerified;
+  const customDomainChip = (() => {
+    if (!customDomain) return DOMAIN_BADGES.none;
+    if (mappingReady) return ['Live', 'bg-emerald-50 text-emerald-700 border-emerald-200'];
+    if (mappingState === 'error') return ['Mapping error', 'bg-rose-50 text-rose-700 border-rose-200'];
+    if (mappingState === 'provisioning') return ['Issuing certificate', 'bg-amber-50 text-amber-700 border-amber-200'];
+    if (domainVerified) return ['Valid configuration', 'bg-emerald-50 text-emerald-700 border-emerald-200'];
+    return ['Waiting for DNS', 'bg-amber-50 text-amber-700 border-amber-200'];
+  })();
+  const customDomainLiveUrl =
+    (mappingReady && (dnsCheck?.mapping?.live_url || `https://${customDomain}`)) || '';
   const siteSavedDomain = Boolean(selected?.website?.custom_domain);
   // Records are derived from the domain currently in the box, so they appear the
   // moment a valid domain is typed — no "save first, records later" dead end.
@@ -1481,17 +1534,30 @@ export default function AdminClientsPage() {
     let host = raw.replace(/^https?:\/\//, '').split('/')[0].split('?')[0].trim().replace(/\.$/, '');
     if (host.startsWith('www.')) host = host.slice(4);
     if (!host || !host.includes('.')) return [];
-    const target = dnsInfo?.target || `cname.${rootDomain}`;
+    // The server returns the exact rows the hosting provider issued (plus our
+    // ownership TXT), so use them verbatim — type, name and value included.
+    const serverRecords = Array.isArray(dnsInfo?.records) ? dnsInfo.records : [];
+    if (siteSavedDomain && serverRecords.length) {
+      return serverRecords
+        .filter((r) => r.type && r.value)
+        .map((r) => ({
+          key: r.key || 'provider',
+          type: String(r.type).toUpperCase(),
+          host: r.host || '@',
+          value: r.value,
+        }));
+    }
+    const target = dnsInfo?.target || '';
     const apexes = (dnsInfo?.apex_ips || []).slice(0, 4);
     // Fresh clients have no token yet — the TXT row appears once the domain is added.
     const token = siteSavedDomain ? dnsInfo?.verification_txt_value || '' : '';
-    const rows = apexes.length
-      ? apexes.map((ip) => ({ key: 'apex', type: 'A', host: '@', value: ip }))
-      : [{ key: 'apex', type: 'ALIAS', host: '@', value: target }];
-    rows.push({ key: 'www', type: 'CNAME', host: 'www', value: target });
+    // Only real records: an apex the provider has not published yet is simply
+    // omitted instead of being faked as an ALIAS row.
+    const rows = apexes.map((ip) => ({ key: 'apex', type: 'A', host: '@', value: ip }));
+    if (target) rows.push({ key: 'www', type: 'CNAME', host: 'www', value: target });
     if (token) rows.push({ key: 'ownership', type: 'TXT', host: `_smartweb.${host}`, value: token });
     return rows;
-  }, [site.custom_domain, customDomain, dnsInfo, rootDomain]);
+  }, [site.custom_domain, customDomain, dnsInfo, siteSavedDomain]);
   const checkByKey = useMemo(() => {
     const map = {};
     for (const c of dnsCheck?.checks || []) map[c.key] = c;
@@ -1511,9 +1577,9 @@ export default function AdminClientsPage() {
         key: 'custom',
         domain: custom,
         type: 'Custom domain',
-        status: custom ? domainLabel : 'Not connected',
-        badge: custom ? domainBadgeCls : DOMAIN_BADGES.none[1],
-        url: domainVerified && custom ? `${scheme}://${custom}` : '',
+        status: custom ? customDomainChip[0] : 'Not connected',
+        badge: custom ? customDomainChip[1] : DOMAIN_BADGES.none[1],
+        url: custom && customDomainLive ? customDomainLiveUrl || `${scheme}://${custom}` : '',
         placeholder: 'Add the domain the client owns',
       },
       {
@@ -1539,14 +1605,16 @@ export default function AdminClientsPage() {
     ];
   }, [
     site.custom_domain, siteSlug, sitePublished, rootDomain, scheme,
-    domainLabel, domainBadgeCls, domainVerified, selected?.website?.custom_domain, selected?.category,
+    DOMAIN_BADGES, customDomainChip, customDomainLive, customDomainLiveUrl,
+    selected?.website?.custom_domain, selected?.category,
   ]);
   const customUrl = customDomain ? `${scheme}://${customDomain}` : '';
   const subdomainUrl = siteSlug ? `${scheme}://${siteSlug}.${rootDomain}` : '';
   const slugUrl = siteSlug ? siteHref(selected?.website?.category || selected?.category, siteSlug) : '';
   // Open priority: custom domain → free subdomain → /school/slug path.
   // A custom domain that is still pending DNS falls back to the next working link.
-  const baseOpenUrl = domainVerified && customUrl ? customUrl : subdomainUrl || slugUrl;
+  const baseOpenUrl =
+    customDomainLive && customUrl ? customDomainLiveUrl || customUrl : subdomainUrl || slugUrl;
   // Draft sites are token-gated: append the short-lived preview token.
   const openSiteUrl =
     !sitePublished && previewToken && baseOpenUrl
@@ -1558,19 +1626,19 @@ export default function AdminClientsPage() {
       id: 'custom',
       label: 'Custom domain',
       url: customUrl,
-      active: Boolean(domainVerified && customUrl),
+      active: Boolean(customDomainLive && customUrl),
     },
     {
       id: 'subdomain',
       label: 'Free subdomain',
       url: subdomainUrl,
-      active: !(domainVerified && customUrl) && Boolean(subdomainUrl),
+      active: !(customDomainLive && customUrl) && Boolean(subdomainUrl),
     },
     {
       id: 'slug',
       label: `Website path (/${sitePrefix(selected?.website?.category || selected?.category)}/slug)`,
       url: slugUrl,
-      active: !(domainVerified && customUrl) && !subdomainUrl && Boolean(slugUrl),
+      active: !(customDomainLive && customUrl) && !subdomainUrl && Boolean(slugUrl),
     },
   ];
 
@@ -2779,9 +2847,19 @@ export default function AdminClientsPage() {
                         </button>
                         <button
                           type="button"
+                          onClick={autoApplyDns}
+                          disabled={busy === 'autoapply' || !normalizeDomainInput(site.custom_domain)}
+                          title="Write these records straight into the client's Hostinger zone"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#EE6330] text-white text-[10px] font-semibold hover:bg-[#d95526] disabled:opacity-40"
+                        >
+                          <Wand2 className={`w-3 h-3 ${busy === 'autoapply' ? 'animate-pulse' : ''}`} />
+                          {busy === 'autoapply' ? 'Configuring…' : 'Auto-configure DNS'}
+                        </button>
+                        <button
+                          type="button"
                           onClick={syncAllMappings}
                           disabled={busy === 'sync'}
-                          title="Register every client domain with Google (managed SSL)"
+                          title="Register every client domain with the hosting provider (managed SSL)"
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-orange-200 text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED] disabled:opacity-40"
                         >
                           <ShieldCheck className={`w-3 h-3 ${busy === 'sync' ? 'animate-pulse' : ''}`} /> Sync hosting
@@ -3013,7 +3091,7 @@ export default function AdminClientsPage() {
                             { host: site.slug || 'kumar-tax', note: 'this client' },
                             { host: '*', note: 'all future clients' },
                           ].map((r) => {
-                            const value = dnsInfo?.target || 'ghs.googlehosted.com';
+                            const value = dnsInfo?.target || '';
                             return (
                               <tr key={r.host}>
                                 <td className="px-3 py-2 font-mono text-[10px] font-bold text-[#1D2B4F]">CNAME</td>

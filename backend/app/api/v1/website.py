@@ -1564,6 +1564,65 @@ def _clean_domain(value: Optional[str]) -> str:
     return d[:180]
 
 
+# Hosts that always serve the platform app itself, never a tenant website.
+_PLATFORM_HOST_SUFFIXES = (
+    ".run.app",
+    ".web.app",
+    ".firebaseapp.com",
+    ".onrender.com",
+    ".ngrok-free.app",
+    ".ngrok.io",
+    ".vercel.app",
+    ".netlify.app",
+)
+
+
+def _request_public_host(request: Request, override: Optional[str] = None) -> str:
+    """The hostname the visitor actually typed, even behind a proxying edge.
+
+    Firebase Hosting rewrites `/api/**` to Cloud Run, which replaces `Host` with
+    the service URL — so a request for `livicafe.in` arrives looking like
+    `eduvault-api-xxxx.run.app`. The original name survives in `X-Forwarded-Host`
+    (and, for browser fetches, `Origin`/`Referer`), so those are tried first and
+    platform hosts are skipped. Without this every custom domain resolved to
+    "no match" and the marketing page rendered instead of the client's site.
+    """
+    candidates: list[str] = []
+    if override:
+        candidates.append(override)
+    for header in ("x-forwarded-host", "x-original-host", "x-forwarded-server"):
+        value = request.headers.get(header)
+        if value:
+            candidates.append(value.split(",")[0])
+    forwarded = request.headers.get("forwarded") or ""
+    for part in forwarded.split(";"):
+        key, _, val = part.partition("=")
+        if key.strip().lower() == "host" and val:
+            candidates.append(val.strip().strip('"'))
+    for header in ("origin", "referer"):
+        value = request.headers.get(header)
+        if value:
+            candidates.append(value)
+
+    hosts: list[str] = []
+    for raw in candidates:
+        host = re.sub(r"^[a-z]+://", "", (raw or "").strip().lower())
+        host = host.split("/")[0].split(",")[0].strip().strip(".")
+        if host and not host.startswith("[") and ":" in host:
+            host = host.split(":")[0]
+        if host:
+            hosts.append(host)
+    hosts.append(_clean_domain(request.headers.get("host") or ""))
+
+    for host in hosts:
+        if not host or host == "localhost":
+            continue
+        if any(host.endswith(suffix) for suffix in _PLATFORM_HOST_SUFFIXES):
+            continue
+        return host
+    return next((h for h in hosts if h), "")
+
+
 # ================= CLIENT HOSTING (wildcard subdomains) =================
 
 RESERVED_SUBDOMAINS = {
@@ -1705,44 +1764,75 @@ def _domain_in_use(db: Session, domain: str, school_id: int) -> Optional[str]:
     return ""
 
 
+def _record_host_label(name: str, domain: str) -> str:
+    """'www.school.edu.in' -> 'www', 'school.edu.in' -> '@', other -> the full name."""
+    clean = (name or "").strip().lower().rstrip(".")
+    if not clean:
+        return ""
+    if clean == domain:
+        return "@"
+    if clean.endswith(f".{domain}"):
+        return clean[: -len(domain) - 1]
+    return clean
+
+
 def _dns_instructions(site: SchoolWebsite, school: School, db: Optional[Session] = None) -> dict:
     """Vercel-style record set: apex A + `www` CNAME + `_smartweb` TXT ownership.
 
-    The client adds these at their registrar; we verify all three and only mark
-    the domain live once ownership AND routing match.
+    When the hosting provider has registered the domain it returns the exact
+    records Google wants (`requiredDnsUpdates`); those win. Until then the
+    provider's published defaults are shown so the panel is never empty.
     """
     domain = (site.custom_domain or "").strip().lower()
     if domain.startswith("www."):
         domain = domain[4:]
-    target = _platform_cname()
     token = _site_dns_token(site, commit=db is not None, db=db) if domain else ""
     txt_host = f"_smartweb.{domain}" if domain else ""
-    apex_ips = _platform_a_records()
     record_type = (site.dns_record_type or "CNAME").upper()
 
+    mapping = _site_mapping(site)
+    live_records = [r for r in (mapping.get("records") or []) if r.get("type") and r.get("value")]
+    target = _platform_cname()
+    apex_ips = _platform_a_records()
+    for rec in live_records:
+        if str(rec.get("type")).upper() == "CNAME":
+            target = str(rec.get("value")).rstrip(".") or target
+            break
+    live_a = [str(r.get("value")).rstrip(".") for r in live_records if str(r.get("type")).upper() in ("A", "AAAA")]
+    if live_a:
+        apex_ips = live_a
+
     records: list[dict] = []
-    if domain:
-        if apex_ips:
-            # Every A record Google publishes for domain mappings is listed, so
-            # the client can paste all of them (redundancy, one may be blocked).
-            for ip in apex_ips[:4]:
-                records.append({
-                    "purpose": "Apex domain",
-                    "type": "A",
-                    "host": "@",
-                    "value": ip,
-                    "ttl": "3600",
-                    "required": True,
-                    "key": "apex",
-                })
-        else:
+    if domain and live_records:
+        # Exact records from the provider — type, host and value as issued.
+        for rec in live_records:
+            rtype = str(rec.get("type")).upper()
+            name = str(rec.get("name") or domain)
+            if rtype == "TXT" and name.lower().rstrip(".") == txt_host:
+                continue  # our own ownership record is appended below
             records.append({
-                "purpose": "Apex domain (ALIAS/ANAME if your provider has no A)",
+                "purpose": "Apex domain" if rtype in ("A", "AAAA") else (
+                    "www subdomain" if name.lower().startswith("www.") else "Provider verification"
+                ),
+                "type": rtype,
+                "host": _record_host_label(name, domain),
+                "value": str(rec.get("value")),
+                "ttl": "3600",
+                "required": True,
+                "key": "apex" if rtype in ("A", "AAAA") else (
+                    "www" if name.lower().startswith("www.") else "provider"
+                ),
+            })
+    elif domain:
+        # Provider has not registered the domain yet: show its published defaults.
+        for ip in apex_ips[:4]:
+            records.append({
+                "purpose": "Apex domain",
                 "type": "A",
                 "host": "@",
-                "value": "use ALIAS → " + target,
+                "value": ip,
                 "ttl": "3600",
-                "required": False,
+                "required": True,
                 "key": "apex",
             })
         records.append({
@@ -1754,6 +1844,8 @@ def _dns_instructions(site: SchoolWebsite, school: School, db: Optional[Session]
             "required": True,
             "key": "www",
         })
+
+    if domain:
         records.append({
             "purpose": "Domain ownership (proves the domain is yours)",
             "type": "TXT",
@@ -1775,8 +1867,10 @@ def _dns_instructions(site: SchoolWebsite, school: School, db: Optional[Session]
         "records": records,
         "live_url": f"https://{domain}" if domain else "",
         "status": (site.domain_status or "none"),
+        "provider": (mapping.get("provider") or _domains_summary().get("provider") or ""),
+        "mapping_state": mapping.get("state") or "none",
         "steps": [
-            "Open the client's registrar (GoDaddy / Hostinger / Cloudflare / BigRock).",
+            "Open the client's registrar (Hostinger / GoDaddy / Cloudflare / BigRock).",
             "Add the TXT ownership record first, then the A (apex) and CNAME (www) records.",
             "Wait for propagation (usually 5–60 min, up to 24 h).",
             "Click Re-check — we verify TXT + routing, then switch the domain live.",
@@ -2433,7 +2527,7 @@ def put_my_domain(
 
     mapping = None
     try:
-        from app.core import cloud_run_domains as _domains
+        from app.core import domains as _domains
 
         if _domains.enabled():
             if previous_domain and previous_domain != domain:
@@ -2476,7 +2570,7 @@ def verify_my_domain(
     result = _verify_site_dns_records(site, db)
     mapping = None
     try:
-        from app.core import cloud_run_domains as _domains
+        from app.core import domains as _domains
 
         domain = (site.custom_domain or "").strip().lower()
         if _domains.enabled():
@@ -10306,6 +10400,13 @@ class AdminClientDnsIn(BaseModel):
     dns_target: Optional[str] = None
 
 
+class AdminClientDnsApplyIn(BaseModel):
+    """Optional overrides; by default the platform's own records are written."""
+
+    records: Optional[list[dict]] = None
+    overwrite: bool = False
+
+
 def _store_mapping_result(site: SchoolWebsite, mapping: dict, db: Optional[Session] = None) -> None:
     """Persist the Google mapping snapshot next to the DNS check result."""
     try:
@@ -10340,9 +10441,9 @@ def _site_mapping(site: Optional[SchoolWebsite]) -> dict:
 
 
 def _domains_summary() -> dict:
-    """Automation config snapshot (project / service / fallback records)."""
+    """Automation config snapshot (provider / project / site / fallback records)."""
     try:
-        from app.core import cloud_run_domains as _domains
+        from app.core import domains as _domains
 
         return _domains.summary()
     except Exception:  # noqa: BLE001
@@ -10352,9 +10453,9 @@ def _domains_summary() -> dict:
 def _platform_cname() -> str:
     """CNAME every client points `www` at.
 
-    With Cloud Run domain mapping automation on, this is Google's shared target
-    (`ghs.googlehosted.com`) — the very record Google itself hands out. A
-    deployment that fronts Cloud Run with its own load balancer overrides it via
+    With hosting automation on this is the provider's own target — for Firebase
+    Hosting that is `<site>.web.app`, the exact record Google hands out. A
+    deployment that fronts the app with its own load balancer overrides it via
     `SAAS_PLATFORM_CNAME`.
     """
     cfg = get_settings()
@@ -10362,10 +10463,10 @@ def _platform_cname() -> str:
     if raw:
         return raw
     try:
-        from app.core import cloud_run_domains as _domains
+        from app.core import domains as _domains
 
         if _domains.record_defaults_enabled():
-            mapped = str(getattr(cfg, "DOMAIN_MAPPING_CNAME", "") or "").strip().lower().rstrip(".")
+            mapped = str(_domains.summary().get("cname") or "").strip().lower().rstrip(".")
             if mapped:
                 return mapped
     except Exception:  # noqa: BLE001
@@ -10440,11 +10541,10 @@ def _platform_a_records() -> list[str]:
     if raw:
         return [ip.strip() for ip in raw.split(",") if ip.strip()]
     try:
-        from app.core import cloud_run_domains as _domains
+        from app.core import domains as _domains
 
         if _domains.record_defaults_enabled():
-            mapped = str(getattr(cfg, "DOMAIN_MAPPING_A_RECORDS", "") or "").strip()
-            ips = [ip.strip() for ip in mapped.split(",") if ip.strip()]
+            ips = [str(ip).strip() for ip in (_domains.summary().get("apex_ips") or []) if str(ip).strip()]
             if ips:
                 return ips
     except Exception:  # noqa: BLE001
@@ -11375,7 +11475,7 @@ def admin_save_client_dns(
     # and drop the old mapping when the domain was replaced or removed.
     mapping = None
     try:
-        from app.core import cloud_run_domains as _domains
+        from app.core import domains as _domains
 
         if _domains.enabled():
             if previous_domain and previous_domain != domain:
@@ -11445,8 +11545,21 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
         domain = domain[4:]
     token = _site_dns_token(site, commit=True, db=db)
     expected_txt = f"smartweb-verify={token}"
+
+    # Expected values come from the hosting provider's own records when it has
+    # registered the domain; otherwise from the provider's published defaults.
+    mapping = _site_mapping(site)
+    live = [r for r in (mapping.get("records") or []) if r.get("type") and r.get("value")]
     target = _platform_cname()
     apex_ips = _platform_a_records()
+    for rec in live:
+        if str(rec.get("type")).upper() == "CNAME":
+            target = str(rec.get("value")).rstrip(".") or target
+            break
+    live_a = [str(r.get("value")).rstrip(".") for r in live if str(r.get("type")).upper() in ("A", "AAAA")]
+    if live_a:
+        apex_ips = live_a
+    provider_ready = bool(mapping.get("ready"))
 
     started = _time.perf_counter()
     txt_host = f"_smartweb.{domain}"
@@ -11468,14 +11581,14 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
             "host": txt_host,
             "expected": expected_txt,
             "found": found_txt,
-            "ok": ownership_ok,
+            "ok": ownership_ok or provider_ready,
             "label": "Domain ownership",
         },
         {
             "key": "apex",
             "type": "A",
             "host": "@",
-            "expected": ", ".join(apex_ips) or f"ALIAS → {target}",
+            "expected": ", ".join(apex_ips),
             "found": found_apex,
             "ok": apex_ok,
             "label": "Apex domain",
@@ -11492,13 +11605,17 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
     ]
 
     routing_ok = apex_ok or cname_ok
-    ok = ownership_ok and routing_ok
+    ok = routing_ok and (ownership_ok or provider_ready)
     any_found = any(c["found"] for c in checks)
 
     if ok:
         status = "verified_ssl"
-        message = "Domain verified — TXT ownership and routing both match SmartWeb."
-    elif any_found:
+        message = (
+            "Domain verified — the hosting certificate is live."
+            if provider_ready
+            else "Domain verified — TXT ownership and routing both match SmartWeb."
+        )
+    elif any_found or provider_ready:
         status = "misconfigured"
         message = "Some records resolve but do not match yet — copy the exact values shown."
     else:
@@ -11517,10 +11634,11 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
         "target_ips": apex_ips,
         "matched_ips": matched,
         "checks": checks,
-        "ownership_ok": ownership_ok,
+        "ownership_ok": ownership_ok or provider_ready,
         "routing_ok": routing_ok,
         "ok": ok,
         "status": status,
+        "provider_ready": provider_ready,
         "message": message,
     }
     site.dns_last_check_json = json.dumps(result, ensure_ascii=False)
@@ -11548,13 +11666,12 @@ def admin_verify_client_dns(
         raise HTTPException(status_code=400, detail="Add a custom domain before verifying DNS.")
 
     domain = site.custom_domain.strip().lower()
-    result = _verify_site_dns_records(site, db)
 
-    # Self-heal the Google mapping on every check: if the record was edited or
-    # Google never got the hostname, create it now and report SSL progress.
+    # Refresh the hosting mapping first so the check compares against the exact
+    # records the provider wants (and so SSL progress is never one click stale).
     mapping = None
     try:
-        from app.core import cloud_run_domains as _domains
+        from app.core import domains as _domains
 
         if _domains.enabled():
             mapping = _domains.ensure_mapping(domain, wait_seconds=4)
@@ -11568,13 +11685,111 @@ def admin_verify_client_dns(
     else:
         mapping = _site_mapping(site)
 
+    result = _verify_site_dns_records(site, db)
+
     return {
         **result,
         "domain_status": site.domain_status,
         "is_published": bool(site.is_published),
-        "live_url": f"https://{site.custom_domain}" if site.domain_status == "verified_ssl" else "",
+        "live_url": (
+            (mapping or {}).get("live_url")
+            or (f"https://{site.custom_domain}" if site.domain_status == "verified_ssl" else "")
+        ),
         "dns": _dns_instructions(site, school, db),
         "mapping": mapping,
+        "hosting": _domains_summary(),
+    }
+
+
+@router.post("/website/admin/clients/{school_id}/dns/auto-apply")
+def admin_auto_apply_client_dns(
+    school_id: int,
+    request: Request,
+    body: Optional[AdminClientDnsApplyIn] = None,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_schools")),
+):
+    """Write the platform's DNS records straight into the client's registrar.
+
+    The domain is registered with the hosting provider first (so the records are
+    the exact ones Google issued), the registrar is detected from its nameservers,
+    and only then are the records pushed. Anything unexpected returns `manual`
+    with the record list instead of failing — the panel can always fall back to
+    "Copy all".
+    """
+    from app.core import hostinger_dns as _hostinger
+
+    school = db.query(School).filter(School.id == school_id, School.role != "super_admin").first()
+    if not school:
+        raise HTTPException(status_code=404, detail="Client school not found.")
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    if not site or not (site.custom_domain or "").strip():
+        raise HTTPException(status_code=400, detail="Add a custom domain before configuring DNS.")
+
+    domain = site.custom_domain.strip().lower()
+    if domain.startswith("www."):
+        domain = domain[4:]
+
+    # 1) Make sure the provider knows the domain, so its `requiredDnsUpdates` exist.
+    mapping = None
+    try:
+        from app.core import domains as _domains
+
+        mapping = _domains.ensure_mapping(domain) if _domains.enabled() else _domains.get_mapping(domain)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("auto-apply mapping skipped for %s: %s", domain, exc)
+    if mapping is not None:
+        _store_mapping_result(site, mapping, db)
+
+    instructions = _dns_instructions(site, school, db)
+    records = (body.records if body and body.records else instructions.get("records")) or []
+
+    # 2) Only write to a registrar we recognise, and only what we generated.
+    registrar = _hostinger.registrar(domain)
+    if registrar != "hostinger":
+        result = {
+            "ok": False,
+            "state": "unsupported",
+            "message": (
+                f"{domain} is not delegated to Hostinger — add the records below at its DNS provider."
+                if registrar == ""
+                else f"Automatic DNS is not wired for {registrar} yet — add the records below."
+            ),
+            "applied": [],
+        }
+    elif not _hostinger.enabled():
+        result = {
+            "ok": False,
+            "state": "manual",
+            "message": _hostinger.problem(),
+            "applied": [],
+        }
+    else:
+        result = _hostinger.apply_records(
+            domain, records, overwrite=bool(body.overwrite) if body else False
+        )
+
+    write_audit(
+        db,
+        "admin.client.dns_auto_applied",
+        school_id=school.id,
+        target=domain,
+        ip=(request.client.host if request.client else "")[:60],
+        meta={
+            "state": result.get("state"),
+            "ok": result.get("ok"),
+            "applied": result.get("applied"),
+        },
+    )
+    db.commit()
+
+    return {
+        **result,
+        "registrar": registrar,
+        "school_id": school.id,
+        "custom_domain": domain,
+        "dns": instructions,
+        "mapping": _site_mapping(site),
         "hosting": _domains_summary(),
     }
 
@@ -11590,7 +11805,7 @@ def admin_reconcile_domain_mappings(
     issues the managed certificate; nothing here touches DNS, so a client that has
     not added their records yet simply shows `provisioning`.
     """
-    from app.core import cloud_run_domains as _domains
+    from app.core import domains as _domains
 
     sites = (
         db.query(SchoolWebsite)
@@ -11910,7 +12125,7 @@ def public_hosting_settings():
 @router.get("/public/resolve-host")
 def public_resolve_host(request: Request, host: Optional[str] = Query(None), db: Session = Depends(get_db)):
     """Map a request host (subdomain or custom domain) to a published school slug."""
-    raw_host = (host or request.headers.get("host") or "").strip().lower()
+    raw_host = _request_public_host(request, host)
     if not raw_host:
         raise HTTPException(status_code=400, detail="Host is required.")
 
@@ -11950,7 +12165,7 @@ def get_public_school_by_host(
     db: Session = Depends(get_db),
 ):
     """Serve the full public payload straight from the Host header (wildcard subdomains)."""
-    raw_host = (host or request.headers.get("host") or "").strip().lower()
+    raw_host = _request_public_host(request, host)
     label = _subdomain_from_host(raw_host)
     site = None
     if label:

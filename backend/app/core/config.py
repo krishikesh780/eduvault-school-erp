@@ -33,7 +33,19 @@ class Settings(BaseSettings):
     # platform CNAME live (fine on Cloud Run, which has no static IPs).
     SAAS_PLATFORM_IPS: str = ""
 
-    # ── Automatic custom-domain hosting (Cloud Run domain mappings) ──
+    # ── Automatic custom-domain hosting ──
+    # Which provider owns client custom domains:
+    #   firebase  -> Firebase Hosting custom domains (default; *.web.app target)
+    #   cloudrun  -> Cloud Run domain mappings (ghs.googlehosted.com)
+    HOSTING_PROVIDER: str = "firebase"
+    # Firebase Hosting site that serves client websites (same project by default).
+    FIREBASE_HOSTING_SITE: str = ""
+    # Apex A records Google publishes for Firebase Hosting, used before a domain
+    # is registered (after registration the live `requiredDnsUpdates` win).
+    FIREBASE_HOSTING_A_RECORDS: str = "151.101.1.195,151.101.65.195"
+    # Optional: one-click DNS writes at the registrar (Hostinger DNS API).
+    HOSTINGER_API_TOKEN: str = ""
+    # ── Cloud Run domain mappings (fallback provider) ──
     # Saving a client domain registers it with Google, which issues the managed
     # SSL cert on its own — no `gcloud` step per client. Project/service default
     # to the runtime's own values (GOOGLE_CLOUD_PROJECT / K_SERVICE).

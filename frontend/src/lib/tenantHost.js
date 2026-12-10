@@ -94,9 +94,13 @@ export function resolveCustomHost() {
   if (_customHostSlug !== undefined) return Promise.resolve(_customHostSlug);
   if (_customHostPromise.current) return _customHostPromise.current;
   const base = '/api/v1';
-  _customHostPromise.current = fetch(`${base}/public/resolve-host`, {
-    headers: { Accept: 'application/json' },
-  })
+  // Send the hostname explicitly: behind a rewriting proxy (Firebase Hosting ->
+  // Cloud Run) the request Host header is the service URL, not the visitor's.
+  const host = String(window.location.hostname || '').toLowerCase();
+  _customHostPromise.current = fetch(
+    `${base}/public/resolve-host?host=${encodeURIComponent(host)}`,
+    { headers: { Accept: 'application/json' } },
+  )
     .then((res) => (res.ok ? res.json() : null))
     .then((data) => {
       _customHostSlug = data && data.matched ? String(data.slug || '') : '';
