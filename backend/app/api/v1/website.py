@@ -1776,22 +1776,194 @@ def _record_host_label(name: str, domain: str) -> str:
     return clean
 
 
-def _dns_instructions(site: SchoolWebsite, school: School, db: Optional[Session] = None) -> dict:
-    """Vercel-style record set: apex A + `www` CNAME + `_smartweb` TXT ownership.
+def _provider_key() -> str:
+    """Active hosting provider id (`firebase` / `cloud_run`)."""
+    try:
+        from app.core import domains as _domains
 
-    When the hosting provider has registered the domain it returns the exact
-    records Google wants (`requiredDnsUpdates`); those win. Until then the
-    provider's published defaults are shown so the panel is never empty.
+        return _domains.provider()
+    except Exception:  # noqa: BLE001 - a broken module must not break the panel
+        return "firebase"
+
+
+def _mapping_is_stale(mapping: dict) -> bool:
+    """True when a stored snapshot came from another hosting provider.
+
+    `domain_mapping_json` survives provider switches, so an old Cloud Run
+    snapshot (`ghs.googlehosted.com`, `216.239.x.x`) used to be echoed as
+    "provider truth" — every row then reported Invalid on a domain that worked.
     """
-    domain = (site.custom_domain or "").strip().lower()
-    if domain.startswith("www."):
-        domain = domain[4:]
-    token = _site_dns_token(site, commit=db is not None, db=db) if domain else ""
+    if not mapping or not mapping.get("records"):
+        return False
+    provided = str(mapping.get("provider") or "").strip().lower()
+    active = _provider_key().lower()
+    if provided and provided.replace("_", "") != active.replace("_", ""):
+        return True
+    if active == "firebase":
+        values = " ".join(str(r.get("value") or "") for r in mapping.get("records") or [])
+        if "ghs.googlehosted.com" in values or "216.239." in values:
+            return True
+    return False
+
+
+def _record_purpose(rtype: str, host: str) -> str:
+    if rtype in ("A", "AAAA", "ALIAS"):
+        return "Apex domain" if host == "@" else f"{host} subdomain"
+    if rtype == "CNAME":
+        return "www subdomain" if host == "www" else "Provider verification"
+    if rtype == "TXT":
+        return "Ownership proof"
+    return "Provider verification"
+
+
+_REGISTRAR_TTL = 600.0
+_REGISTRAR_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def _registrar_info(domain: str, allow_network: bool = True) -> dict:
+    """Detect the client's DNS provider (cached: the panel is opened often).
+
+    `allow_network=False` uses the cache only, so a list payload never pays for
+    a DNS lookup per client.
+    """
+    import time as _time
+
+    fallback = {
+        "id": "other", "label": "", "panel_url": "", "docs_url": "",
+        "note": "", "auto": False, "nameservers": [],
+    }
+    if not domain:
+        return fallback
+    cached = _REGISTRAR_CACHE.get(domain)
+    if cached and (_time.time() - cached[0]) < _REGISTRAR_TTL:
+        return cached[1]
+    if not allow_network:
+        return fallback
+    try:
+        from app.core import dns_providers
+
+        info = dns_providers.detect_for(domain) or dict(fallback)
+    except Exception as exc:  # noqa: BLE001 - DNS must never 500 the panel
+        logger.warning("registrar detection failed for %s: %s", domain, exc)
+        return fallback
+    _REGISTRAR_CACHE[domain] = (_time.time(), info)
+    return info
+
+
+def _can_auto_apply(registrar: dict) -> bool:
+    if str(registrar.get("id") or "") != "hostinger":
+        return False
+    try:
+        from app.core import hostinger_dns as _hostinger
+
+        return bool(_hostinger.enabled())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _auto_apply_reason(registrar: dict) -> str:
+    """Why the one-click write is unavailable ('' when it can run)."""
+    if str(registrar.get("id") or "") != "hostinger":
+        return ""
+    try:
+        from app.core import hostinger_dns as _hostinger
+
+        return "" if _hostinger.enabled() else (_hostinger.problem() or "Automatic DNS writes are off.")
+    except Exception:  # noqa: BLE001
+        return "Automatic DNS writes are off."
+
+
+_CONNECTION_COPY = {
+    "not_connected": ("Not connected", "gray"),
+    "add_records": ("Add DNS records", "amber"),
+    "propagating": ("Checking DNS", "amber"),
+    "misconfigured": ("Wrong values", "rose"),
+    "ssl_issuing": ("Issuing certificate", "amber"),
+    "connected": ("Connected", "emerald"),
+    "error": ("Action needed", "rose"),
+}
+
+
+def _connection_state(
+    site: SchoolWebsite,
+    mapping: dict,
+    registrar: dict,
+    has_domain: bool,
+    last: Optional[dict] = None,
+) -> dict:
+    """One honest label for the whole panel (Vercel's "Domain status")."""
+    mapping_state = str((mapping or {}).get("state") or "none")
+    if last is None:
+        last = _json_safe(getattr(site, "dns_last_check_json", "") or "")
+    last_status = str(last.get("status") or "")
+    routing_ok = bool(last.get("routing_ok"))
+
+    if not has_domain:
+        state, detail = "not_connected", "Enter the domain the client owns to see the exact records."
+    elif mapping_state == "error":
+        state = "error"
+        detail = str((mapping or {}).get("message") or "The hosting provider refused this domain.")
+    elif (mapping or {}).get("ready") or last.get("ok"):
+        state, detail = "connected", "Managed SSL is active — the domain serves the client website."
+    elif last_status == "misconfigured":
+        state, detail = "misconfigured", str(last.get("message") or "Some records do not match yet.")
+    elif routing_ok:
+        state, detail = "ssl_issuing", "DNS points at us — Google is issuing the certificate."
+    elif last.get("checks"):
+        state, detail = "propagating", str(last.get("message") or "Waiting for DNS propagation.")
+    elif mapping_state == "provisioning":
+        state, detail = "add_records", str((mapping or {}).get("message") or "Add the records below at the registrar.")
+    else:
+        state, detail = "add_records", "Add the records below at the registrar, then press Check now."
+
+    label, tone = _CONNECTION_COPY.get(state, ("Unknown", "gray"))
+    return {
+        "state": state,
+        "label": label,
+        "detail": detail,
+        "tone": tone,
+        "can_auto_apply": _can_auto_apply(registrar) if has_domain else False,
+        "auto_apply_reason": _auto_apply_reason(registrar) if has_domain else "",
+    }
+
+
+def _dns_instructions(
+    site: SchoolWebsite,
+    school: School,
+    db: Optional[Session] = None,
+    mapping: Optional[dict] = None,
+    domain_override: Optional[str] = None,
+    detect_registrar: bool = True,
+) -> dict:
+    """The exact record set the client must publish, plus how to publish it.
+
+    Provider-issued records win (`requiredDnsUpdates`), a snapshot from a
+    previous hosting provider is discarded instead of echoed, and the Firebase
+    `hosting-site` TXT is always present so no required record is ever missing.
+
+    `domain_override` previews the records for a typed-but-unsaved domain: it
+    never writes a token, so nothing changes until the domain is added.
+    """
+    stored = (site.custom_domain or "").strip().lower()
+    if stored.startswith("www."):
+        stored = stored[4:]
+    preview = (domain_override or "").strip().lower()
+    if preview.startswith("www."):
+        preview = preview[4:]
+    domain = preview or stored
+    is_preview = bool(preview and preview != stored)
+    token = "" if is_preview else (_site_dns_token(site, commit=db is not None, db=db) if domain else "")
     txt_host = f"_smartweb.{domain}" if domain else ""
     record_type = (site.dns_record_type or "CNAME").upper()
+    provider = _provider_key()
 
-    mapping = _site_mapping(site)
-    live_records = [r for r in (mapping.get("records") or []) if r.get("type") and r.get("value")]
+    live = mapping if mapping is not None else _site_mapping(site)
+    if _mapping_is_stale(live):
+        logger.info("ignoring stale domain mapping snapshot for %s", domain or "(no domain)")
+        live = {}
+    live = live or {}
+    live_records = [r for r in (live.get("records") or []) if r.get("type") and r.get("value")]
+
     target = _platform_cname()
     apex_ips = _platform_a_records()
     for rec in live_records:
@@ -1802,59 +1974,76 @@ def _dns_instructions(site: SchoolWebsite, school: School, db: Optional[Session]
     if live_a:
         apex_ips = live_a
 
+    summary = _domains_summary()
+    platform_txt = str(summary.get("verify_txt") or "").strip() if provider == "firebase" else ""
+
     records: list[dict] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def _add(rtype: Any, host: Any, value: Any, key: str, purpose: str = "") -> None:
+        clean_type = str(rtype or "").upper()
+        clean_value = str(value or "").strip()
+        clean_host = str(host or "").strip() or "@"
+        if not (clean_type and clean_value) or clean_type in ("ALIAS", "ANAME", "URL", "CAA"):
+            return
+        sig = (clean_type, clean_host.lower(), clean_value.lower())
+        if sig in seen:
+            return
+        seen.add(sig)
+        records.append({
+            "purpose": purpose or _record_purpose(clean_type, clean_host),
+            "type": clean_type,
+            "host": clean_host,
+            "value": clean_value,
+            "ttl": "3600",
+            "required": True,
+            "key": key,
+        })
+
     if domain and live_records:
         # Exact records from the provider — type, host and value as issued.
         for rec in live_records:
-            rtype = str(rec.get("type")).upper()
-            name = str(rec.get("name") or domain)
-            if rtype == "TXT" and name.lower().rstrip(".") == txt_host:
+            rtype = str(rec.get("type") or "").upper()
+            name = str(rec.get("name") or domain).rstrip(".")
+            if rtype == "TXT" and name.lower() == txt_host.lower():
                 continue  # our own ownership record is appended below
-            records.append({
-                "purpose": "Apex domain" if rtype in ("A", "AAAA") else (
-                    "www subdomain" if name.lower().startswith("www.") else "Provider verification"
-                ),
-                "type": rtype,
-                "host": _record_host_label(name, domain),
-                "value": str(rec.get("value")),
-                "ttl": "3600",
-                "required": True,
-                "key": "apex" if rtype in ("A", "AAAA") else (
-                    "www" if name.lower().startswith("www.") else "provider"
-                ),
-            })
+            host = _record_host_label(name, domain)
+            key = (
+                "apex" if rtype in ("A", "AAAA") and host == "@"
+                else "www" if host == "www"
+                else "platform" if rtype == "TXT" and host == "@"
+                else "provider"
+            )
+            _add(rtype, host, rec.get("value"), key)
     elif domain:
         # Provider has not registered the domain yet: show its published defaults.
         for ip in apex_ips[:4]:
-            records.append({
-                "purpose": "Apex domain",
-                "type": "A",
-                "host": "@",
-                "value": ip,
-                "ttl": "3600",
-                "required": True,
-                "key": "apex",
-            })
-        records.append({
-            "purpose": "www subdomain",
-            "type": "CNAME",
-            "host": "www",
-            "value": target,
-            "ttl": "3600",
-            "required": True,
-            "key": "www",
-        })
+            _add("A", "@", ip, "apex", "Apex domain")
+        _add("CNAME", "www", target, "www", "www subdomain")
 
+    if domain and platform_txt and not any(r["key"] == "platform" for r in records):
+        _add("TXT", "@", platform_txt, "platform", "Hosting ownership (Firebase)")
+
+    if domain and token:
+        _add(
+            "TXT", txt_host, f"smartweb-verify={token}", "ownership",
+            "Domain ownership (proves the domain is yours)",
+        )
+
+    registrar = _registrar_info(domain, allow_network=detect_registrar)
+    steps: list[str] = []
     if domain:
-        records.append({
-            "purpose": "Domain ownership (proves the domain is yours)",
-            "type": "TXT",
-            "host": txt_host,
-            "value": f"smartweb-verify={token}",
-            "ttl": "3600",
-            "required": True,
-            "key": "ownership",
-        })
+        try:
+            from app.core import dns_providers
+
+            steps = dns_providers.instructions(
+                str(registrar.get("id") or ""), domain, str(summary.get("site") or "")
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("dns instructions unavailable for %s: %s", domain, exc)
+
+    last = {} if is_preview else _json_safe(getattr(site, "dns_last_check_json", "") or "")
+    connection = _connection_state(site, live, registrar, bool(domain), {} if is_preview else last)
 
     return {
         "domain": domain,
@@ -1864,17 +2053,27 @@ def _dns_instructions(site: SchoolWebsite, school: School, db: Optional[Session]
         "apex_ips": apex_ips,
         "verification_txt_host": txt_host,
         "verification_txt_value": f"smartweb-verify={token}" if (domain and token) else "",
+        "platform_txt_host": "@" if (domain and platform_txt) else "",
+        "platform_txt_value": platform_txt if domain else "",
         "records": records,
         "live_url": f"https://{domain}" if domain else "",
         "status": (site.domain_status or "none"),
-        "provider": (mapping.get("provider") or _domains_summary().get("provider") or ""),
-        "mapping_state": mapping.get("state") or "none",
-        "steps": [
-            "Open the client's registrar (Hostinger / GoDaddy / Cloudflare / BigRock).",
-            "Add the TXT ownership record first, then the A (apex) and CNAME (www) records.",
-            "Wait for propagation (usually 5–60 min, up to 24 h).",
-            "Click Re-check — we verify TXT + routing, then switch the domain live.",
-        ],
+        "message": str(last.get("message") or live.get("message") or ""),
+        "provider": (live.get("provider") or summary.get("provider") or provider),
+        "mapping_state": live.get("state") or "none",
+        "registrar": {
+            "id": registrar.get("id") or "other",
+            "label": registrar.get("label") or "",
+            "panel_url": registrar.get("panel_url") or "",
+            "docs_url": registrar.get("docs_url") or "",
+            "nameservers": registrar.get("nameservers") or [],
+            "note": registrar.get("note") or "",
+        },
+        "steps": steps,
+        "docs_url": registrar.get("docs_url") or summary.get("docs_url") or "",
+        "connection": connection,
+        "checks": last.get("checks") or [],
+        "checked_at": last.get("checked_at") or "",
     }
 
 
@@ -2302,7 +2501,7 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
         "dns_target": site.dns_target or _platform_cname(),
         "dns_verified_at": site.dns_verified_at.isoformat() if site.dns_verified_at else None,
         "dns_last_check": _json_safe(site.dns_last_check_json),
-        "dns_instructions": _dns_instructions(site, school, db) if school else {},
+        "dns_instructions": _dns_instructions(site, school, db, detect_registrar=False) if school else {},
         "portfolio_visible": bool(getattr(site, "portfolio_visible", True)),
         "portfolio_theme": (getattr(site, "portfolio_theme", "") or ""),
         "link_sent_at": site.link_sent_at.isoformat() if site.link_sent_at else None,
@@ -11501,7 +11700,7 @@ def admin_save_client_dns(
         "dns_target": site.dns_target or _platform_cname(),
         "domain_status": site.domain_status or "none",
         "dns_verified_at": site.dns_verified_at.isoformat() if site.dns_verified_at else None,
-        "dns": _dns_instructions(site, school, db),
+        "dns": _dns_instructions(site, school, db, mapping=mapping),
         "mapping": mapping or _site_mapping(site),
         "hosting": _domains_summary(),
         "message": "DNS configuration saved." if domain else "Custom domain removed.",
@@ -11511,16 +11710,41 @@ def admin_save_client_dns(
 @router.get("/website/admin/clients/{school_id}/dns")
 def admin_get_client_dns(
     school_id: int,
+    domain: Optional[str] = None,
     db: Session = Depends(get_db),
     _: dict = Depends(require_admin_perm("manage_schools")),
 ):
-    """Read the current domain mapping plus the exact DNS records to share with the client."""
+    """Live domain status plus the exact DNS records to share with the client.
+
+    The mapping is re-read from the hosting provider on every call (a stored
+    snapshot can be from a previous provider), and `?domain=` previews the
+    records for a typed-but-unsaved domain without writing anything.
+    """
     school = db.query(School).filter(School.id == school_id, School.role != "super_admin").first()
     if not school:
         raise HTTPException(status_code=404, detail="Client school not found.")
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
     if not site:
         raise HTTPException(status_code=404, detail="This client has no website yet.")
+
+    preview = _normalize_client_domain(domain) if (domain or "").strip() else ""
+    stored = (site.custom_domain or "").strip().lower()
+    if stored.startswith("www."):
+        stored = stored[4:]
+    is_preview = bool(preview and preview != stored)
+
+    mapping = _site_mapping(site)
+    if stored and not is_preview:
+        try:
+            from app.core import domains as _domains
+
+            fresh = _domains.get_mapping(stored)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("domain mapping refresh skipped for %s: %s", stored, exc)
+            fresh = None
+        if fresh:
+            mapping = fresh
+            _store_mapping_result(site, fresh, db)
 
     return {
         "school_id": school.id,
@@ -11530,14 +11754,26 @@ def admin_get_client_dns(
         "is_published": bool(site.is_published),
         "custom_domain": site.custom_domain or "",
         "domain_status": site.domain_status or "none",
-        "dns": _dns_instructions(site, school, db),
-        "mapping": _site_mapping(site),
+        "preview_domain": preview,
+        "dns": _dns_instructions(
+            site,
+            school,
+            db,
+            mapping={} if is_preview else mapping,
+            domain_override=preview or None,
+        ),
+        "mapping": {} if is_preview else mapping,
         "hosting": _domains_summary(),
     }
 
 
 def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
-    """Vercel-style check: TXT ownership + apex A + www CNAME, persisted on the site."""
+    """Vercel-style check: ownership TXT + apex A + www CNAME, persisted on the site.
+
+    Two ownership proofs are accepted: Firebase's `hosting-site` TXT (what Google
+    actually requires) or our own `_smartweb` token. A live hosting mapping also
+    counts, so a working domain can never be reported as unverified.
+    """
     import time as _time
 
     domain = (site.custom_domain or "").strip().lower()
@@ -11549,6 +11785,8 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
     # Expected values come from the hosting provider's own records when it has
     # registered the domain; otherwise from the provider's published defaults.
     mapping = _site_mapping(site)
+    if _mapping_is_stale(mapping):
+        mapping = {}
     live = [r for r in (mapping.get("records") or []) if r.get("type") and r.get("value")]
     target = _platform_cname()
     apex_ips = _platform_a_records()
@@ -11560,16 +11798,21 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
     if live_a:
         apex_ips = live_a
     provider_ready = bool(mapping.get("ready"))
+    summary = _domains_summary()
+    expected_platform = str(summary.get("verify_txt") or "").strip()
 
     started = _time.perf_counter()
     txt_host = f"_smartweb.{domain}"
     found_txt = _doh(txt_host, "TXT")
+    found_apex_txt = _doh(domain, "TXT")
     found_cname = _doh(f"www.{domain}", "CNAME")
     found_apex = _doh(domain, "A")
     www_ips = _doh(f"www.{domain}", "A")
     elapsed_ms = int((_time.perf_counter() - started) * 1000)
 
-    ownership_ok = any(expected_txt in v for v in found_txt)
+    token_ok = any(expected_txt in v for v in found_txt)
+    platform_ok = bool(expected_platform) and any(expected_platform in v for v in found_apex_txt)
+    ownership_ok = token_ok or platform_ok or provider_ready
     cname_ok = any(v.lower().rstrip(".") in (target, f"www.{domain}") or target in v.lower() for v in found_cname) \
         or bool(set(www_ips) & set(apex_ips))
     apex_ok = bool(set(found_apex) & set(apex_ips)) if apex_ips else bool(found_apex)
@@ -11581,8 +11824,17 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
             "host": txt_host,
             "expected": expected_txt,
             "found": found_txt,
-            "ok": ownership_ok or provider_ready,
-            "label": "Domain ownership",
+            "ok": token_ok or provider_ready,
+            "label": "Ownership token",
+        },
+        {
+            "key": "platform",
+            "type": "TXT",
+            "host": "@",
+            "expected": expected_platform or "(not required)",
+            "found": found_apex_txt,
+            "ok": platform_ok or not expected_platform or provider_ready,
+            "label": "Hosting ownership",
         },
         {
             "key": "apex",
@@ -11605,7 +11857,7 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
     ]
 
     routing_ok = apex_ok or cname_ok
-    ok = routing_ok and (ownership_ok or provider_ready)
+    ok = routing_ok and ownership_ok
     any_found = any(c["found"] for c in checks)
 
     if ok:
@@ -11634,19 +11886,29 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
         "target_ips": apex_ips,
         "matched_ips": matched,
         "checks": checks,
-        "ownership_ok": ownership_ok or provider_ready,
+        "ownership_ok": ownership_ok,
+        "token_ok": token_ok,
+        "platform_ok": platform_ok,
         "routing_ok": routing_ok,
         "ok": ok,
         "status": status,
         "provider_ready": provider_ready,
         "message": message,
     }
+
     site.dns_last_check_json = json.dumps(result, ensure_ascii=False)
     site.domain_status = status
     site.dns_verified_at = now if ok else None
     if ok and not site.is_published:
         site.is_published = True
         site.request_status = "published"
+
+    # The panel decides its badge from `connection`, so it is stored with the
+    # check — otherwise a live domain kept rendering "Not mapped".
+    result["connection"] = _connection_state(site, mapping, _registrar_info(domain), bool(domain))
+    result["mapping"] = mapping
+    result["hosting"] = summary
+    site.dns_last_check_json = json.dumps(result, ensure_ascii=False)
     db.commit()
     return result
 
@@ -11686,17 +11948,20 @@ def admin_verify_client_dns(
         mapping = _site_mapping(site)
 
     result = _verify_site_dns_records(site, db)
+    current = mapping if mapping and not _mapping_is_stale(mapping) else _site_mapping(site)
+    if _mapping_is_stale(current):
+        current = {}
 
     return {
         **result,
         "domain_status": site.domain_status,
         "is_published": bool(site.is_published),
         "live_url": (
-            (mapping or {}).get("live_url")
+            (current or {}).get("live_url")
             or (f"https://{site.custom_domain}" if site.domain_status == "verified_ssl" else "")
         ),
-        "dns": _dns_instructions(site, school, db),
-        "mapping": mapping,
+        "dns": _dns_instructions(site, school, db, mapping=current),
+        "mapping": current,
         "hosting": _domains_summary(),
     }
 
@@ -11741,7 +12006,7 @@ def admin_auto_apply_client_dns(
     if mapping is not None:
         _store_mapping_result(site, mapping, db)
 
-    instructions = _dns_instructions(site, school, db)
+    instructions = _dns_instructions(site, school, db, mapping=mapping)
     records = (body.records if body and body.records else instructions.get("records")) or []
 
     # 2) Only write to a registrar we recognise, and only what we generated.

@@ -49,6 +49,7 @@ import ClientAccessPanel from '../components/client-control/ClientAccessPanel';
 import ClientBillingPanel from '../components/client-control/ClientBillingPanel';
 import ClientDocumentsPanel from '../components/client-control/ClientDocumentsPanel';
 import ClientActivityPanel from '../components/client-control/ClientActivityPanel';
+import ClientDomainPanel from '../components/ClientDomainPanel';
 
 const BOARDS = ['CBSE', 'ICSE', 'IB', 'IB / Cambridge', 'Cambridge', 'State Board'];
 
@@ -2714,6 +2715,19 @@ export default function AdminClientsPage() {
                 )}
 
                 {pane === 'domain' && (
+                  <ClientDomainPanel
+                    schoolId={selected.id}
+                    category={selected.category || selected.business_category || 'school'}
+                    website={selected.website}
+                    onWebsiteChange={(patch) =>
+                      patchSelected({ website: { ...(selected.website || {}), ...patch } })
+                    }
+                  />
+                )}
+
+                {/* Legacy inline pane, kept for one release as a rollback path.
+                    Unreachable: no nav entry sets 'domain-legacy'. */}
+                {pane === 'domain-legacy' && (
                   <div className="space-y-3">
                     {/* ---- WHERE THIS WEBSITE OPENS ---- */}
                     <div className="rounded-xl border border-orange-100 bg-white p-3 space-y-2">

@@ -361,6 +361,8 @@ def summary() -> dict:
         "project": project_id(),
         "site": site_id(),
         "cname": cname_target(),
+        "verify_txt": f"hosting-site={site_id()}" if site_id() else "",
+        "docs_url": "https://firebase.google.com/docs/hosting/custom-domain",
         "apex_ips": [
             ip.strip()
             for ip in _setting(

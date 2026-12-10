@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     FIREBASE_HOSTING_SITE: str = ""
     # Apex A records Google publishes for Firebase Hosting, used before a domain
     # is registered (after registration the live `requiredDnsUpdates` win).
-    FIREBASE_HOSTING_A_RECORDS: str = "151.101.1.195,151.101.65.195"
+    FIREBASE_HOSTING_A_RECORDS: str = "199.36.158.100"
     # Optional: one-click DNS writes at the registrar (Hostinger DNS API).
     HOSTINGER_API_TOKEN: str = ""
     # ── Cloud Run domain mappings (fallback provider) ──
