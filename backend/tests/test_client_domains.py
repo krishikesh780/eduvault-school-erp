@@ -620,3 +620,92 @@ def test_dns_payload_carries_registrar_nameserver_fields():
         assert dns["delegation"]["available"] is False
 
 
+class _FakeResponse:
+    def __init__(self, payload: dict, status_code: int = 200):
+        self._payload = payload
+        self.status_code = status_code
+        self.text = str(payload)
+
+    def json(self) -> dict:
+        return self._payload
+
+
+class _FakeCloudflare:
+    """Just enough of httpx.Client for the two calls zone_dns makes."""
+
+    def __init__(self) -> None:
+        self.posted: list[tuple[str, dict]] = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def post(self, url: str, json: dict | None = None, **_):
+        self.posted.append((url, dict(json or {})))
+        if url.endswith("/zones"):
+            return _FakeResponse(
+                {
+                    "success": True,
+                    "result": {"id": "zone123", "status": "pending", "name_servers": ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"]},
+                }
+            )
+        # dns_records: replay "already exists" once to prove idempotency is handled.
+        if len([p for p in self.posted if p[0].endswith("/dns_records")]) == 1:
+            return _FakeResponse({"success": False, "errors": [{"code": 81057, "message": "Record already exists"}]}, 400)
+        return _FakeResponse({"success": True, "result": {"id": "rec1"}})
+
+    def get(self, url: str, params: dict | None = None, **_):
+        return _FakeResponse(
+            {
+                "success": True,
+                "result": [
+                    {
+                        "id": "zone123",
+                        "status": "active",
+                        "name_servers": ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"],
+                    }
+                ],
+            }
+        )
+
+
+def test_zone_dns_writes_platform_records_when_enabled(monkeypatch):
+    from app.core import zone_dns
+
+    zone_dns._zone_cache.clear()
+    fake = _FakeCloudflare()
+    monkeypatch.setattr(zone_dns, "_setting", lambda name, default="": "token" if name != "SAAS_DELEGATION_NAMESERVERS" else "")
+    monkeypatch.setattr(zone_dns, "_client", lambda: fake)
+
+    assert zone_dns.enabled() is True
+    out = zone_dns.write_records(
+        "livicafe.in",
+        [
+            {"type": "A", "host": "@", "value": "199.36.158.100", "key": "apex"},
+            {"type": "CNAME", "host": "www", "value": "eduvault-school-erp.web.app"},
+            {"type": "TXT", "host": "@", "value": "hosting-site=eduvault-school-erp"},
+            {"type": "TXT", "host": "_smartweb.livicafe.in", "value": "smartweb-verify=abc"},
+            {"type": "ALIAS", "host": "@", "value": "ignored"},
+        ],
+    )
+    assert out["ok"] is True, out
+    assert out["nameservers"] == ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"]
+    assert len(out["applied"]) == 4  # ALIAS pseudo-type never becomes a record
+
+    names = {}
+    for url, body in fake.posted:
+        if url.endswith("/dns_records"):
+            names[(body["type"], body["name"])] = body["content"]
+    assert names[("A", "@")] == "199.36.158.100"
+    assert names[("CNAME", "www")] == "eduvault-school-erp.web.app"
+    assert names[("TXT", "@")] == "hosting-site=eduvault-school-erp"
+    assert names[("TXT", "_smartweb")] == "smartweb-verify=abc"
+    assert all("ALIAS" not in key for key in names)
+
+    status = zone_dns.zone_status("livicafe.in")
+    assert status["active"] is True
+    assert status["state"] == "active"
+
+
