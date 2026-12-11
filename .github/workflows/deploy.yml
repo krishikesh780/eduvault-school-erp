@@ -123,6 +123,11 @@ jobs:
               --repository-format=docker --location="$GCP_REGION" \
               --description="EduVault images" --project="$GCP_PROJECT"
           fi
+          # Re-apply retention every run: a recreated repo would otherwise come
+          # back unbounded and grow ~223 MB per deploy. Idempotent.
+          gcloud artifacts repositories set-cleanup-policies "$AR_REPO" \
+            --location="$GCP_REGION" --project="$GCP_PROJECT" \
+            --policy=deploy/artifact-cleanup.json --quiet
           gcloud auth configure-docker "$AR_HOST" --quiet
 
       - name: Build and push

@@ -35,6 +35,7 @@ Set in **GitHub → Settings → Secrets and variables → Actions**.
 | Variable | `AR_HOST` | `asia-south1-docker.pkg.dev` |
 | Variable | `PROD_URL` | `https://smartweb.selectionaim.com` |
 | Variable | `GCS_BUCKET` | `eduvault-uploads` |
+| Variable | `GCS_PUBLIC_BASE` | `https://storage.googleapis.com/eduvault-uploads` (optional; set a CDN host to move image bytes off Cloud Run) |
 
 Generate the OIDC provider + service account (idempotent, no JSON keys):
 
@@ -78,6 +79,23 @@ alembic stamp head
 .\deploy-cloudrun.ps1 -Local          # build/push/deploy locally, no CI
 ```
 
+### Staging is currently disabled
+
+`deploy.yml` contains three staging jobs (`staging-migrate`, `staging-deploy`,
+`staging-smoke`), but they are gated on the `STAGING_SERVICE_NAME` repository variable. That
+variable is **not set**, and no `STAGING_DATABASE_URL` secret exists, so all three jobs are
+**skipped** and every push goes straight from the build to the production migration.
+
+The only thing standing between `main` and production is the `production` GitHub environment
+approval. Do not assume a staging run validated a release. To enable staging:
+
+1. Create a staging database and add its connection string as the `STAGING_DATABASE_URL` secret.
+2. Add the `STAGING_SERVICE_NAME` variable (e.g. `eduvault-api-staging`).
+3. Optionally add `STAGING_URL` for the smoke step.
+
+Once set, the jobs run automatically and `migrate` refuses to reach production unless all three
+succeeded.
+
 ## 4. Rollback
 
 ```powershell
@@ -87,6 +105,11 @@ alembic stamp head
 
 `deploy.yml` also rolls back **automatically** when the public `/ready` check fails after the
 traffic shift.
+
+Rollback only works while the target revision's image still exists. Revisions created before
+2026-12-11 keep their digests in the registry history but their images were deleted by an
+earlier age-based retention rule, so rolling back that far fails with `image not found`. From
+now on retention is count-based (section 9) so the newest 10 revisions stay rollback-able.
 
 ## 5. Adding a database migration
 
@@ -126,20 +149,48 @@ caused an outage) and no longer seeds demo data unless `RUN_DB_SEED=1`.
 | Repo | `github.com/krishikesh780/eduvault-school-erp` (private) |
 | WIF provider | `projects/542303252965/locations/global/workloadIdentityPools/github/providers/github-oidc` |
 | Deployer SA | `github-deployer@eduvault-school-erp.iam.gserviceaccount.com` |
-| Artifact Registry | `asia-south1-docker.pkg.dev/eduvault-school-erp/eduvault` (keep 15, delete >90d) |
+| Artifact Registry | `asia-south1-docker.pkg.dev/eduvault-school-erp/eduvault` (keep 10 newest, drop untagged >1d) |
 | Migration job | `eduvault-migrate` |
+| Backup job | `eduvault-backup` (redeployed on the current digest by every release) |
 | App | `https://smartweb.selectionaim.com` → `eduvault-api` (`asia-south1`) |
+
+`cloud-run-source-deploy` (the repo Cloud Build created on the first `gcloud run deploy
+--source`) was deleted. It held 961 MB of images that nothing served. Do not recreate it: every
+deploy path in this repo builds from the root `Dockerfile` and pushes to `eduvault`.
 
 **Branch protection** on `main` is not enabled: GitHub requires Pro/Team for protected branches
 on private repos (API returns 403). Enable it once the plan is upgraded — require the `CI`
 status check and disallow direct pushes.
 
 ## 9. Artifact Registry retention
+
+The policy lives in [deploy/artifact-cleanup.json](../deploy/artifact-cleanup.json) and the
+pipeline re-applies it on every run, so a recreated repository never comes back unbounded.
+
+| Policy | Effect |
+|---|---|
+| `keep-10-recent` | keeps the 10 newest versions (matches the 10 Cloud Run revisions kept by `prune`) |
+| `delete-untagged-1d` | drops untagged manifests after a day |
+
+There is deliberately **no age-based rule**. An earlier `delete-older-than-7d` rule ran while 10
+Cloud Run revisions still pinned those digests and deleted 8 of them, which silently broke
+rollback for those revisions. Retention must be driven by *count* only, so the newest 10 images
+always cover the newest 10 revisions; the prune step keeps the two lists the same length.
+
 ```powershell
+# Preview first: this must be a no-op on a healthy repo.
 gcloud artifacts repositories set-cleanup-policies eduvault `
   --location=asia-south1 --project=eduvault-school-erp `
-  --policy=scripts/ar-cleanup-policy.json --no-dry-run
+  --policy=deploy/artifact-cleanup.json --dry-run
+
+# Then enforce for real.
+gcloud artifacts repositories set-cleanup-policies eduvault `
+  --location=asia-south1 --project=eduvault-school-erp `
+  --policy=deploy/artifact-cleanup.json --no-dry-run
 ```
+
+Policy files need the nested `"action": {"type": "KEEP"|"DELETE"}` form; a bare string is
+rejected by `gcloud` with `Invalid action "KEEP"`.
 
 ## 10. Why deploys are fast now
 
