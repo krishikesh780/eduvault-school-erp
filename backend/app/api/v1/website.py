@@ -12201,13 +12201,18 @@ def admin_connect_client_domain(
             result["state"] = "manual"
             result["message"] = zone.get("message") or "Could not stage the records — copy them below."
     else:
+        if _hostinger.registrar(domain) == "hostinger" and not _hostinger.enabled():
+            # The one registrar we *can* write to — say why we did not.
+            reason = _hostinger.problem()
+        else:
+            reason = (
+                f"{registrar.get('label') or registrar_id or 'This registrar'} has no automatic write path — "
+                "copy the records below (or enable nameserver delegation)."
+            )
         result = {
             "ok": False,
             "state": "manual",
-            "message": (
-                f"{registrar_id or 'this registrar'} has no automatic write path — "
-                "copy the records below (or enable nameserver delegation)."
-            ),
+            "message": reason,
             "applied": [],
             "mode": "manual",
         }
