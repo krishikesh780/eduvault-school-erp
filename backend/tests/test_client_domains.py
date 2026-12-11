@@ -74,6 +74,7 @@ def _offline_registrar(monkeypatch):
     fallback = {
         "id": "other", "label": "", "panel_url": "", "docs_url": "",
         "note": "", "auto": False, "nameservers": [],
+        "ns_panel_url": "", "ns_hint": "",
     }
     monkeypatch.setattr(
         website_mod, "_registrar_info", lambda domain, allow_network=True: dict(fallback)
@@ -501,4 +502,121 @@ def test_get_dns_preview_does_not_save():
         stored = client.get(f"/api/v1/website/admin/clients/{sid}/dns", headers=admin)
         assert stored.status_code == 200
         assert stored.json()["custom_domain"] == ""
+
+
+# ── one-click connect (Vercel-style) ───────────────────────────────────────
+def test_connect_requires_a_domain():
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        admin = _admin(client)
+        res = client.post(
+            f"/api/v1/website/admin/clients/{sid}/dns/connect",
+            json={"custom_domain": ""},
+            headers=admin,
+        )
+        assert res.status_code == 400, res.text
+
+
+def test_connect_saves_and_returns_records_when_nothing_is_writable():
+    """Without registrar tokens the click still saves + verifies (never errors)."""
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        admin = _admin(client)
+        domain = f"connect-{uuid.uuid4().hex[:8]}.com"
+        res = client.post(
+            f"/api/v1/website/admin/clients/{sid}/dns/connect",
+            json={"custom_domain": f"https://WWW.{domain}/about"},
+            headers=admin,
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["custom_domain"] == domain
+        assert body["mode"] == "manual"
+        assert body["dns"]["records"], body
+        assert body["connection"]["label"]
+        assert body["verified"]["status"] in ("pending_dns", "misconfigured", "verified_ssl")
+        assert "delegation" in body["dns"]
+        # Saved, so a follow-up GET reports the domain.
+        check = client.get(f"/api/v1/website/admin/clients/{sid}/dns", headers=admin)
+        assert check.json()["custom_domain"] == domain
+
+
+def test_connect_rejects_a_domain_in_use():
+    with TestClient(app) as client:
+        _, first, _ = _register(client)
+        _, second, _ = _register(client)
+        admin = _admin(client)
+        domain = f"taken-{uuid.uuid4().hex[:8]}.com"
+        assert client.put(
+            f"/api/v1/website/admin/clients/{first}/dns",
+            json={"custom_domain": domain},
+            headers=admin,
+        ).status_code == 200
+        res = client.post(
+            f"/api/v1/website/admin/clients/{second}/dns/connect",
+            json={"custom_domain": domain},
+            headers=admin,
+        )
+        assert res.status_code == 409, res.text
+
+
+def test_zone_dns_disabled_is_manual_not_an_error(monkeypatch):
+    from app.core import zone_dns
+
+    monkeypatch.setattr(zone_dns, "_setting", lambda name, default="": "")
+    assert zone_dns.enabled() is False
+    assert "CLOUDFLARE_API_TOKEN" in zone_dns.problem()
+
+    info = zone_dns.delegation("example.com")
+    assert info["available"] is False
+    assert info["nameservers"] == []
+
+    written = zone_dns.write_records("example.com", [{"type": "A", "host": "@", "value": "199.36.158.100"}])
+    assert written["ok"] is False
+    assert written["state"] == "manual"
+
+
+def test_zone_dns_builds_zone_names():
+    from app.core import zone_dns
+
+    assert zone_dns._zone_name("@", "livicafe.in") == "@"
+    assert zone_dns._zone_name("livicafe.in", "livicafe.in") == "@"
+    assert zone_dns._zone_name("www.livicafe.in", "livicafe.in") == "www"
+    assert zone_dns._zone_name("_smartweb", "livicafe.in") == "_smartweb"
+
+
+def test_ns_steps_point_at_the_right_registrar_panel():
+    from app.core import dns_providers
+
+    pair = ["ns1.example.net", "ns2.example.net"]
+    for provider, needle in (
+        ("godaddy", "godaddy.com"),
+        ("aws", "console.aws.amazon.com"),
+        ("google", "squarespace.com"),
+        ("namecheap", "namecheap.com"),
+        ("bigrock", "bigrock.in"),
+    ):
+        url = dns_providers._panel_url(provider, "livicafe.in", "ns_panel")
+        assert needle in url, (provider, url)
+        steps = dns_providers.ns_steps(provider, "livicafe.in", pair)
+        assert any("ns1.example.net" in s for s in steps)
+
+    # AWS Route 53 is detected from its own nameserver suffix.
+    assert dns_providers.detect(["ns-123.awsdns-45.com"])["id"] == "aws"
+    # Unknown registrar still yields usable steps with the pair.
+    fallback = dns_providers.ns_steps("other", "livicafe.in", pair)
+    assert any("ns2.example.net" in s for s in fallback)
+
+
+def test_dns_payload_carries_registrar_nameserver_fields():
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        admin = _admin(client)
+        res = client.get(f"/api/v1/website/admin/clients/{sid}/dns", headers=admin)
+        assert res.status_code == 200
+        dns = res.json()["dns"]
+        assert "ns_panel_url" in dns["registrar"]
+        assert "ns_hint" in dns["registrar"]
+        assert dns["delegation"]["available"] is False
+
 

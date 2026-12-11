@@ -89,6 +89,7 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
   const [poll, setPoll] = useState(0);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showSteps, setShowSteps] = useState(true);
+  const [dnsMode, setDnsMode] = useState('');
   const previewTimer = useRef(null);
 
   const storedDomain = normalizeDomainInput(
@@ -149,6 +150,9 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
   const connection = dns?.connection || null;
   const records = Array.isArray(dns?.records) ? dns.records : [];
   const registrar = dns?.registrar || null;
+  const delegation = dns?.delegation || null;
+  const canDelegate = Boolean(delegation?.available && (delegation?.nameservers || []).length);
+  const activeMode = dnsMode || (canDelegate ? 'easy' : 'manual');
   const checks = Array.isArray(dns?.checks) ? dns.checks : [];
   const checkByKey = useMemo(() => {
     const map = {};
@@ -174,6 +178,27 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
     () => records.map((r) => `${r.type}\t${r.host}\t${r.value}\t${r.ttl || '3600'}`).join('\n'),
     [records],
   );
+
+  // WhatsApp/email-ready instructions for a client who only sees their inbox.
+  const setupMessage = useMemo(() => {
+    const host = storedDomain || typed || 'your domain';
+    const lines = [`${data?.school_name || 'Your website'} — ${host} connect karne ke liye:`];
+    if (canDelegate) {
+      lines.push(
+        `1) ${registrar?.ns_panel_url || 'Apne domain provider'} kholein`,
+        `2) Nameservers ye 2 values se replace karein: ${(delegation?.nameservers || []).join(', ')}`,
+        '3) Save karke 24 ghante ke andar website live ho jayegi (SSL automatic).',
+      );
+    } else {
+      lines.push(
+        `1) ${registrar?.panel_url || 'Apne DNS provider'} kholein`,
+        '2) Ye records add karein (Type / Name / Value):',
+        ...records.map((r) => `   ${r.type}  ${r.host}  ${r.value}`),
+        '3) Save karke 30 min baad humein bata dein.',
+      );
+    }
+    return lines.join('\n');
+  }, [data?.school_name, storedDomain, typed, canDelegate, registrar, delegation, records]);
 
   const rowState = (record) => {
     const check = checkByKey[record.key];
@@ -205,28 +230,37 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
     [onWebsiteChange, data?.custom_domain, data?.domain_status, data?.dns],
   );
 
-  async function saveDomain() {
+  // One click: save + register with hosting + write DNS + verify, server-side.
+  async function connectDomain() {
     if (!schoolId) return;
     if (!typed) {
       toast.error('Enter the domain the client owns');
       return;
     }
-    setBusy('save');
+    setBusy('connect');
     setError('');
     try {
-      const res = await apiFetch(`/website/admin/clients/${schoolId}/dns`, {
-        method: 'PUT',
+      const res = await apiFetch(`/website/admin/clients/${schoolId}/dns/connect`, {
+        method: 'POST',
         body: JSON.stringify({ custom_domain: typed }),
       });
-      applyResult(res);
+      applyResult({ ...res, dns: res.dns });
       setDraft(res.custom_domain || typed);
       setPreview(null);
       setPoll(0);
-      toast.success(res.message || 'Domain saved — add the records below');
+      if (res.ok && res.mode === 'registrar') {
+        toast.success(`Connected — ${res.applied?.length || 0} record(s) written at the registrar`);
+      } else if (res.mode === 'delegation' && res.ok) {
+        toast.success('Records staged — paste the two nameservers below at the registrar');
+      } else if (res.connection?.state === 'connected') {
+        toast.success('Domain is live');
+      } else {
+        toast.info(res.message || 'Domain saved — publish the records below');
+      }
       await load(undefined, { quiet: true });
     } catch (err) {
-      setError(err.message || 'Could not save the domain');
-      toast.error(err.message || 'Could not save the domain');
+      setError(err.message || 'Could not connect the domain');
+      toast.error(err.message || 'Could not connect the domain');
     } finally {
       setBusy('');
     }
@@ -289,29 +323,6 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
     },
     [schoolId, storedDomain, onWebsiteChange],
   );
-
-  async function autoApply() {
-    if (!schoolId) return;
-    setBusy('autoapply');
-    try {
-      const res = await apiFetch(`/website/admin/clients/${schoolId}/dns/auto-apply`, {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
-      if (res.dns) setData((prev) => ({ ...(prev || {}), dns: res.dns }));
-      if (res.ok) {
-        toast.success(`DNS written at ${res.registrar || 'the registrar'} — ${res.applied?.length || 0} record(s)`);
-        await load(undefined, { quiet: true });
-        await runVerify({ silent: true });
-      } else {
-        toast.info(res.message || 'Could not configure DNS automatically');
-      }
-    } catch (err) {
-      toast.error(err.message || 'Could not configure DNS');
-    } finally {
-      setBusy('');
-    }
-  }
 
   async function syncHosting() {
     setBusy('sync');
@@ -464,19 +475,20 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') saveDomain();
+              if (e.key === 'Enter') connectDomain();
             }}
             placeholder="kumartax.com"
             className="flex-1 rounded-md border border-orange-200/80 bg-white px-2.5 py-1.5 font-mono text-[11px] focus:border-[#F59E0B] focus:outline-none"
           />
           <button
             type="button"
-            onClick={saveDomain}
-            disabled={busy === 'save' || !typed}
+            onClick={connectDomain}
+            disabled={busy === 'connect' || !typed}
+            title="Save the domain, register it with hosting, write DNS where possible, then verify"
             className="inline-flex items-center justify-center gap-1 rounded-md bg-[#EE6330] px-3 py-1.5 text-[10px] font-semibold text-white hover:bg-[#d95526] disabled:opacity-40"
           >
-            {busy === 'save' ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-            {storedDomain ? (isDirty ? 'Save changes' : 'Save domain') : 'Add domain'}
+            {busy === 'connect' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Wand2 className="h-3 w-3" />}
+            {busy === 'connect' ? 'Connecting…' : storedDomain ? (isDirty ? 'Re-connect' : 'Connect again') : 'Connect domain'}
           </button>
           {storedDomain ? (
             <button
@@ -493,7 +505,7 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
         {isDirty ? (
           <div className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10px] text-amber-800">
             Showing records for <span className="font-mono font-semibold">{typed}</span> — press{' '}
-            <b>Add domain</b> to save it before checking DNS.
+            <b>Connect domain</b> to save it before checking DNS.
           </div>
         ) : null}
         {error && data ? <div className="text-[10px] font-semibold text-rose-600">{error}</div> : null}
@@ -511,165 +523,256 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
         </div>
       </div>
 
-      {/* Step 2 — the exact records */}
+      {/* Step 2 — how the records get published */}
       <div className="rounded-xl border border-orange-100 bg-white overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-orange-100/70 px-3 py-2">
           <StepHeader
             index={2}
-            title="Add these records at the registrar"
-              hint={registrar?.label ? `${registrar.label} panel` : "Wherever the domain's DNS is hosted"}
+            title={activeMode === 'easy' ? 'Change nameservers (one time)' : 'Add these records at the registrar'}
+            hint={registrar?.label ? `${registrar.label} panel` : "Wherever the domain's DNS is hosted"}
             done={stepsDone.records}
             active={stepsDone.domain && !stepsDone.records}
           />
           <div className="flex items-center gap-1.5">
-            {registrar?.panel_url ? (
-              <a
-                href={registrar.panel_url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 rounded-md border border-orange-200 px-2 py-1 text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED]"
-              >
-                <ExternalLink className="h-3 w-3" /> Open DNS panel
-              </a>
+            {canDelegate ? (
+              <div className="flex overflow-hidden rounded-md border border-orange-200">
+                <button
+                  type="button"
+                  onClick={() => setDnsMode('easy')}
+                  className={`px-2 py-1 text-[10px] font-semibold ${
+                    activeMode === 'easy' ? 'bg-[#EE6330] text-white' : 'bg-white text-[#1D2B4F]'
+                  }`}
+                >
+                  Easy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDnsMode('manual')}
+                  className={`px-2 py-1 text-[10px] font-semibold ${
+                    activeMode === 'manual' ? 'bg-[#EE6330] text-white' : 'bg-white text-[#1D2B4F]'
+                  }`}
+                >
+                  Manual records
+                </button>
+              </div>
             ) : null}
             <button
               type="button"
-              onClick={() => copyText(recordCopyText, 'All records copied')}
-              disabled={!records.length}
-              className="rounded-md border border-orange-200 px-2 py-1 text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED] disabled:opacity-40"
+              onClick={() => copyText(setupMessage, 'Setup message copied')}
+              title="Copy a ready-to-send setup message for the client"
+              className="rounded-md border border-orange-200 px-2 py-1 text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED]"
             >
-              Copy all
+              Copy message
             </button>
-            <button
-              type="button"
-              onClick={downloadCsv}
-              disabled={!records.length}
-              title="Download as CSV"
-              className="rounded-md border border-orange-200 p-1 text-gray-500 hover:text-[#EE6330] disabled:opacity-40"
-            >
-              <Download className="h-3 w-3" />
-            </button>
-            {connection?.can_auto_apply || (registrar?.id === 'hostinger' && connection?.auto_apply_reason) ? (
-              <button
-                type="button"
-                onClick={autoApply}
-                disabled={busy === 'autoapply' || !connection?.can_auto_apply}
-                title={connection?.can_auto_apply ? "Write these records into the client's Hostinger zone" : connection?.auto_apply_reason}
-                className="inline-flex items-center gap-1 rounded-md bg-[#EE6330] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#d95526] disabled:opacity-40"
-              >
-                <Wand2 className={`h-3 w-3 ${busy === 'autoapply' ? 'animate-pulse' : ''}`} />
-                {busy === 'autoapply' ? 'Writing…' : 'Auto-configure'}
-              </button>
-            ) : null}
           </div>
         </div>
 
-        {records.length === 0 ? (
-          <p className="px-3 py-3 text-[10px] text-gray-500">
-            Type the client&apos;s domain above (for example kumartax.com) — the exact records appear here instantly.
-          </p>
-        ) : (
-          <>
-            <table className="w-full text-left">
-              <thead>
-                <tr className="bg-gray-50 text-[9px] font-bold uppercase tracking-wide text-gray-400">
-                  <th className="w-[58px] px-3 py-1.5">Type</th>
-                  <th className="w-[28%] px-2 py-1.5">Name</th>
-                  <th className="px-2 py-1.5">Value</th>
-                  <th className="w-[48px] px-2 py-1.5">TTL</th>
-                  <th className="w-[92px] px-2 py-1.5">Purpose</th>
-                  <th className="w-[62px] px-2 py-1.5 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-orange-50">
-                {records.map((r) => {
-                  const row = rowState(r);
-                  const fullName =
-                    r.host === '@'
-                      ? storedDomain || typed
-                      : r.host.includes('.')
-                        ? r.host
-                        : `${r.host}.${storedDomain || typed}`;
-                  return (
-                    <tr key={`${r.key}-${r.type}-${r.value}`}>
-                      <td className="px-3 py-1.5 font-mono text-[10px] font-bold text-[#1D2B4F]">{r.type}</td>
-                      <td className="px-2 py-1.5">
-                        <div className="font-mono text-[10px] text-gray-700">{r.host}</div>
-                        <div className="truncate font-mono text-[9px] text-gray-400" title={fullName}>
-                          {fullName}
-                        </div>
-                      </td>
-                      <td className="px-2 py-1.5">
-                        <div className="flex items-start gap-1">
-                          <span className="break-all font-mono text-[10px] text-gray-700">{r.value}</span>
-                          <button
-                            type="button"
-                            onClick={() => copyText(r.value, 'Value copied')}
-                            title="Copy value"
-                            className="mt-0.5 shrink-0 text-gray-400 hover:text-[#EE6330]"
-                          >
-                            <Copy className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </td>
-                      <td className="px-2 py-1.5 font-mono text-[10px] text-gray-500">{r.ttl || '3600'}</td>
-                      <td className="px-2 py-1.5 text-[9px] leading-tight text-gray-500">{r.purpose || '—'}</td>
-                      <td className="px-2 py-1.5 text-right">
-                        {row === 'valid' ? (
-                          <span className="text-[9px] font-bold text-emerald-600">Valid</span>
-                        ) : row === 'invalid' ? (
-                          <span className="text-[9px] font-bold text-rose-500">Wrong</span>
-                        ) : row === 'waiting' ? (
-                          <span className="text-[9px] font-bold text-amber-600">Waiting</span>
-                        ) : (
-                          <span className="text-[9px] text-gray-300">—</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-
-            {registrar?.note || registrar?.nameservers?.length ? (
-              <div className="border-t border-orange-100/70 bg-[#FFFDF9] px-3 py-2 text-[10px] text-gray-600">
-                {registrar?.nameservers?.length ? (
-                  <div className="mb-0.5">
-                    Nameservers:{' '}
-                    <span className="font-mono text-[9px] text-gray-500">{registrar.nameservers.join(', ')}</span>
-                  </div>
-                ) : null}
-                {registrar?.note ? <div className="text-amber-800">⚠ {registrar.note}</div> : null}
-              </div>
-            ) : null}
-
-            <div className="border-t border-orange-100/70 px-3 py-2">
+        {activeMode === 'easy' && canDelegate ? (
+          <div className="space-y-2 px-3 py-3">
+            <div className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-[10px] text-emerald-900">
+              <b>One paste, nothing else.</b> Replace the domain&apos;s nameservers with these two values —
+              we then manage every record and the SSL certificate for you.
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              {(delegation?.nameservers || []).map((ns) => (
+                <div
+                  key={ns}
+                  className="flex flex-1 items-center gap-1 rounded-md border border-orange-200 bg-[#FFFDF9] px-2 py-1.5"
+                >
+                  <span className="break-all font-mono text-[11px] text-[#1D2B4F]">{ns}</span>
+                  <button
+                    type="button"
+                    onClick={() => copyText(ns, 'Nameserver copied')}
+                    className="ml-auto shrink-0 text-gray-400 hover:text-[#EE6330]"
+                    title="Copy"
+                  >
+                    <Copy className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
               <button
                 type="button"
-                onClick={() => setShowSteps((v) => !v)}
-                className="inline-flex items-center gap-1 text-[10px] font-bold text-[#1D2B4F]"
+                onClick={() => copyText((delegation?.nameservers || []).join('\n'), 'Both nameservers copied')}
+                className="rounded-md border border-orange-200 px-2 py-1.5 text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED]"
               >
-                <ChevronDown className={`h-3 w-3 transition ${showSteps ? '' : '-rotate-90'}`} />
-                How to add these at {registrar?.label || 'the registrar'}
+                Copy both
               </button>
-              {showSteps ? (
-                <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[10px] leading-relaxed text-gray-600">
-                  {(dns?.steps || []).map((step, i) => (
-                    <li key={i}>{step}</li>
-                  ))}
-                </ol>
-              ) : null}
-              {dns?.docs_url ? (
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {registrar?.ns_panel_url ? (
                 <a
-                  href={dns.docs_url}
+                  href={registrar.ns_panel_url}
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[#EE6330] hover:underline"
+                  className="inline-flex items-center gap-1 rounded-md bg-[#1D2B4F] px-2.5 py-1 text-[10px] font-semibold text-white"
                 >
-                  Official {registrar?.label || 'provider'} DNS guide <ExternalLink className="h-3 w-3" />
+                  <ExternalLink className="h-3 w-3" /> Open {registrar?.label || 'registrar'} nameservers
                 </a>
               ) : null}
+              <span className="text-[9px] text-gray-500">
+                {delegation?.state === 'active'
+                  ? 'Nameservers are live.'
+                  : 'Propagation: usually 1-24 h. Auto-checks every 30 s.'}
+              </span>
             </div>
+            <ol className="list-decimal space-y-1 pl-4 text-[10px] leading-relaxed text-gray-600">
+              {(delegation?.steps || []).map((step, i) => (
+                <li key={i}>{step}</li>
+              ))}
+            </ol>
+            <button
+              type="button"
+              onClick={() => setDnsMode('manual')}
+              className="text-[9px] font-semibold text-gray-400 underline hover:text-[#1D2B4F]"
+            >
+              Registrar has no nameserver setting? Use manual records instead
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-orange-100/70 px-3 py-1.5">
+              <span className="text-[9px] text-gray-500">
+                Add these exactly — the values are checked character for character.
+              </span>
+              <div className="flex items-center gap-1.5">
+                {registrar?.panel_url ? (
+                  <a
+                    href={registrar.panel_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md border border-orange-200 px-2 py-1 text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED]"
+                  >
+                    <ExternalLink className="h-3 w-3" /> Open DNS panel
+                  </a>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => copyText(recordCopyText, 'All records copied')}
+                  disabled={!records.length}
+                  className="rounded-md border border-orange-200 px-2 py-1 text-[10px] font-semibold text-[#1D2B4F] hover:bg-[#FFF7ED] disabled:opacity-40"
+                >
+                  Copy all
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadCsv}
+                  disabled={!records.length}
+                  title="Download as CSV"
+                  className="rounded-md border border-orange-200 p-1 text-gray-500 hover:text-[#EE6330] disabled:opacity-40"
+                >
+                  <Download className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+
+            {records.length === 0 ? (
+              <p className="px-3 py-3 text-[10px] text-gray-500">
+                Type the client&apos;s domain above (for example kumartax.com) — the exact records appear here instantly.
+              </p>
+            ) : (
+              <>
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="bg-gray-50 text-[9px] font-bold uppercase tracking-wide text-gray-400">
+                      <th className="w-[58px] px-3 py-1.5">Type</th>
+                      <th className="w-[28%] px-2 py-1.5">Name</th>
+                      <th className="px-2 py-1.5">Value</th>
+                      <th className="w-[48px] px-2 py-1.5">TTL</th>
+                      <th className="w-[92px] px-2 py-1.5">Purpose</th>
+                      <th className="w-[62px] px-2 py-1.5 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-orange-50">
+                    {records.map((r) => {
+                      const row = rowState(r);
+                      const fullName =
+                        r.host === '@'
+                          ? storedDomain || typed
+                          : r.host.includes('.')
+                            ? r.host
+                            : `${r.host}.${storedDomain || typed}`;
+                      return (
+                        <tr key={`${r.key}-${r.type}-${r.value}`}>
+                          <td className="px-3 py-1.5 font-mono text-[10px] font-bold text-[#1D2B4F]">{r.type}</td>
+                          <td className="px-2 py-1.5">
+                            <div className="font-mono text-[10px] text-gray-700">{r.host}</div>
+                            <div className="truncate font-mono text-[9px] text-gray-400" title={fullName}>
+                              {fullName}
+                            </div>
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <div className="flex items-start gap-1">
+                              <span className="break-all font-mono text-[10px] text-gray-700">{r.value}</span>
+                              <button
+                                type="button"
+                                onClick={() => copyText(r.value, 'Value copied')}
+                                title="Copy value"
+                                className="mt-0.5 shrink-0 text-gray-400 hover:text-[#EE6330]"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </td>
+                          <td className="px-2 py-1.5 font-mono text-[10px] text-gray-500">{r.ttl || '3600'}</td>
+                          <td className="px-2 py-1.5 text-[9px] leading-tight text-gray-500">{r.purpose || '—'}</td>
+                          <td className="px-2 py-1.5 text-right">
+                            {row === 'valid' ? (
+                              <span className="text-[9px] font-bold text-emerald-600">Valid</span>
+                            ) : row === 'invalid' ? (
+                              <span className="text-[9px] font-bold text-rose-500">Wrong</span>
+                            ) : row === 'waiting' ? (
+                              <span className="text-[9px] font-bold text-amber-600">Waiting</span>
+                            ) : (
+                              <span className="text-[9px] text-gray-300">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+
+                {registrar?.note || registrar?.nameservers?.length ? (
+                  <div className="border-t border-orange-100/70 bg-[#FFFDF9] px-3 py-2 text-[10px] text-gray-600">
+                    {registrar?.nameservers?.length ? (
+                      <div className="mb-0.5">
+                        Nameservers:{' '}
+                        <span className="font-mono text-[9px] text-gray-500">{registrar.nameservers.join(', ')}</span>
+                      </div>
+                    ) : null}
+                    {registrar?.note ? <div className="text-amber-800">⚠ {registrar.note}</div> : null}
+                  </div>
+                ) : null}
+
+                <div className="border-t border-orange-100/70 px-3 py-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowSteps((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[10px] font-bold text-[#1D2B4F]"
+                  >
+                    <ChevronDown className={`h-3 w-3 transition ${showSteps ? '' : '-rotate-90'}`} />
+                    How to add these at {registrar?.label || 'the registrar'}
+                  </button>
+                  {showSteps ? (
+                    <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[10px] leading-relaxed text-gray-600">
+                      {(dns?.steps || []).map((step, i) => (
+                        <li key={i}>{step}</li>
+                      ))}
+                    </ol>
+                  ) : null}
+                  {dns?.docs_url ? (
+                    <a
+                      href={dns.docs_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-[#EE6330] hover:underline"
+                    >
+                      Official {registrar?.label || 'provider'} DNS guide <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ) : null}
+                </div>
+              </>
+            )}
           </>
         )}
       </div>

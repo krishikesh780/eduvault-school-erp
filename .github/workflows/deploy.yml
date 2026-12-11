@@ -359,9 +359,21 @@ jobs:
           # One-time creation (if absent):
           #   gcloud secrets create MASTER_KEY --project=... --data-file=-
           SECRETS="DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest,FIREBASE_CREDENTIALS=FIREBASE_CREDENTIALS:latest,FIREBASE_API_KEY=FIREBASE_API_KEY:latest,MASTER_KEY=MASTER_KEY:latest"
+          # Optional domain-automation secrets. These are probed (unlike the five
+          # above) because `--set-secrets` fails the whole deploy for a secret that
+          # does not exist yet, and each one only unlocks an extra convenience:
+          #   HOSTINGER_API_TOKEN    -> write records at Hostinger (0 client action)
+          #   CLOUDFLARE_*           -> nameserver delegation (works at any registrar)
+          # Missing ones keep the panel on its manual copy-paste path.
+          for OPT in HOSTINGER_API_TOKEN CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+            if gcloud secrets describe "$OPT" --project="$GCP_PROJECT" >/dev/null 2>&1; then
+              SECRETS="$SECRETS,$OPT=$OPT:latest"
+            fi
+          done
           echo "secrets=$SECRETS" >> "$GITHUB_OUTPUT"
         env:
           TAG: ${{ needs.build-push.outputs.tag }}
+          GCP_PROJECT: ${{ env.GCP_PROJECT }}
 
       - name: Deploy revision without traffic
         run: |

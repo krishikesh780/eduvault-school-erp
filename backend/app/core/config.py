@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     FIREBASE_HOSTING_A_RECORDS: str = "199.36.158.100"
     # Optional: one-click DNS writes at the registrar (Hostinger DNS API).
     HOSTINGER_API_TOKEN: str = ""
+    # ── Optional: nameserver delegation (works at ANY registrar) ──
+    # The client changes only their NS pair once; the platform then owns the
+    # zone, so every custom domain needs zero record copy-paste after that.
+    CLOUDFLARE_API_TOKEN: str = ""
+    CLOUDFLARE_ACCOUNT_ID: str = ""
+    SAAS_DELEGATION_NAMESERVERS: str = ""
     # ── Cloud Run domain mappings (fallback provider) ──
     # Saving a client domain registers it with Google, which issues the managed
     # SSL cert on its own — no `gcloud` step per client. Project/service default
