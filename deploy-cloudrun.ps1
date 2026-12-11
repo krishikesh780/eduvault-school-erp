@@ -87,6 +87,9 @@ cmd /c "gcloud artifacts repositories describe $ArRepo --location=$Region --proj
 if ($LASTEXITCODE -ne 0) {
     gcloud artifacts repositories create $ArRepo --repository-format=docker --location=$Region --project=$Project
 }
+# Keep the emergency path in sync with CI: a repo without a retention policy
+# grows by ~223 MB per deploy.
+gcloud artifacts repositories set-cleanup-policies $ArRepo --location=$Region --project=$Project --policy="$root/deploy/artifact-cleanup.json" --quiet
 gcloud auth configure-docker $host_ --quiet
 
 Write-Host "2/5 Building image $image`:$short ..." -ForegroundColor Cyan
@@ -108,6 +111,15 @@ gcloud run jobs deploy eduvault-migrate `
     --max-retries=1 --task-timeout=900 --quiet
 gcloud run jobs execute eduvault-migrate --project=$Project --region=$Region --wait --quiet
 if ($LASTEXITCODE -ne 0) { throw "migration job failed - traffic untouched" }
+
+# Keep the nightly backup job on this digest too, or the retention policy
+# eventually deletes the image it pins and backups fail silently.
+cmd /c "gcloud run jobs describe eduvault-backup --project=$Project --region=$Region >nul 2>&1"
+if ($LASTEXITCODE -eq 0) {
+    gcloud run jobs update eduvault-backup `
+        --project=$Project --region=$Region `
+        --image="${image}:$short" --quiet
+}
 
 Write-Host "5/5 Deploying revision (no traffic first)..." -ForegroundColor Cyan
 $secrets = "DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest"
