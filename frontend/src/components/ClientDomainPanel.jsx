@@ -166,6 +166,10 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
 
   const state = connection?.state || (storedDomain ? 'add_records' : 'not_connected');
   const connected = state === 'connected';
+  // A hostname that another Firebase project still owns can never verify from here.
+  const isConflict =
+    String(dns?.mapping_state || '').toLowerCase() === 'conflict' ||
+    String(dns?.ownership_state || '').toUpperCase() === 'OWNERSHIP_MISMATCH';
   const tone = connection?.tone || (connected ? 'emerald' : 'gray');
 
   const stepsDone = useMemo(() => {
@@ -513,6 +517,20 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
           </div>
         ) : null}
         {error && data ? <div className="text-[10px] font-semibold text-rose-600">{error}</div> : null}
+        {isConflict ? (
+          <div className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-2 text-[10px] leading-relaxed text-rose-800">
+            <b>This domain is still connected to another Firebase project.</b> Remove it there first
+            (Firebase console → Hosting → custom domain → Remove), then press <b>Connect domain</b> again.{' '}
+            <a
+              href="https://console.firebase.google.com"
+              target="_blank"
+              rel="noreferrer"
+              className="font-semibold underline"
+            >
+              Open Firebase console
+            </a>
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2 text-[10px] text-gray-500">
           <span className="font-mono">{subdomain ? `${subdomain}.${SAAS_ROOT_DOMAIN}` : 'no subdomain'}</span>
           <span>·</span>

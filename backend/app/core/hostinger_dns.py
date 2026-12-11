@@ -125,7 +125,29 @@ def build_zone(domain: str, records: Iterable[dict]) -> list[dict]:
     return zone
 
 
-def apply_records(domain: str, records: Iterable[dict], overwrite: bool = False) -> dict:
+def _existing_zone(client: httpx.Client, host: str, token: str) -> dict[tuple[str, str], set[str]]:
+    """(name, TYPE) -> set of contents already in the Hostinger zone."""
+    try:
+        res = client.get(
+            f"{_API}/{host}",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        )
+        if res.status_code != 200:
+            return {}
+        out: dict[tuple[str, str], set[str]] = {}
+        for entry in res.json() or []:
+            key = (str(entry.get("name") or "").lower(), str(entry.get("type") or "").upper())
+            values = {
+                str(r.get("content") or "").strip().rstrip(".").strip('"')
+                for r in (entry.get("records") or [])
+            }
+            out.setdefault(key, set()).update(v for v in values if v)
+        return out
+    except Exception:  # noqa: BLE001 - read is best-effort
+        return {}
+
+
+def _write_zone(domain: str, records: Iterable[dict], overwrite: bool = False) -> dict:
     """Write the records into the Hostinger zone. Never raises."""
     host = _clean(domain)
     if not host:
@@ -177,3 +199,71 @@ def apply_records(domain: str, records: Iterable[dict], overwrite: bool = False)
         "records": zone,
         "registrar": "hostinger",
     }
+
+
+def apply_records(domain: str, records: Iterable[dict], overwrite: bool = False) -> dict:
+    """Idempotent write: only names that are missing or stale are touched.
+
+    Hostinger rejects a zone write whose records already exist (422 / [DNS:4008]),
+    so a second click on Connect would otherwise look like a failure even though
+    the domain is already correct.
+    """
+    host = _clean(domain)
+    records = list(records)
+    if not host or not enabled():
+        return _write_zone(domain, records, overwrite=overwrite)
+
+    token = _setting("HOSTINGER_API_TOKEN")
+    zone = build_zone(host, records)
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            existing = _existing_zone(client, host, token)
+            pending: list[dict] = []
+            for entry in zone:
+                key = (str(entry["name"]).lower(), str(entry["type"]).upper())
+                want = {str(r["content"]).strip().rstrip(".") for r in entry["records"]}
+                have = existing.get(key, set())
+                if not have:
+                    pending.append(entry)
+                elif not want <= have:
+                    client.delete(
+                        f"{_API}/{host}/{key[1]}/{key[0]}",
+                        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                    )
+                    pending.append(entry)
+            if not pending:
+                return {
+                    "ok": True,
+                    "state": "applied",
+                    "message": "Records already match — nothing to change.",
+                    "applied": [],
+                    "records": zone,
+                    "registrar": "hostinger",
+                }
+    except Exception as exc:  # noqa: BLE001 - fall back to a plain write
+        logger.warning("hostinger dns diff failed for %s: %s", host, exc)
+        return _write_zone(domain, records, overwrite=overwrite)
+
+    result = _write_zone(domain, pending, overwrite=False)
+    if not result.get("ok"):
+        # A concurrent/late write can still 4008: re-read and accept the zone if
+        # what we asked for is already there.
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                now = _existing_zone(client, host, token)
+            if all(
+                {str(r["content"]).strip().rstrip(".")} <= now.get((str(e["name"]).lower(), str(e["type"]).upper()), set())
+                for e in pending
+                for r in e["records"]
+            ):
+                return {
+                    "ok": True,
+                    "state": "applied",
+                    "message": "Records already match — nothing to change.",
+                    "applied": [],
+                    "records": zone,
+                    "registrar": "hostinger",
+                }
+        except Exception:  # noqa: BLE001
+            pass
+    return result

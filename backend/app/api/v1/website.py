@@ -12217,6 +12217,23 @@ def admin_connect_client_domain(
             "mode": "manual",
         }
 
+    # Firebase refuses a hostname that another project still owns. Surface that as
+    # its own state instead of blaming the records the operator just pasted.
+    if str(result.get("state") or "") != "conflict" and str(mapping.get("state") or "").lower() != "active" and (
+        str(mapping.get("state") or "").lower() == "conflict"
+        or str(mapping.get("ownership_state") or "").upper() == "OWNERSHIP_MISMATCH"
+    ):
+        result = {
+            "ok": False,
+            "state": "conflict",
+            "message": (
+                "This domain is already connected to a different Firebase project. "
+                "Remove it there first, then connect it again."
+            ),
+            "applied": result.get("applied") or [],
+            "mode": result.get("mode") or "manual",
+        }
+
     # 3) Verify right away so one click ends on a real status.
     verified = _verify_site_dns_records(site, db)
     instructions = _dns_instructions(site, school, db, mapping=mapping)
