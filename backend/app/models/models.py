@@ -1392,6 +1392,7 @@ class PharmacyImportJob(Base):
     status = Column(String(20), default="uploaded", index=True)  # uploaded|parsing|parsed|committed|failed
     parsed_json = Column(Text, default="[]")
     row_count = Column(Integer, default=0)
+    summary_json = Column(Text, default="{}")  # per-run counters: new/updated/zeroed/published
     error = Column(Text, default="")
     created_by = Column(String(160), default="")
     created_at = Column(DateTime(timezone=True), default=_now)
@@ -1475,4 +1476,50 @@ class PharmacyComplianceProfile(Base):
     published_at = Column(DateTime(timezone=True), nullable=True)
     published_by = Column(String(160), default="")
     updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PharmacySyncSetting(Base):
+    """Stock sync contract with an external billing ERP (Marg / Vyapar).
+
+    Marg and Vyapar export *closing stock snapshots*, not deltas, so an import
+    is a reconcile: quantity is SET to what the export reports. This row holds
+    the switches and the result of the last run; the agent and the dashboard
+    both read it.
+    """
+
+    __tablename__ = "pharmacy_sync_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), unique=True, nullable=False)
+    source = Column(String(20), default="marg")  # marg | vyapar | manual
+    auto_publish = Column(Boolean, default=True)
+    zero_missing = Column(Boolean, default=True)
+    last_file_hash = Column(String(64), default="")
+    last_sync_at = Column(DateTime(timezone=True), nullable=True)
+    last_rows = Column(Integer, default=0)
+    last_zeroed = Column(Integer, default=0)
+    last_status = Column(String(20), default="")  # ok | skipped | failed
+    last_error = Column(Text, default="")
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PharmacySyncKey(Base):
+    """Per-tenant machine credential for a scheduled upload.
+
+    Only the sha256 lands in the database: a leaked row cannot be replayed, and
+    the raw key is shown exactly once at creation. Revoking is a flag, so the
+    audit trail keeps pointing at the credential that made a change.
+    """
+
+    __tablename__ = "pharmacy_sync_keys"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=False)
+    key_hash = Column(String(64), unique=True, index=True, nullable=False)
+    key_prefix = Column(String(12), default="")
+    label = Column(String(120), default="")
+    is_active = Column(Boolean, default=True, index=True)
+    created_by = Column(String(160), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
 

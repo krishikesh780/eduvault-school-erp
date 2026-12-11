@@ -1,0 +1,10 @@
+{
+  "api_base": "https://app.eduvault.in",
+  "sync_key": "pk_PASTE_THE_KEY_FROM_STOCK_SYNC_PAGE",
+  "watch_dir": "C:\\Marg\\Export",
+  "pattern": ["*.csv", "*.xlsx"],
+  "source": "marg",
+  "interval_seconds": 60,
+  "force": false,
+  "max_mb": 15
+}

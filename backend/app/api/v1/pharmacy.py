@@ -8,6 +8,7 @@ never only in the UI (the sidebar hiding a module is cosmetic).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -18,14 +19,17 @@ from typing import Any, Dict, List, Optional
 from app.api.v1.features import module_enabled_for_school, require_feature
 from app.core.audit import write_audit
 from app.core.auth import (
+    get_current_actor,
     get_school_actor,
     require_permission,
     school_is_approved,
+    security,
 )
 from app.core.config import get_settings
 from app.core.pharmacy_import import MARG_EXTS, parse_spreadsheet
 from app.core.pharmacy_pdf import extract_bill, normalize_expiry
 from app.core.pharmacy_qr import qr_png
+from app.core.rate_limit import check_rate_limit
 from app.core.storage import save_bytes
 from app.db.database import get_db
 from app.models.models import (
@@ -40,6 +44,8 @@ from app.models.models import (
     PharmacyPurchaseItem,
     PharmacySale,
     PharmacySaleItem,
+    PharmacySyncKey,
+    PharmacySyncSetting,
     School,
     SchoolWebsite,
 )
@@ -84,9 +90,120 @@ _IMPORT_CT = {
 }
 _STOCK_EXTS = tuple(_IMPORT_CT.keys())
 
+# Sources whose batches follow an external ERP snapshot. Anything else
+# ("manual", "bill", "import") is additive: a supplier bill really does add
+# stock, so a later sync must never zero it.
+SNAPSHOT_SOURCES = ("marg", "vyapar", "manual-snapshot")
+
+
+def _sync_source(value: Any) -> str:
+    src = (str(value or "").strip().lower()) or "marg"
+    return src if src in SNAPSHOT_SOURCES else "marg"
+
+
+def _sync_batch(
+    db: Session,
+    school: School,
+    product: PharmacyProduct,
+    row: Dict[str, Any],
+    source: str,
+) -> PharmacyBatch:
+    """SET the lot's on-hand to what the export says (snapshot, not a delta).
+
+    Marg and Vyapar both export closing stock. Adding the reported quantity to
+    `qty_in` (the old behaviour) inflated stock on every upload. The sold
+    quantity is preserved so sales history and the "sold" counter stay honest:
+    `qty_in = reported + qty_out` makes `_stock()` return exactly `reported`.
+    """
+    batch_no = _clean(row.get("batch_no"), 60) or "GEN"
+    expiry = normalize_expiry(row.get("expiry"))
+    qty = max(0, int(row.get("qty") or 0))
+    free_qty = max(0, int(row.get("free_qty") or 0))
+    reported = qty + free_qty
+    batch = (
+        db.query(PharmacyBatch)
+        .filter(
+            PharmacyBatch.school_id == school.id,
+            PharmacyBatch.product_id == product.id,
+            PharmacyBatch.batch_no == batch_no,
+            PharmacyBatch.expiry == expiry,
+        )
+        .first()
+    )
+    if batch is None:
+        batch = PharmacyBatch(
+            school_id=school.id,
+            product_id=product.id,
+            batch_no=batch_no,
+            expiry=expiry,
+            purchase_rate_minor=_minor(row.get("purchase_rate")),
+            mrp_minor=_minor(row.get("mrp")) or product.mrp_minor,
+            qty_in=reported,
+            qty_out=0,
+            source=source,
+        )
+        db.add(batch)
+        db.flush()
+        return batch
+    sold = max(0, int(batch.qty_out or 0))
+    batch.qty_in = reported + sold
+    batch.source = source  # this lot now follows the ERP export
+    if row.get("purchase_rate"):
+        batch.purchase_rate_minor = _minor(row.get("purchase_rate"))
+    if row.get("mrp"):
+        batch.mrp_minor = _minor(row.get("mrp"))
+    return batch
+
+
+def _apply_stock_snapshot(
+    db: Session,
+    school: School,
+    rows: List[Dict[str, Any]],
+    source: Any = "marg",
+    zero_missing: bool = True,
+) -> Dict[str, int]:
+    """Reconcile stock from an ERP closing-stock export.
+
+    Returns counters for the Sync page. Never deletes a product or a batch:
+    a missing lot is marked sold out, so the store keeps its history and the
+    customer sees "Out of stock" instead of a stale quantity.
+    """
+    source = _sync_source(source)
+    stats = {"rows": 0, "new": 0, "updated": 0, "zeroed": 0}
+    created: set = set()
+    touched: Dict[int, set] = {}
+    for row in rows:
+        if not _clean(row.get("name")):
+            continue
+        product = _find_or_create_product(db, school, row, created=created)
+        lot = _sync_batch(db, school, product, row, source)
+        touched.setdefault(product.id, set()).add((lot.batch_no, lot.expiry))
+        stats["rows"] += 1
+
+    stats["new"] = len(created)
+    stats["updated"] = max(0, stats["rows"] - stats["new"])
+
+    if zero_missing and stats["rows"]:
+        # Lots this store syncs from the same ERP but that the export no longer
+        # lists (sold out or delisted). Batches from bills/manual entry are on
+        # another source and are left alone.
+        stale = (
+            db.query(PharmacyBatch)
+            .filter(PharmacyBatch.school_id == school.id, PharmacyBatch.source == source)
+            .all()
+        )
+        for batch in stale:
+            if (batch.batch_no, batch.expiry) in touched.get(batch.product_id, set()):
+                continue
+            if _stock(batch) > 0:
+                batch.qty_out = max(0, int(batch.qty_in or 0))
+                stats["zeroed"] += 1
+    return stats
+
 
 def _commit_stock_rows(db: Session, school: School, rows: List[Dict[str, Any]]) -> int:
-    """Upsert products + batches from normalized rows (Marg/register import)."""
+    """Register / paper-stock import: additive, because a written register page
+    records what arrived after the last page, unlike an ERP closing snapshot."""
     committed = 0
     for row in rows:
         if int(row.get("qty") or 0) <= 0:
@@ -298,7 +415,12 @@ def _stock_map(db: Session, school_id: int, product_ids: List[int]) -> Dict[int,
     return out
 
 
-def _find_or_create_product(db: Session, school: School, row: Dict[str, Any]) -> PharmacyProduct:
+def _find_or_create_product(
+    db: Session,
+    school: School,
+    row: Dict[str, Any],
+    created: Optional[set] = None,
+) -> PharmacyProduct:
     product_id = row.get("product_id")
     if product_id:
         found = (
@@ -328,6 +450,15 @@ def _find_or_create_product(db: Session, school: School, row: Dict[str, Any]) ->
             existing.is_active = True
         if row.get("generic_name"):
             existing.generic_name = _clean(row.get("generic_name"), 200)
+        # A re-import must refresh the price the customer sees, otherwise the
+        # public list keeps yesterday's MRP forever. Only overwrite when the
+        # export actually reported the field.
+        if row.get("mrp"):
+            existing.mrp_minor = _minor(row.get("mrp"))
+        if row.get("gst_rate_reported") and row.get("gst_rate"):
+            existing.gst_rate = int(row.get("gst_rate") or 0)
+        if row.get("barcode") and not existing.barcode:
+            existing.barcode = _clean(row.get("barcode"), 60)
         return existing
     product = PharmacyProduct(
         school_id=school.id,
@@ -336,11 +467,15 @@ def _find_or_create_product(db: Session, school: School, row: Dict[str, Any]) ->
         brand=brand,
         category=_clean(row.get("category"), 60) or "Tablet",
         pack_size=pack,
+        hsn=_clean(row.get("hsn"), 20),
         gst_rate=int(row.get("gst_rate") or 12),
         mrp_minor=_minor(row.get("mrp")),
+        barcode=_clean(row.get("barcode"), 60),
     )
     db.add(product)
     db.flush()
+    if created is not None:
+        created.add(product.id)
     return product
 
 
@@ -465,6 +600,17 @@ class CommitImportIn(BaseModel):
 
 class CatalogSettingsIn(BaseModel):
     settings: Dict[str, Any] = {}
+
+
+class SyncSettingsIn(BaseModel):
+    source: Optional[str] = None
+    auto_publish: Optional[bool] = None
+    zero_missing: Optional[bool] = None
+    show_out_of_stock: Optional[bool] = None
+
+
+class SyncKeyIn(BaseModel):
+    label: str = Field(default="", max_length=120)
 
 
 class ComplianceProfileIn(BaseModel):
@@ -1428,6 +1574,344 @@ def commit_import(
 
 
 # --------------------------------------------------------------------------
+# Stock sync with a billing ERP (module: inventory)
+#
+# Marg and Vyapar stay the sale ledger. This module is a read-only mirror of
+# their closing-stock snapshot: it feeds the public price list, the QR and the
+# FSDA weekly-stock disclosure. Billing is never written here.
+# --------------------------------------------------------------------------
+
+SYNC_KEY_HEADER = "x-sync-key"
+
+
+def _key_hash(raw: str) -> str:
+    return hashlib.sha256((raw or "").encode("utf-8")).hexdigest()
+
+
+def _sync_settings(db: Session, school: School) -> PharmacySyncSetting:
+    row = db.query(PharmacySyncSetting).filter(PharmacySyncSetting.school_id == school.id).first()
+    if not row:
+        row = PharmacySyncSetting(school_id=school.id)
+        db.add(row)
+        db.flush()
+    return row
+
+
+def _require_inventory_write(actor: dict) -> None:
+    """Same rule as `require_permission("inventory.write")`, resolved by hand
+    because the sync route authenticates with a machine key, not a user token."""
+    if actor.get("kind") == "sync":
+        return  # the key is scoped to this tenant and to the inventory module
+    if "inventory.write" in (actor.get("perms") or set()):
+        return
+    raise HTTPException(status_code=403, detail="Permission 'inventory.write' required.")
+
+
+def _session_actor_or_none(
+    creds: Optional[Any] = Depends(security),
+    db: Session = Depends(get_db),
+) -> Optional[dict]:
+    """The dashboard's own session, but never an error: a key-only call carries
+    no bearer token and must still reach the key branch."""
+    if creds is None or not getattr(creds, "credentials", ""):
+        return None
+    try:
+        return get_current_actor(creds, db)
+    except HTTPException:
+        return None
+
+
+def resolve_sync_actor(
+    request: Request,
+    session_actor: Optional[dict] = Depends(_session_actor_or_none),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Dual auth for the import endpoint.
+
+    - `X-Sync-Key`: the scheduled agent on the shop's own PC. Scoped to one
+      tenant, revocable, rate limited.
+    - Otherwise a normal bearer token: the dashboard's "Upload export" button.
+    """
+    raw = (request.headers.get(SYNC_KEY_HEADER) or "").strip()
+    if not raw:
+        actor = session_actor
+        school = (actor or {}).get("school")
+        if not actor or actor.get("kind") != "school" or school is None or getattr(school, "role", "") == "super_admin":
+            raise HTTPException(status_code=403, detail="Use the store's own account or a sync key.")
+        # The dashboard route skips the router-level `require_feature` (this is a
+        # dual-auth handler), so the module gate is repeated here — never UI-only.
+        if not module_enabled_for_school(db, school, "inventory"):
+            raise HTTPException(status_code=403, detail="The 'inventory' module is disabled for this store.")
+        return actor
+
+    key = (
+        db.query(PharmacySyncKey)
+        .filter(PharmacySyncKey.key_hash == _key_hash(raw), PharmacySyncKey.is_active.is_(True))
+        .first()
+    )
+    if not key:
+        raise HTTPException(status_code=401, detail="Invalid or revoked sync key.")
+    allowed, retry_after = check_rate_limit(f"pharmacy-sync:{key.id}", limit=30, window=60)
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many sync calls. Retry in {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    school = db.query(School).filter(School.id == key.school_id).first()
+    if not school or not school.is_active:
+        raise HTTPException(status_code=401, detail="This store account is not active.")
+    if (school.business_category or "").strip().lower() != "pharmacy":
+        raise HTTPException(status_code=403, detail="Stock sync is only available to a pharmacy store.")
+    if not module_enabled_for_school(db, school, "inventory"):
+        raise HTTPException(status_code=403, detail="The 'inventory' module is disabled for this store.")
+    key.last_used_at = datetime.now(timezone.utc)
+    return {"kind": "sync", "school": school, "user": None, "sync_key": key}
+
+
+def _sync_key_out(key: PharmacySyncKey) -> Dict[str, Any]:
+    return {
+        "id": key.id,
+        "prefix": key.key_prefix,
+        "label": key.label or "",
+        "is_active": bool(key.is_active),
+        "created_by": key.created_by or "",
+        "created_at": key.created_at.isoformat() if key.created_at else None,
+        "last_used_at": key.last_used_at.isoformat() if key.last_used_at else None,
+    }
+
+
+def _sync_out(db: Session, school: School) -> Dict[str, Any]:
+    setting = _sync_settings(db, school)
+    keys = (
+        db.query(PharmacySyncKey)
+        .filter(PharmacySyncKey.school_id == school.id)
+        .order_by(PharmacySyncKey.id.desc())
+        .all()
+    )
+    last_job = (
+        db.query(PharmacyImportJob)
+        .filter(PharmacyImportJob.school_id == school.id, PharmacyImportJob.kind == "stock")
+        .order_by(PharmacyImportJob.id.desc())
+        .first()
+    )
+    try:
+        summary = json.loads(last_job.summary_json or "{}") if last_job else {}
+    except (TypeError, ValueError):
+        summary = {}
+    stale_hours = None
+    if setting.last_sync_at:
+        last = setting.last_sync_at
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        stale_hours = round((datetime.now(timezone.utc) - last).total_seconds() / 3600, 1)
+    catalog = _catalog_settings(db, school.id)
+    return {
+        "settings": {
+            "source": setting.source or "marg",
+            "auto_publish": bool(setting.auto_publish),
+            "zero_missing": bool(setting.zero_missing),
+            "show_out_of_stock": bool(catalog.get("show_out_of_stock")),
+        },
+        "last_sync_at": setting.last_sync_at.isoformat() if setting.last_sync_at else None,
+        "last_rows": int(setting.last_rows or 0),
+        "last_zeroed": int(setting.last_zeroed or 0),
+        "last_status": setting.last_status or "",
+        "last_error": setting.last_error or "",
+        "stale_hours": stale_hours,
+        "keys": [_sync_key_out(k) for k in keys],
+        "last_job": {**_job_out(last_job), "summary": summary} if last_job else None,
+    }
+
+
+@router.get("/pharmacy/sync", dependencies=INV_READ)
+def get_sync(db: Session = Depends(get_db), actor: dict = Depends(get_school_actor)):
+    school = _school(actor)
+    return _sync_out(db, school)
+
+
+@router.put("/pharmacy/sync/settings", dependencies=INV_WRITE)
+def save_sync_settings(
+    body: SyncSettingsIn,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_school_actor),
+):
+    school = _school(actor)
+    setting = _sync_settings(db, school)
+    if body.source is not None:
+        setting.source = _sync_source(body.source)
+    if body.auto_publish is not None:
+        setting.auto_publish = bool(body.auto_publish)
+    if body.zero_missing is not None:
+        setting.zero_missing = bool(body.zero_missing)
+    # A sold-out row is only useful on the public page when the store also opted
+    # into showing out-of-stock items, so the two switches travel together.
+    if body.show_out_of_stock is not None or body.zero_missing is not None:
+        catalog = _catalog_settings(db, school.id)
+        catalog["show_out_of_stock"] = (
+            bool(body.show_out_of_stock)
+            if body.show_out_of_stock is not None
+            else bool(setting.zero_missing)
+        )
+        row = db.query(PharmacyCatalogSetting).filter(PharmacyCatalogSetting.school_id == school.id).first()
+        if not row:
+            row = PharmacyCatalogSetting(school_id=school.id)
+            db.add(row)
+        row.settings_json = json.dumps(catalog, ensure_ascii=False)
+    db.commit()
+    return _sync_out(db, school)
+
+
+@router.post("/pharmacy/sync/keys", dependencies=INV_WRITE)
+def create_sync_key(
+    body: SyncKeyIn,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_school_actor),
+):
+    school = _school(actor)
+    raw = "pk_" + secrets.token_urlsafe(30)
+    key = PharmacySyncKey(
+        school_id=school.id,
+        key_hash=_key_hash(raw),
+        key_prefix=raw[:10],
+        label=_clean(body.label, 120) or "Counter PC",
+        created_by=_actor_label(actor),
+    )
+    db.add(key)
+    db.commit()
+    db.refresh(key)
+    write_audit(db, "pharmacy.sync.key_created", school_id=school.id, actor_user_id=_actor_user_id(actor), target=key.key_prefix)
+    # The raw key is returned exactly once; only its sha256 is stored.
+    return {"key": raw, "item": _sync_key_out(key)}
+
+
+@router.delete("/pharmacy/sync/keys/{key_id}", dependencies=INV_WRITE)
+def revoke_sync_key(key_id: int, db: Session = Depends(get_db), actor: dict = Depends(get_school_actor)):
+    school = _school(actor)
+    key = _get(db, PharmacySyncKey, school.id, key_id, "Sync key")
+    key.is_active = False
+    db.commit()
+    write_audit(db, "pharmacy.sync.key_revoked", school_id=school.id, actor_user_id=_actor_user_id(actor), target=key.key_prefix)
+    return {"message": "Sync key revoked.", "item": _sync_key_out(key)}
+
+
+@router.post("/pharmacy/sync/import")
+async def sync_import(
+    file: UploadFile = File(...),
+    source: str = Form(""),
+    force: bool = Form(False),
+    request: Request = None,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(resolve_sync_actor),
+):
+    """Reconcile stock from a Marg/Vyapar closing-stock export.
+
+    Idempotent: the same file twice changes nothing (matching sha256 is skipped
+    unless `force`). Safe to run on a schedule.
+    """
+    school = actor.get("school")
+    if not school:
+        raise HTTPException(status_code=403, detail="Pharmacy module is only available to a store account.")
+    _require_inventory_write(actor)
+
+    filename = _clean(file.filename, 240)
+    suffix = ("." + filename.rsplit(".", 1)[-1].lower()) if "." in filename else ""
+    if suffix not in MARG_EXTS:
+        raise HTTPException(status_code=400, detail="Upload a Marg/Vyapar CSV or Excel (.xlsx) export.")
+    data = await file.read()
+    if not data or len(data) > MAX_PDF_BYTES:
+        raise HTTPException(status_code=400, detail="File must be under 15 MB.")
+    ip = (request.client.host if request and request.client else "")
+    digest = hashlib.sha256(data).hexdigest()
+
+    setting = _sync_settings(db, school)
+    src = _sync_source(source or setting.source)
+    if not force and setting.last_file_hash and setting.last_file_hash == digest:
+        setting.last_status = "skipped"
+        setting.last_error = ""
+        db.commit()
+        write_audit(
+            db, "pharmacy.sync.skipped", school_id=school.id, actor_user_id=_actor_user_id(actor),
+            target=filename, ip=ip, meta={"reason": "duplicate"},
+        )
+        return {"skipped": "duplicate", "message": "This export was already imported. Tick 'force' to re-apply it.", **_sync_out(db, school)}
+
+    try:
+        parsed = parse_spreadsheet(data, filename)
+    except Exception as exc:  # noqa: BLE001 - surface a clean message
+        setting.last_status = "failed"
+        setting.last_error = str(exc)[:500]
+        db.commit()
+        raise HTTPException(status_code=400, detail=f"Could not read this file: {exc}")
+
+    rows = parsed.get("rows") or []
+    if not rows:
+        setting.last_status = "failed"
+        setting.last_error = "No stock rows found."
+        db.commit()
+        raise HTTPException(
+            status_code=400,
+            detail="No stock rows found. Check the header row (item, company, batch, expiry, qty, PTR, MRP).",
+        )
+
+    job = PharmacyImportJob(
+        school_id=school.id,
+        kind="stock",
+        original_name=filename,
+        provider=src,
+        status="committed",
+        created_by=_actor_label(actor),
+        committed_at=datetime.now(timezone.utc),
+    )
+    _save_job_payload(job, rows, {})
+    stats = _apply_stock_snapshot(db, school, rows, src, zero_missing=bool(setting.zero_missing))
+    if stats["rows"] == 0:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="No valid stock rows — every row needs a product name.")
+
+    published = False
+    publish_error = ""
+    if setting.auto_publish:
+        try:
+            _publish_catalog_snapshot(
+                db, school, published_by=_actor_label(actor), actor_user_id=_actor_user_id(actor), ip=ip
+            )
+            published = True
+        except HTTPException as exc:
+            # A store with no website yet must still get its stock in; the
+            # publish failure is reported, not fatal.
+            publish_error = str(exc.detail)
+
+    summary = {**stats, "published": published, "source": src}
+    job.summary_json = json.dumps(summary, ensure_ascii=False)
+    setting.last_file_hash = digest
+    setting.last_sync_at = datetime.now(timezone.utc)
+    setting.last_rows = stats["rows"]
+    setting.last_zeroed = stats["zeroed"]
+    setting.last_status = "ok"
+    setting.last_error = publish_error
+    setting.source = src
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+
+    write_audit(
+        db, "pharmacy.sync.imported", school_id=school.id, actor_user_id=_actor_user_id(actor),
+        target=filename, ip=ip, meta={**summary, "key": bool(actor.get("sync_key"))},
+    )
+    return {
+        "message": "Stock synced.",
+        "rows_saved": stats["rows"],
+        "new": stats["new"],
+        "updated": stats["updated"],
+        "zeroed": stats["zeroed"],
+        "published": published,
+        "publish_error": publish_error,
+        "job": {**_job_out(job), "summary": summary},
+    }
+
+
+# --------------------------------------------------------------------------
 # Public catalog: draft → publish → QR (module: catalog)
 # --------------------------------------------------------------------------
 
@@ -1564,13 +2048,14 @@ def save_catalog_settings(
     return {"settings": merged}
 
 
-@router.post("/pharmacy/catalog/publish", dependencies=CAT_WRITE)
-def publish_catalog(
-    request: Request,
-    db: Session = Depends(get_db),
-    actor: dict = Depends(get_school_actor),
-):
-    school = _school(actor)
+def _publish_catalog_snapshot(
+    db: Session,
+    school: School,
+    published_by: str = "",
+    actor_user_id: Optional[int] = None,
+    ip: str = "",
+) -> Dict[str, Any]:
+    """Build and publish the price list. Shared by the button and auto-publish."""
     settings = _catalog_settings(db, school.id)
     rows = _build_catalog_rows(db, school, settings)
     if not rows:
@@ -1595,7 +2080,7 @@ def publish_catalog(
         token=token,
         version=version,
         is_current=True,
-        published_by=_actor_label(actor),
+        published_by=published_by,
         published_json=json.dumps(
             {
                 "settings": settings,
@@ -1610,15 +2095,31 @@ def publish_catalog(
     db.commit()
     db.refresh(publication)
     write_audit(
-        db, "pharmacy.catalog.published", school_id=school.id, actor_user_id=_actor_user_id(actor),
-        target=site.slug, ip=(request.client.host if request.client else ""),
+        db, "pharmacy.catalog.published", school_id=school.id, actor_user_id=actor_user_id,
+        target=site.slug, ip=ip,
         meta={"version": version, "rows": len(rows)},
     )
     return {
-        "message": "Price list published.",
         "publication": {"id": publication.id, "version": version, "token": token, "published_at": publication.published_at.isoformat()},
         "public_path": _public_catalog_url(site.slug, token),
     }
+
+
+@router.post("/pharmacy/catalog/publish", dependencies=CAT_WRITE)
+def publish_catalog(
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(get_school_actor),
+):
+    school = _school(actor)
+    result = _publish_catalog_snapshot(
+        db,
+        school,
+        published_by=_actor_label(actor),
+        actor_user_id=_actor_user_id(actor),
+        ip=(request.client.host if request.client else ""),
+    )
+    return {"message": "Price list published.", **result}
 
 
 @router.post("/pharmacy/catalog/unpublish", dependencies=CAT_WRITE)

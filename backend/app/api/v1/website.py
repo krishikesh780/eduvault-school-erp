@@ -2040,23 +2040,13 @@ def _dns_instructions(
             "key": key,
         })
 
-    if domain and live_records:
-        # Exact records from the provider — type, host and value as issued.
-        for rec in live_records:
-            rtype = str(rec.get("type") or "").upper()
-            name = str(rec.get("name") or domain).rstrip(".")
-            if rtype == "TXT" and name.lower() == txt_host.lower():
-                continue  # our own ownership record is appended below
-            host = _record_host_label(name, domain)
-            key = (
-                "apex" if rtype in ("A", "AAAA") and host == "@"
-                else "www" if host == "www"
-                else "platform" if rtype == "TXT" and host == "@"
-                else "provider"
-            )
-            _add(rtype, host, rec.get("value"), key)
-    elif domain:
-        # Provider has not registered the domain yet: show its published defaults.
+    if domain:
+        # One canonical set for every domain (Vercel-style): the platform A
+        # rows, the www CNAME, the Firebase hosting TXT and our ownership TXT.
+        # The exact IP/CNAME values are still refined from the provider above,
+        # but `live_records` never decides *which* rows exist — a domain's own
+        # discovered records (extra TXT/SPF, a missing www) must not change the
+        # table the client is asked to paste.
         for ip in apex_ips[:4]:
             _add("A", "@", ip, "apex", "Apex domain")
         _add("CNAME", "www", target, "www", "www subdomain")

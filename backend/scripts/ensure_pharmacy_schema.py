@@ -26,6 +26,8 @@ from app.models.models import (  # noqa: E402
     PharmacyPurchaseItem,
     PharmacySale,
     PharmacySaleItem,
+    PharmacySyncKey,
+    PharmacySyncSetting,
 )
 
 TABLES = (
@@ -39,6 +41,8 @@ TABLES = (
     PharmacyCatalogSetting,
     PharmacyCatalogPublication,
     PharmacyComplianceProfile,
+    PharmacySyncSetting,
+    PharmacySyncKey,
 )
 
 
