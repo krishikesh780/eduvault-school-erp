@@ -53,6 +53,7 @@ env:
   IMAGE: ${{ vars.AR_HOST }}/${{ vars.GCP_PROJECT }}/${{ vars.AR_REPO }}/${{ vars.SERVICE_NAME }}
   MIGRATE_JOB: eduvault-migrate
   STAGING_MIGRATE_JOB: eduvault-migrate-staging
+  BACKUP_JOB: eduvault-backup
   PROD_URL: ${{ vars.PROD_URL || 'https://smartweb.selectionaim.com' }}
   STAGING_URL: ${{ vars.STAGING_URL || '' }}
   GCS_BUCKET: ${{ vars.GCS_BUCKET || 'eduvault-uploads' }}
@@ -314,6 +315,19 @@ jobs:
           set -euo pipefail
           gcloud run jobs execute "$MIGRATE_JOB" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" --wait --quiet
+
+      - name: Create/update backup job
+        run: |
+          set -euo pipefail
+          # The nightly backup job must track the current image, otherwise the
+          # repository cleanup policy eventually deletes the digest it pins.
+          gcloud run jobs deploy "$BACKUP_JOB" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --image="${{ needs.build-push.outputs.image }}" \
+            --command=python --args=-m,app.core.backup \
+            --set-secrets=DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest \
+            --set-env-vars=ENVIRONMENT=production,GCS_BUCKET=$GCS_BUCKET \
+            --max-retries=1 --task-timeout=1800 --quiet
 
   deploy:
     name: deploy and verify

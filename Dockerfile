@@ -29,7 +29,7 @@ LABEL org.opencontainers.image.revision=$GIT_SHA \
 # `apt-get upgrade` pulls the pending Debian security updates too: without it the
 # trivy image scan fails on fixable HIGHs in the untouched base layer (libssl3t64).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libpq5 curl \
+        libpq5 curl postgresql-client \
     && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
