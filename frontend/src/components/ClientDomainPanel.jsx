@@ -151,7 +151,11 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
   const records = Array.isArray(dns?.records) ? dns.records : [];
   const registrar = dns?.registrar || null;
   const delegation = dns?.delegation || null;
-  const canDelegate = Boolean(delegation?.available && (delegation?.nameservers || []).length);
+  // A live domain needs no nameserver change; only offer delegation while the
+  // domain is still unconnected (otherwise the Easy tab invites a risky edit).
+  const canDelegate = Boolean(
+    delegation?.available && (delegation?.nameservers || []).length && dns?.connection?.state !== 'connected',
+  );
   const activeMode = dnsMode || (canDelegate ? 'easy' : 'manual');
   const checks = Array.isArray(dns?.checks) ? dns.checks : [];
   const checkByKey = useMemo(() => {
