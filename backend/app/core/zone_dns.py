@@ -118,9 +118,10 @@ def ensure_zone(domain: str) -> dict:
                 result = data.get("result") if ok else None
 
             if not result:
-                message = "; ".join(
-                    str(e.get("message") or "") for e in (data.get("errors") or [])
-                )[:200] or f"Cloudflare API {res.status_code}"
+                message = (
+                    "; ".join(str(e.get("message") or "") for e in (data.get("errors") or []))[:200]
+                    or f"Cloudflare API {res.status_code}"
+                )
                 logger.info("cloudflare zone create failed for %s: %s", host, message)
                 return {"ok": False, "state": "error", "message": message, "zone_id": ""}
 
@@ -254,8 +255,7 @@ def zone_status(domain: str) -> dict:
                 else "Waiting for the registrar's nameserver change to propagate."
             ),
             "zone_id": str(zone.get("id") or ""),
-            "nameservers": [str(ns).lower().rstrip(".") for ns in (zone.get("name_servers") or [])]
-            or nameservers(),
+            "nameservers": [str(ns).lower().rstrip(".") for ns in (zone.get("name_servers") or [])] or nameservers(),
         }
     except Exception as exc:  # noqa: BLE001
         logger.warning("cloudflare zone status failed for %s: %s", host, exc)
