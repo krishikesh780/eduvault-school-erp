@@ -480,6 +480,13 @@ def test_verify_accepts_firebase_hosting_txt(monkeypatch):
     monkeypatch.setattr(website_mod, "_doh", lambda name, rtype: answers.get((name, rtype), []))
     monkeypatch.setattr(website_mod, "_platform_a_records", lambda: ["199.36.158.100"])
     monkeypatch.setattr(website_mod, "_platform_cname", lambda: f"{_SITE}.web.app")
+    # A ready mapping with no live `www` sub-state: apex-only readiness must
+    # still read as connected (the www certificate is a separate signal).
+    monkeypatch.setattr(
+        website_mod,
+        "_site_mapping",
+        lambda site: {"state": "active", "ready": True, "ssl": "active", "records": []},
+    )
 
     with TestClient(app) as client:
         admin = _admin(client)
@@ -722,5 +729,412 @@ def test_zone_dns_writes_platform_records_when_enabled(monkeypatch):
     status = zone_dns.zone_status("livicafe.in")
     assert status["active"] is True
     assert status["state"] == "active"
+
+
+# ── mail-safe delegation ───────────────────────────────────────────────────
+def test_mail_profile_detects_google_workspace(monkeypatch):
+    from app.api.v1 import website
+
+    website._MAIL_CACHE.clear()
+    monkeypatch.setattr(
+        website,
+        "_doh",
+        lambda name, rtype: (
+            ["10 aspmx.l.google.com", "20 alt1.aspmx.l.google.com"]
+            if rtype == "MX"
+            else ["v=spf1 include:_spf.google.com ~all"]
+        ),
+    )
+    info = website._mail_profile("school.edu.in")
+    assert info["has_mail"] is True
+    assert info["mx"][0] == {"priority": 10, "host": "aspmx.l.google.com"}
+    assert "Google Workspace" in info["providers"]
+    assert info["spf"].startswith("v=spf1")
+
+
+def test_mail_profile_empty_zone_is_safe_to_delegate(monkeypatch):
+    from app.api.v1 import website
+
+    website._MAIL_CACHE.clear()
+    monkeypatch.setattr(website, "_doh", lambda name, rtype: [])
+    info = website._mail_profile("parked-example.in")
+    assert info["has_mail"] is False
+    assert info["mx"] == []
+
+
+def test_dns_instructions_flag_mail_and_block_delegation(monkeypatch):
+    from app.api.v1 import website
+
+    website._MAIL_CACHE.clear()
+    monkeypatch.setattr(
+        website,
+        "_doh",
+        lambda name, rtype: ["10 mx.zoho.in"] if rtype == "MX" else [],
+    )
+    site = _site_with_mapping(_FIREBASE_MAPPING)
+    info = website._dns_instructions(site, None)
+    assert info["mail"]["has_mail"] is True
+    assert info["delegation"]["blocked_by_mail"] is True
+
+
+def test_connect_with_mail_refuses_the_zone_write(monkeypatch):
+    """A school on Zoho/Google must not lose MX just because NS was writable."""
+    from app.api.v1 import website
+    from app.core import zone_dns
+
+    website._MAIL_CACHE.clear()
+    monkeypatch.setattr(website, "_doh", lambda name, rtype: ["10 mx.zoho.in"] if rtype == "MX" else [])
+    called: list[str] = []
+    monkeypatch.setattr(zone_dns, "enabled", lambda: True)
+    monkeypatch.setattr(zone_dns, "write_records", lambda *a, **k: called.append("write") or {"ok": True})
+    monkeypatch.setattr(zone_dns, "delete_zone", lambda *a, **k: {"ok": True})
+
+    mail_domain = f"school-mail-{uuid.uuid4().hex[:8]}.in"
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        admin = _admin(client)
+        res = client.post(
+            f"/api/v1/website/admin/clients/{sid}/dns/connect",
+            headers=admin,
+            json={"custom_domain": mail_domain, "mode": "delegation"},
+        )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["state"] == "manual"
+    assert body["blocked_by_mail"] is True
+    assert "email" in body["message"].lower()
+    assert called == []  # no zone was written behind the operator's back
+
+
+def test_mail_domains_can_still_delegate_when_explicitly_allowed(monkeypatch):
+    from app.api.v1 import website
+    from app.core import zone_dns
+
+    website._MAIL_CACHE.clear()
+    monkeypatch.setattr(website, "_doh", lambda name, rtype: ["10 mx.zoho.in"] if rtype == "MX" else [])
+    monkeypatch.setattr(zone_dns, "enabled", lambda: True)
+    monkeypatch.setattr(zone_dns, "delete_zone", lambda *a, **k: {"ok": True})
+    seen: list[str] = []
+
+    def _write(domain, records):
+        seen.append(domain)
+        return {"ok": True, "state": "pending", "nameservers": ["ada.ns.cloudflare.com", "bob.ns.cloudflare.com"], "applied": records}
+
+    monkeypatch.setattr(zone_dns, "write_records", _write)
+
+    optin_domain = f"school-optin-{uuid.uuid4().hex[:8]}.in"
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        admin = _admin(client)
+        res = client.post(
+            f"/api/v1/website/admin/clients/{sid}/dns/connect",
+            headers=admin,
+            json={"custom_domain": optin_domain, "mode": "delegation", "allow_delegation": True},
+        )
+    assert res.status_code == 200, res.text
+    assert res.json()["mode"] == "delegation"
+    assert seen == [optin_domain]
+
+
+# ── Firebase host conflict ─────────────────────────────────────────────────
+def test_host_conflict_is_flagged_and_not_a_generic_error(monkeypatch):
+    from app.api.v1 import website
+    from app.core import firebase_domains
+
+    out = firebase_domains.normalize(dict(_FIREBASE_MAPPING, hostState="HOST_CONFLICT"))
+    assert out["conflict"] is True
+    assert out["host_state"] == "HOST_CONFLICT"
+
+    # A conflicting domain still reports OWNERSHIP_ACTIVE, so ownership alone
+    # must never be trusted to decide the state.
+    assert website._mapping_is_conflict(dict(_FIREBASE_MAPPING, hostState="HOST_CONFLICT")) is True
+    assert website._mapping_is_conflict({"state": "error", "ownership_state": "OWNERSHIP_ACTIVE"}) is False
+
+    state = website._connection_state(
+        SimpleNamespace(custom_domain=_DOMAIN, dns_last_check_json="{}"),
+        {"conflict": True, "state": "error", "host_state": "HOST_CONFLICT"},
+        {},
+        True,
+    )
+    assert state["state"] == "conflict"
+    assert state["tone"] == "rose"
+
+
+# ── stale zone cleanup ─────────────────────────────────────────────────────
+def test_delete_zone_drops_the_zone_and_clears_caches(monkeypatch):
+    from app.core import zone_dns
+
+    zone_dns._zone_cache.clear()
+    zone_dns._STATUS_CACHE.clear()
+    zone_dns._zone_cache["stale.in"] = {"id": "zone123"}
+    zone_dns._STATUS_CACHE["stale.in"] = (0.0, {"available": True})
+    fake = _FakeCloudflare()
+    fake.get = lambda url, params=None, **_: _FakeResponse(
+        {"success": True, "result": [{"id": "zone123", "status": "pending", "name_servers": []}]}
+    )
+    deleted: list[str] = []
+    fake.delete = lambda url, **_: deleted.append(url) or _FakeResponse({"success": True})
+    monkeypatch.setattr(zone_dns, "_setting", lambda name, default="": "token" if name != "SAAS_DELEGATION_NAMESERVERS" else "")
+    monkeypatch.setattr(zone_dns, "_client", lambda: fake)
+
+    out = zone_dns.delete_zone("stale.in")
+    assert out["ok"] is True
+    assert out["deleted"] == ["zone123"]
+    assert "stale.in" not in zone_dns._zone_cache
+    assert "stale.in" not in zone_dns._STATUS_CACHE
+    assert any(url.endswith("/zones/zone123") for url in deleted)
+
+
+def test_delete_zone_never_takes_down_a_live_zone(monkeypatch):
+    """If the client really moved their NS, a manual connect must not wipe it."""
+    from app.core import zone_dns
+
+    zone_dns._zone_cache.clear()
+    zone_dns._STATUS_CACHE.clear()
+
+    class _ActiveZone(_FakeCloudflare):
+        def get(self, url: str, params: dict | None = None, **_):
+            return _FakeResponse(
+                {"success": True, "result": [{"id": "livezone", "status": "active", "name_servers": []}]}
+            )
+
+    deleted: list[str] = []
+    fake = _ActiveZone()
+    fake.delete = lambda url, **_: deleted.append(url) or _FakeResponse({"success": True})
+    monkeypatch.setattr(zone_dns, "_setting", lambda name, default="": "token" if name != "SAAS_DELEGATION_NAMESERVERS" else "")
+    monkeypatch.setattr(zone_dns, "_client", lambda: fake)
+
+    out = zone_dns.delete_zone("live.in")
+    assert out["deleted"] == []
+    assert out["skipped"] == ["livezone"]
+    assert deleted == []
+
+    # Removing the domain outright may still clear it.
+    out = zone_dns.delete_zone("live.in", include_active=True)
+    assert out["deleted"] == ["livezone"]
+
+
+# ── manual-first connect ───────────────────────────────────────────────────
+def test_manual_connect_never_stages_a_zone(monkeypatch):
+    """Default path: records to copy. No Cloudflare zone, no NS request."""
+    from app.api.v1 import website
+    from app.core import zone_dns
+
+    website._MAIL_CACHE.clear()
+    monkeypatch.setattr(website, "_doh", lambda name, rtype: [])
+    monkeypatch.setattr(zone_dns, "enabled", lambda: True)
+    called: list[str] = []
+    monkeypatch.setattr(zone_dns, "write_records", lambda *a, **k: called.append("write") or {"ok": True})
+    monkeypatch.setattr(zone_dns, "delete_zone", lambda *a, **k: {"ok": True})
+
+    domain = f"manual-{uuid.uuid4().hex[:8]}.in"
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        admin = _admin(client)
+        res = client.post(
+            f"/api/v1/website/admin/clients/{sid}/dns/connect",
+            headers=admin,
+            json={"custom_domain": domain},
+        )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["mode"] == "manual"
+    assert called == []
+    assert body["dns"]["records"], "manual path must still return the copy-paste records"
+    assert "nameserver" not in str(body.get("message") or "").lower()
+
+
+def test_explicit_manual_mode_is_respected(monkeypatch):
+    from app.api.v1 import website
+    from app.core import zone_dns
+
+    website._MAIL_CACHE.clear()
+    monkeypatch.setattr(website, "_doh", lambda name, rtype: [])
+    monkeypatch.setattr(zone_dns, "enabled", lambda: True)
+    called: list[str] = []
+    monkeypatch.setattr(zone_dns, "write_records", lambda *a, **k: called.append("write") or {"ok": True})
+    monkeypatch.setattr(zone_dns, "delete_zone", lambda *a, **k: {"ok": True})
+
+    domain = f"manual2-{uuid.uuid4().hex[:8]}.in"
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        admin = _admin(client)
+        res = client.post(
+            f"/api/v1/website/admin/clients/{sid}/dns/connect",
+            headers=admin,
+            json={"custom_domain": domain, "mode": "manual"},
+        )
+    assert res.status_code == 200, res.text
+    assert res.json()["mode"] == "manual"
+    assert called == []
+
+
+def test_missing_zone_is_not_nameservers_pending(monkeypatch):
+    """A domain with no zone is a manual job, not a delegation in progress."""
+    from app.api.v1 import website
+    from app.core import zone_dns
+
+    monkeypatch.setattr(zone_dns, "enabled", lambda: True)
+    monkeypatch.setattr(
+        zone_dns,
+        "delegation",
+        lambda domain: {"available": False, "state": "missing", "nameservers": [], "steps": []},
+    )
+    monkeypatch.setattr(website, "_mail_profile", lambda *a, **k: {"has_mail": False, "mx": [], "spf": "", "providers": []})
+
+    site = SimpleNamespace(
+        custom_domain="school-pending.in",
+        dns_record_type="CNAME",
+        dns_token="pendingtoken",
+        domain_status="pending_dns",
+        domain_mapping_json="{}",
+        domain_mapping_status="missing",
+        dns_last_check_json="{}",
+    )
+    info = website._dns_instructions(
+        site,
+        None,
+        mapping={"state": "provisioning", "records": []},
+        detect_registrar=False,
+    )
+    assert info["delegation"]["state"] == "missing"
+    assert info["connection"]["state"] != "delegating"
+
+
+def test_replacing_a_domain_deletes_the_old_zone(monkeypatch):
+    from app.api.v1 import website
+    from app.core import zone_dns
+
+    website._MAIL_CACHE.clear()
+    monkeypatch.setattr(website, "_doh", lambda name, rtype: [])
+    deleted: list[tuple[str, bool]] = []
+
+    def _delete(domain, include_active=False):
+        deleted.append((domain, include_active))
+        return {"ok": True}
+
+    monkeypatch.setattr(zone_dns, "enabled", lambda: True)
+    monkeypatch.setattr(zone_dns, "delete_zone", _delete)
+
+    old_domain = f"old-{uuid.uuid4().hex[:8]}.in"
+    new_domain = f"new-{uuid.uuid4().hex[:8]}.in"
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        admin = _admin(client)
+        first = client.put(
+            f"/api/v1/website/admin/clients/{sid}/dns",
+            headers=admin,
+            json={"custom_domain": old_domain},
+        )
+        assert first.status_code == 200, first.text
+        deleted.clear()
+        second = client.put(
+            f"/api/v1/website/admin/clients/{sid}/dns",
+            headers=admin,
+            json={"custom_domain": new_domain},
+        )
+    assert second.status_code == 200, second.text
+    assert (old_domain, True) in deleted
+
+
+# ── www certificate ────────────────────────────────────────────────────────
+def test_www_pending_is_ssl_issuing_not_connected():
+    from app.api.v1 import website
+
+    site = SimpleNamespace(custom_domain="school-www.in", dns_last_check_json="{}")
+    mapping = {
+        "state": "active",
+        "ready": True,
+        "ssl": "active",
+        "domain": "school-www.in",
+        "www": {"state": "provisioning", "ready": False, "ssl": "provisioning"},
+    }
+    out = website._connection_state(site, mapping, {}, True)
+    assert out["state"] == "ssl_issuing"
+    assert "www" in out["detail"].lower()
+
+
+def test_www_ready_keeps_connected():
+    from app.api.v1 import website
+
+    site = SimpleNamespace(custom_domain="school-www.in", dns_last_check_json="{}")
+    mapping = {
+        "state": "active",
+        "ready": True,
+        "ssl": "active",
+        "www": {"state": "active", "ready": True, "ssl": "active"},
+    }
+    assert website._connection_state(site, mapping, {}, True)["state"] == "connected"
+
+
+def test_old_snapshot_without_www_stays_connected():
+    from app.api.v1 import website
+
+    site = SimpleNamespace(custom_domain="school-www.in", dns_last_check_json="{}")
+    mapping = {"state": "active", "ready": True, "ssl": "active"}
+    assert website._connection_state(site, mapping, {}, True)["state"] == "connected"
+
+
+def test_get_mapping_attaches_www(monkeypatch):
+    from app.core import domains
+
+    class _FakeModule:
+        @staticmethod
+        def get_mapping(domain):
+            if domain.startswith("www."):
+                return {"state": "provisioning", "ready": False, "ssl": "provisioning", "message": ""}
+            return {"state": "active", "ready": True, "ssl": "active", "records": []}
+
+    monkeypatch.setattr(domains, "_module", lambda: _FakeModule())
+    out = domains.get_mapping("school-www.in", include_www=True)
+    assert out["www"]["ready"] is False
+    plain = domains.get_mapping("school-www.in")
+    assert "www" not in plain
+
+
+# ── proxied (orange cloud) ─────────────────────────────────────────────────
+def test_cloudflare_proxy_ips_are_detected():
+    from app.api.v1 import website
+
+    assert website._is_cloudflare_ip("104.16.132.229") is True
+    assert website._is_cloudflare_ip("172.67.1.1") is True
+    assert website._is_cloudflare_ip("199.36.158.100") is False
+    assert website._is_cloudflare_ip("not-an-ip") is False
+
+
+def test_proxied_apex_is_named_in_the_result(monkeypatch):
+    from app.api.v1 import website
+
+    website._MAIL_CACHE.clear()
+    monkeypatch.setattr(
+        website,
+        "_doh",
+        lambda name, rtype: {
+            "A": ["104.16.132.229"],
+            "TXT": ["hosting-site=eduvault-school-erp"],
+        }.get(rtype, []),
+    )
+    monkeypatch.setattr(website, "_platform_a_records", lambda: ["199.36.158.100"])
+    monkeypatch.setattr(website, "_registrar_info", lambda *a, **k: {})
+
+    site = SimpleNamespace(
+        custom_domain="proxied.in",
+        dns_record_type="CNAME",
+        dns_token="tok",
+        domain_status="pending_dns",
+        domain_mapping_json="{}",
+        domain_mapping_status="missing",
+        is_published=False,
+        request_status="pending",
+    )
+
+    class _DB:
+        def commit(self):
+            return None
+
+    out = website._verify_site_dns_records(site, _DB())
+    assert out["proxied"] is True
+    assert "proxy" in out["message"].lower()
+
 
 

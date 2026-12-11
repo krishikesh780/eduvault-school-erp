@@ -319,3 +319,53 @@ def delegation(domain: str) -> dict:
     if info["available"]:
         _STATUS_CACHE[host] = (_time.time(), info)
     return info
+
+
+def delete_zone(domain: str, include_active: bool = False) -> dict:
+    """Drop a delegation zone we created for a client domain. Never raises.
+
+    A zone left behind makes the panel keep saying "Nameservers pending" for a
+    domain that was never delegated (a transient NS lookup can route a connect
+    into the delegation branch). Removing the domain must clean it up too.
+
+    An `active` zone means the client really did move their nameservers, so it
+    is only removed when the caller is deleting the domain outright.
+    """
+    host = _clean(domain)
+    if not host:
+        return {"ok": False, "message": "No domain to remove."}
+    _zone_cache.pop(host, None)
+    _STATUS_CACHE.pop(host, None)
+    if not enabled():
+        return {"ok": False, "message": problem(), "skipped": True}
+
+    http = _client()
+    if http is None:  # pragma: no cover - guarded by enabled()
+        return {"ok": False, "message": problem(), "skipped": True}
+    try:
+        with http:
+            res = http.get(f"{_API}/zones", params={"name": host})
+            ok, data = _ok(res)
+            zones = (data.get("result") or []) if ok else []
+            if not zones:
+                return {"ok": True, "deleted": [], "message": "No zone to remove."}
+            deleted: list[str] = []
+            skipped: list[str] = []
+            for zone in zones:
+                zone_id = str(zone.get("id") or "")
+                if not zone_id:
+                    continue
+                # A live zone is serving traffic — only an explicit domain
+                # removal is allowed to take it down.
+                if str(zone.get("status") or "").lower() == "active" and not include_active:
+                    skipped.append(zone_id)
+                    continue
+                drop = http.delete(f"{_API}/zones/{zone_id}")
+                if drop.status_code in (200, 202, 204):
+                    deleted.append(zone_id)
+                else:
+                    logger.info("cloudflare zone delete %s -> %s", zone_id, drop.status_code)
+        return {"ok": True, "deleted": deleted, "skipped": skipped, "message": "Zone removed."}
+    except Exception as exc:  # noqa: BLE001 - cleanup must never 500 the panel
+        logger.warning("cloudflare zone delete failed for %s: %s", host, exc)
+        return {"ok": False, "message": str(exc)[:160]}

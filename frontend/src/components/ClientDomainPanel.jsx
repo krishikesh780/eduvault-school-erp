@@ -89,7 +89,9 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
   const [poll, setPoll] = useState(0);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showSteps, setShowSteps] = useState(true);
-  const [dnsMode, setDnsMode] = useState('');
+  // Manual DNS records are the only default path. Nameserver delegation is an
+  // explicit Advanced opt-in, so the panel never asks for an NS change unasked.
+  const [showNs, setShowNs] = useState(false);
   const previewTimer = useRef(null);
 
   const storedDomain = normalizeDomainInput(
@@ -151,12 +153,18 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
   const records = Array.isArray(dns?.records) ? dns.records : [];
   const registrar = dns?.registrar || null;
   const delegation = dns?.delegation || null;
+  const mail = dns?.mail || delegation?.mail || null;
+  // Changing nameservers replaces the whole zone, so a domain that already
+  // receives email would lose its MX/SPF records. Manual records stay the
+  // only path offered for those domains — no opt-in exists.
+  const mailBlocked = Boolean(mail?.has_mail) || Boolean(delegation?.blocked_by_mail);
   // A live domain needs no nameserver change; only offer delegation while the
   // domain is still unconnected (otherwise the Easy tab invites a risky edit).
   const canDelegate = Boolean(
     delegation?.available && (delegation?.nameservers || []).length && dns?.connection?.state !== 'connected',
   );
-  const activeMode = dnsMode || (canDelegate ? 'easy' : 'manual');
+  // Easy is only ever shown on demand (Advanced link), never for a mail domain.
+  const nsView = showNs && canDelegate && !mailBlocked;
   const checks = Array.isArray(dns?.checks) ? dns.checks : [];
   const checkByKey = useMemo(() => {
     const map = {};
@@ -168,7 +176,9 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
   const connected = state === 'connected';
   // A hostname that another Firebase project still owns can never verify from here.
   const isConflict =
+    state === 'conflict' ||
     String(dns?.mapping_state || '').toLowerCase() === 'conflict' ||
+    String(dns?.host_state || '').toUpperCase() === 'HOST_CONFLICT' ||
     String(dns?.ownership_state || '').toUpperCase() === 'OWNERSHIP_MISMATCH';
   const tone = connection?.tone || (connected ? 'emerald' : 'gray');
 
@@ -191,7 +201,7 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
   const setupMessage = useMemo(() => {
     const host = storedDomain || typed || 'your domain';
     const lines = [`${data?.school_name || 'Your website'} — ${host} connect karne ke liye:`];
-    if (canDelegate) {
+    if (nsView) {
       lines.push(
         `1) ${registrar?.ns_panel_url || 'Apne domain provider'} kholein`,
         `2) Nameservers ye 2 values se replace karein: ${(delegation?.nameservers || []).join(', ')}`,
@@ -206,7 +216,7 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
       );
     }
     return lines.join('\n');
-  }, [data?.school_name, storedDomain, typed, canDelegate, registrar, delegation, records]);
+  }, [data?.school_name, storedDomain, typed, nsView, registrar, delegation, records]);
 
   const rowState = (record) => {
     const check = checkByKey[record.key];
@@ -250,7 +260,12 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
     try {
       const res = await apiFetch(`/website/admin/clients/${schoolId}/dns/connect`, {
         method: 'POST',
-        body: JSON.stringify({ custom_domain: typed }),
+        body: JSON.stringify({
+          custom_domain: typed,
+          // Manual records are the default; a zone is staged only from the
+          // Advanced nameserver view on a domain without email.
+          mode: nsView ? 'delegation' : 'manual',
+        }),
       });
       applyResult({ ...res, dns: res.dns });
       setDraft(res.custom_domain || typed);
@@ -550,34 +565,12 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-orange-100/70 px-3 py-2">
           <StepHeader
             index={2}
-            title={activeMode === 'easy' ? 'Change nameservers (one time)' : 'Add these records at the registrar'}
+            title={nsView ? 'Change nameservers (one time)' : 'Add these records at the registrar'}
             hint={registrar?.label ? `${registrar.label} panel` : "Wherever the domain's DNS is hosted"}
             done={stepsDone.records}
             active={stepsDone.domain && !stepsDone.records}
           />
           <div className="flex items-center gap-1.5">
-            {canDelegate ? (
-              <div className="flex overflow-hidden rounded-md border border-orange-200">
-                <button
-                  type="button"
-                  onClick={() => setDnsMode('easy')}
-                  className={`px-2 py-1 text-[10px] font-semibold ${
-                    activeMode === 'easy' ? 'bg-[#EE6330] text-white' : 'bg-white text-[#1D2B4F]'
-                  }`}
-                >
-                  Easy
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDnsMode('manual')}
-                  className={`px-2 py-1 text-[10px] font-semibold ${
-                    activeMode === 'manual' ? 'bg-[#EE6330] text-white' : 'bg-white text-[#1D2B4F]'
-                  }`}
-                >
-                  Manual records
-                </button>
-              </div>
-            ) : null}
             <button
               type="button"
               onClick={() => copyText(setupMessage, 'Setup message copied')}
@@ -589,7 +582,7 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
           </div>
         </div>
 
-        {activeMode === 'easy' && canDelegate ? (
+        {nsView ? (
           <div className="space-y-2 px-3 py-3">
             <div className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-2 text-[10px] text-emerald-900">
               <b>One paste, nothing else.</b> Replace the domain&apos;s nameservers with these two values —
@@ -644,10 +637,10 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
             </ol>
             <button
               type="button"
-              onClick={() => setDnsMode('manual')}
+              onClick={() => setShowNs(false)}
               className="text-[9px] font-semibold text-gray-400 underline hover:text-[#1D2B4F]"
             >
-              Registrar has no nameserver setting? Use manual records instead
+              Back to DNS records
             </button>
           </div>
         ) : (
@@ -697,9 +690,8 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
                   <thead>
                     <tr className="bg-gray-50 text-[9px] font-bold uppercase tracking-wide text-gray-400">
                       <th className="w-[58px] px-3 py-1.5">Type</th>
-                      <th className="w-[28%] px-2 py-1.5">Name</th>
+                      <th className="w-[30%] px-2 py-1.5">Name</th>
                       <th className="px-2 py-1.5">Value</th>
-                      <th className="w-[48px] px-2 py-1.5">TTL</th>
                       <th className="w-[92px] px-2 py-1.5">Purpose</th>
                       <th className="w-[62px] px-2 py-1.5 text-right">Status</th>
                     </tr>
@@ -735,7 +727,6 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
                               </button>
                             </div>
                           </td>
-                          <td className="px-2 py-1.5 font-mono text-[10px] text-gray-500">{r.ttl || '3600'}</td>
                           <td className="px-2 py-1.5 text-[9px] leading-tight text-gray-500">{r.purpose || '—'}</td>
                           <td className="px-2 py-1.5 text-right">
                             {row === 'valid' ? (
@@ -763,6 +754,31 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
                       </div>
                     ) : null}
                     {registrar?.note ? <div className="text-amber-800">⚠ {registrar.note}</div> : null}
+                  </div>
+                ) : null}
+
+                {dns?.proxied ? (
+                  <div className="border-t border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-relaxed text-amber-900">
+                    <b>The apex resolves to Cloudflare proxy IPs.</b> Open the A record in your DNS
+                    panel and switch the orange cloud off (DNS only) — a proxied record hides the
+                    hosting IP and blocks certificate issuance.
+                  </div>
+                ) : null}
+
+                {mailBlocked ? (
+                  <div className="border-t border-orange-100/70 px-3 py-2 text-[9px] text-gray-500">
+                    This domain runs email — we never touch its nameservers. Adding records keeps the
+                    school&apos;s mail working exactly as it does now.
+                  </div>
+                ) : canDelegate ? (
+                  <div className="border-t border-orange-100/70 px-3 py-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowNs(true)}
+                      className="text-[9px] font-semibold text-gray-400 underline hover:text-[#1D2B4F]"
+                    >
+                      Advanced: change nameservers instead of adding records
+                    </button>
                   </div>
                 ) : null}
 
@@ -886,14 +902,32 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
           done={stepsDone.live}
           active={stepsDone.verify && !stepsDone.live}
         />
-        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
           <div className="rounded-md border border-gray-200 bg-gray-50 px-2 py-1.5 text-[10px]">
-            <div className="text-[9px] font-bold uppercase tracking-wide text-gray-400">SSL certificate</div>
+            <div className="text-[9px] font-bold uppercase tracking-wide text-gray-400">SSL — apex</div>
             <div className={`font-semibold ${data?.mapping?.ssl === 'active' ? 'text-emerald-700' : 'text-gray-600'}`}>
               {data?.mapping?.ssl === 'active'
                 ? 'Active (managed)'
                 : data?.mapping?.ssl === 'error'
                   ? 'Error — check the mapping'
+                  : connected
+                    ? 'Active'
+                    : 'Not issued yet'}
+            </div>
+          </div>
+          <div className="rounded-md border border-gray-200 bg-gray-50 px-2 py-1.5 text-[10px]">
+            <div className="text-[9px] font-bold uppercase tracking-wide text-gray-400">SSL — www</div>
+            <div
+              className={`font-semibold ${
+                data?.mapping?.www?.ready ? 'text-emerald-700' : 'text-gray-600'
+              }`}
+            >
+              {data?.mapping?.www?.ready
+                ? 'Active (managed)'
+                : data?.mapping?.www
+                  ? data.mapping.www.ssl === 'error'
+                    ? 'Error — check the mapping'
+                    : 'Issuing…'
                   : connected
                     ? 'Active'
                     : 'Not issued yet'}

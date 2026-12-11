@@ -66,8 +66,34 @@ def summary() -> dict:
     return data
 
 
-def get_mapping(domain: str) -> dict:
-    return _module().get_mapping(domain)
+def get_mapping(domain: str, include_www: bool = False) -> dict:
+    """Live mapping snapshot. `include_www` adds the `www` certificate state.
+
+    `www` is registered as its own custom domain at the hosting provider, so it
+    gets its own certificate: an apex that is live can still have a pending
+    `https://www.` URL. Never raises — a provider without www support simply
+    returns the apex snapshot unchanged.
+    """
+    module = _module()
+    data = module.get_mapping(domain)
+    if not include_www or not isinstance(data, dict) or not data.get("state"):
+        return data
+    host = str(domain or "").strip().lower().rstrip(".")
+    if not host or host.startswith("www."):
+        return data
+    try:
+        www = module.get_mapping(f"www.{host}") or {}
+    except Exception:  # noqa: BLE001 - the www probe must never break the panel
+        return data
+    if isinstance(www, dict) and www.get("state"):
+        data["www"] = {
+            "state": www.get("state"),
+            "ready": bool(www.get("ready")),
+            "ssl": www.get("ssl"),
+            "message": www.get("message") or "",
+            "records": www.get("records") or [],
+        }
+    return data
 
 
 def ensure_mapping(domain: str, aliases: tuple[str, ...] = ("www.",), wait_seconds: int = 0) -> dict:
