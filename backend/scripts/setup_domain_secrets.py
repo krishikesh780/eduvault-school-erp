@@ -43,17 +43,46 @@ SECRETS: dict[str, tuple[str, str, str]] = {
 }
 
 
+# Windows installs a `gcloud.cmd` shim plus a `gcloud.ps1` that subprocess cannot
+# execute directly, so the launcher is resolved once instead of hardcoded.
+_BIN: str | None = None
+
+
+def _bin() -> str:
+    global _BIN
+    if _BIN:
+        return _BIN
+    for candidate in ("gcloud", "gcloud.cmd", "gcloud.bat"):
+        try:
+            proc = subprocess.run(
+                [candidate, "--version"], capture_output=True, text=True, check=False
+            )
+        except (FileNotFoundError, OSError):
+            continue
+        if proc.returncode == 0:
+            _BIN = candidate
+            return _BIN
+    _BIN = ""
+    return _BIN
+
+
 def _run(args: list[str], *, stdin: str | None = None) -> tuple[int, str]:
+    bin_ = _bin()
+    if not bin_:
+        return 127, "gcloud was not found on PATH"
+    # Callers pass the historical `["gcloud", ...]` form; the launcher is added here.
+    if args and args[0] == "gcloud":
+        args = args[1:]
     try:
         proc = subprocess.run(
-            args,
+            [bin_, *args],
             input=stdin,
             capture_output=True,
             text=True,
             check=False,
         )
-    except FileNotFoundError:
-        return 127, "gcloud was not found on PATH"
+    except (FileNotFoundError, OSError) as exc:
+        return 127, f"could not run {bin_}: {exc}"
     return proc.returncode, (proc.stdout + proc.stderr).strip()
 
 

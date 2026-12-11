@@ -81,6 +81,21 @@ def _offline_registrar(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def _offline_zone_dns(monkeypatch):
+    """Never talk to Cloudflare from unit tests.
+
+    A developer with CLOUDFLARE_* exported (or present in `.env`) would otherwise
+    create real zones while running the suite. Individual tests re-patch
+    `_setting`/`_client` when they want the enabled path.
+    """
+    from app.core import zone_dns
+
+    monkeypatch.setattr(zone_dns, "_setting", lambda name, default="": "")
+    zone_dns._zone_cache.clear()
+    zone_dns._STATUS_CACHE.clear()
+
+
 def _register(client) -> tuple[dict, int, str]:
     email = f"dom-{uuid.uuid4().hex[:10]}@example.com"
     res = client.post(

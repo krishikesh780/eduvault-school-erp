@@ -135,6 +135,10 @@ def ensure_zone(domain: str) -> dict:
                 "status": str(result.get("status") or ""),
             }
             _zone_cache[host] = info
+            # A zone may have been created *after* `delegation()` cached "missing"
+            # for this host in the same request; drop that so the panel sees the
+            # nameservers immediately instead of on the next page load.
+            _STATUS_CACHE.pop(host, None)
             return info
     except Exception as exc:  # noqa: BLE001 - network failure must not 500 the panel
         logger.warning("cloudflare zone create failed for %s: %s", host, exc)
@@ -310,5 +314,8 @@ def delegation(domain: str) -> dict:
         "active": bool(status.get("active")),
         "zone_id": status.get("zone_id") or "",
     }
-    _STATUS_CACHE[host] = (_time.time(), info)
+    # Only cache answers that carry a pair: caching "missing" would keep the Easy
+    # tab hidden after the very request that created the zone.
+    if info["available"]:
+        _STATUS_CACHE[host] = (_time.time(), info)
     return info
