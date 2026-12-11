@@ -29,6 +29,8 @@ _PROVIDERS: tuple[dict[str, Any], ...] = (
         "panel": "https://hpanel.hostinger.com/domain/{domain}/dns",
         "docs": "https://support.hostinger.com/en/articles/1583227-how-to-manage-dns-records-in-hpanel",
         "note": "Hostinger ships a default A record on @ and a CNAME on www — delete both first.",
+        "ns_panel": "https://hpanel.hostinger.com/domain/{domain}/nameservers",
+        "ns_hint": "hPanel → Domain → Nameservers → Change nameservers → paste both values.",
         "auto": True,
     },
     {
@@ -38,6 +40,8 @@ _PROVIDERS: tuple[dict[str, Any], ...] = (
         "panel": "https://dash.cloudflare.com/?to=/:account/{domain}/dns/records",
         "docs": "https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/",
         "note": "Set every record to DNS only (grey cloud). An orange-cloud proxy hides the values and blocks verification.",
+        "ns_panel": "https://dash.cloudflare.com/?to=/:account/{domain}/dns/settings",
+        "ns_hint": "Full setup → replace the assigned Cloudflare pair with ours.",
         "auto": False,
     },
     {
@@ -47,6 +51,19 @@ _PROVIDERS: tuple[dict[str, Any], ...] = (
         "panel": "https://dcc.godaddy.com/manage/{domain}/dns",
         "docs": "https://www.godaddy.com/help/add-an-a-record-19238",
         "note": "GoDaddy parks @ and www by default — delete the parked A record before adding ours.",
+        "ns_panel": "https://dcc.godaddy.com/control/{domain}/nameservers",
+        "ns_hint": "My Products → DNS → Nameservers → Change → I'll use my own nameservers.",
+        "auto": False,
+    },
+    {
+        "id": "aws",
+        "label": "AWS Route 53",
+        "suffixes": ("awsdns",),
+        "panel": "https://console.aws.amazon.com/route53/v2/hostedzones",
+        "docs": "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-rrs-changes.html",
+        "note": "Edit the hosted zone records — a record already on the same name must be deleted first.",
+        "ns_panel": "https://console.aws.amazon.com/route53/domains/home",
+        "ns_hint": "Route 53 → Registered domains → domain → Name servers → Add/Edit nameservers.",
         "auto": False,
     },
     {
@@ -56,6 +73,8 @@ _PROVIDERS: tuple[dict[str, Any], ...] = (
         "panel": "https://ap.www.namecheap.com/domains/domaincontrolpanel/{domain}/advancedns",
         "docs": "https://www.namecheap.com/support/knowledgebase/article.aspx/434/2237/how-do-i-set-up-host-records-for-a-domain/",
         "note": "Use Advanced DNS, not the default Domain Redirect.",
+        "ns_panel": "https://ap.www.namecheap.com/domains/domaincontrolpanel/{domain}/domain",
+        "ns_hint": "Domain tab → Nameservers → Custom DNS → paste both values → save.",
         "auto": False,
     },
     {
@@ -65,6 +84,8 @@ _PROVIDERS: tuple[dict[str, Any], ...] = (
         "panel": "https://manage.bigrock.in/",
         "docs": "https://help.bigrock.in/",
         "note": "Open DNS Management, then Manage DNS for the domain.",
+        "ns_panel": "https://manage.bigrock.in/",
+        "ns_hint": "Manage orders → the domain → Name Servers → use custom name servers.",
         "auto": False,
     },
     {
@@ -74,6 +95,8 @@ _PROVIDERS: tuple[dict[str, Any], ...] = (
         "panel": "https://domains.squarespace.com/domain-settings/{domain}/dns/dns-settings",
         "docs": "https://support.squarespace.com/hc/en-us/articles/4404184012045",
         "note": "Google Domains accounts moved to Squarespace — use the DNS settings there.",
+        "ns_panel": "https://domains.squarespace.com/domain-settings/{domain}/dns/nameservers",
+        "ns_hint": "DNS → Nameservers → Use custom nameservers → paste both values.",
         "auto": False,
     },
 )
@@ -84,6 +107,8 @@ _DEFAULT = {
     "panel": "",
     "docs": "",
     "note": "",
+    "ns_panel": "",
+    "ns_hint": "",
     "auto": False,
 }
 
@@ -131,7 +156,9 @@ def detect(servers: list[str]) -> dict[str, Any]:
     clean = [str(ns or "").strip().lower().rstrip(".") for ns in servers]
     for entry in _PROVIDERS:
         for ns in clean:
-            if any(ns.endswith(suffix) for suffix in entry["suffixes"]):
+            # Substring, not just suffix: AWS publishes `ns-123.awsdns-45.com`,
+            # where the provider token sits in the middle of the name.
+            if any(suffix in ns for suffix in entry["suffixes"]):
                 return {
                     "id": entry["id"],
                     "label": entry["label"],
@@ -142,10 +169,11 @@ def detect(servers: list[str]) -> dict[str, Any]:
     return dict(_DEFAULT)
 
 
-def _panel_url(provider_id: str, domain: str) -> str:
+def _panel_url(provider_id: str, domain: str, key: str = "panel") -> str:
     for entry in _PROVIDERS:
         if entry["id"] == provider_id:
-            return str(entry["panel"]).format(domain=domain) if domain else ""
+            template = str(entry.get(key) or "")
+            return template.format(domain=domain) if domain else ""
     return ""
 
 
@@ -156,11 +184,41 @@ def detect_for(domain: str) -> dict[str, Any]:
         host = host[4:]
     servers = nameservers(host) if host else []
     info = detect(servers) if servers else dict(_DEFAULT)
+    provider_id = str(info.get("id") or "")
     info["nameservers"] = servers
-    info["panel_url"] = _panel_url(str(info.get("id") or ""), host)
+    info["panel_url"] = _panel_url(provider_id, host)
+    info["ns_panel_url"] = _panel_url(provider_id, host, "ns_panel")
+    info["ns_hint"] = info.get("ns_hint") or _ns_hint(provider_id)
     if servers and not info.get("label"):
         info["label"] = ", ".join(s.strip(".") for s in servers[:2])
     return info
+
+
+def _ns_hint(provider_id: str) -> str:
+    for entry in _PROVIDERS:
+        if entry["id"] == provider_id:
+            return str(entry.get("ns_hint") or "")
+    return ""
+
+
+def ns_steps(provider_id: str, domain: str, pair: list[str]) -> list[str]:
+    """The whole job: replace the registrar's nameservers with ours, once."""
+    entries = {entry["id"]: entry for entry in _PROVIDERS}
+    entry = entries.get(provider_id) or _DEFAULT
+    label = str(entry.get("label") or "your domain's DNS provider")
+    host = (domain or "").strip().lower() or "your domain"
+    hint = str(entry.get("ns_hint") or "")
+    values = ", ".join(pair) if pair else "the two nameservers shown"
+    steps = [
+        f"Sign in to {label} and open {host}.",
+        hint or "Open the domain's Nameservers setting.",
+        f"Replace the current nameservers with: {values}.",
+        "Save. The registrar applies it in minutes; full propagation can take up to 24 hours.",
+        "Come back and press Check now — every record after this is managed for you.",
+    ]
+    if str(entry.get("id") or "") == "cloudflare":
+        steps.insert(2, "Cloudflare: use Full setup and delete its assigned pair, not just add ours.")
+    return steps
 
 
 def instructions(provider_id: str, domain: str, site_id: str = "") -> list[str]:
