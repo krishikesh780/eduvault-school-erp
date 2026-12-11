@@ -186,6 +186,62 @@ def test_dns_instructions_echo_provider_records():
     assert info["provider"] == "firebase"
 
 
+def test_records_ignore_discovered_only():
+    """`discovered` is the registrar's current DNS — never what we hand out."""
+    from app.core import firebase_domains
+
+    noisy = json.loads(json.dumps(_FIREBASE_MAPPING))
+    noisy["requiredDnsUpdates"] = {
+        "desired": [],
+        "discovered": [
+            {
+                "domainName": _DOMAIN,
+                "records": [
+                    {"domainName": _DOMAIN, "type": "TXT", "rdata": "v=spf1 include:spf.registrar ~all", "requiredAction": "ADD"},
+                    {"domainName": _DOMAIN, "type": "TXT", "rdata": "google-site-verification=abc", "requiredAction": "ADD"},
+                ],
+            }
+        ],
+    }
+    assert firebase_domains._records(noisy) == []
+
+
+def test_dns_instructions_ignore_noisy_discovered_records():
+    """A messy registrar (extra TXT, missing www) never changes the 4-row set."""
+    from app.api.v1.website import _dns_instructions
+
+    clean = json.loads(json.dumps(_FIREBASE_MAPPING))
+    noisy = json.loads(json.dumps(_FIREBASE_MAPPING))
+    noisy["requiredDnsUpdates"]["discovered"] = [
+        {
+            "domainName": _DOMAIN,
+            "records": [
+                {"domainName": _DOMAIN, "type": "TXT", "rdata": "v=spf1 include:spf.registrar ~all", "requiredAction": "ADD"},
+                {"domainName": _DOMAIN, "type": "CNAME", "rdata": "legacy.example.com", "requiredAction": "ADD"},
+            ],
+        }
+    ]
+
+    def shape(mapping):
+        return {
+            (r["type"], r["host"], r["key"])
+            for r in _dns_instructions(_site_with_mapping(mapping), None)["records"]
+        }
+
+    expected = {
+        ("A", "@", "apex"),
+        ("CNAME", "www", "www"),
+        ("TXT", "@", "platform"),
+        ("TXT", f"_smartweb.{_DOMAIN}", "ownership"),
+    }
+    assert shape(clean) == expected
+    assert shape(noisy) == expected
+    # No discovered value ever leaks in as an emitted row.
+    values = {r["value"] for r in _dns_instructions(_site_with_mapping(noisy), None)["records"]}
+    assert "legacy.example.com" not in values
+    assert not any("spf.registrar" in v for v in values)
+
+
 def test_dns_instructions_fall_back_when_unmapped():
     from app.api.v1.website import _dns_instructions
 

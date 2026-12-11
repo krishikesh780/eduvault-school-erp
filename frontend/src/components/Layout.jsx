@@ -19,6 +19,7 @@ import {
   UserCog,
   Workflow,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import { fetchMyFeatures, readCachedFeatures } from '../lib/featureAccess';
 import { apiFetch } from '../api/client';
@@ -246,6 +247,27 @@ export default function Layout({ children }) {
   );
   const portalName = `${tenantEntity} Portal`;
 
+  // Stock Sync is a second door onto the `inventory` module (Marg/Vyapar
+  // closing-stock reconcile), not a module of its own — so it appears only
+  // while inventory is enabled and never needs a new entitlement row.
+  const inventoryModule = (featureModules || []).find((m) => m.module_key === 'inventory');
+  const syncNavItem = inventoryModule
+    ? {
+        key: 'pharmacy_sync',
+        sortOrder: Number(inventoryModule.sort_order || 0) + 0.5,
+        to: '/pharmacy/sync',
+        label: (!inventoryModule.group_custom && catLabels.pharmacy_sync) || 'Stock Sync',
+        icon: RefreshCw,
+        perm: inventoryModule.permission || null,
+        code: 'inventory.read',
+        tour: 'nav-pharmacy-sync',
+        group:
+          (!inventoryModule.group_custom && catGroups[inventoryModule.module_key]) ||
+          inventoryModule.group_label ||
+          '',
+      }
+    : null;
+
   const schoolNav = (
     !isAdmin && !navReady
       ? []
@@ -292,6 +314,7 @@ export default function Layout({ children }) {
                 ];
               })
             : fallbackSchoolNav),
+          ...(syncNavItem ? [syncNavItem] : []),
           // Staff is not a feature module: it is an Administration surface gated
           // by the `manage_staff` permission, so the sidebar follows the codes.
           {

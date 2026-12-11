@@ -39,6 +39,7 @@ import PublicSchoolWebsitePage from './pages/PublicSchoolWebsitePage';
 import PublicPharmacyCatalogPage from './pages/PublicPharmacyCatalogPage';
 import PublicPharmacyCompliancePage from './pages/PublicPharmacyCompliancePage';
 import InventoryPage from './pages/pharmacy/InventoryPage';
+import SyncPage from './pages/pharmacy/SyncPage';
 import PurchasesPage from './pages/pharmacy/PurchasesPage';
 import ImportReviewPage from './pages/pharmacy/ImportReviewPage';
 import SalesPage from './pages/pharmacy/SalesPage';
@@ -208,6 +209,7 @@ export default function App() {
           <Route path="/pharmacy/sales" element={<Protected><FeatureGuard moduleKey="sales"><SalesPage /></FeatureGuard></Protected>} />
           <Route path="/pharmacy/catalog" element={<Protected><FeatureGuard moduleKey="catalog"><CatalogPage /></FeatureGuard></Protected>} />
           <Route path="/pharmacy/compliance" element={<Protected><FeatureGuard moduleKey="compliance"><CompliancePage /></FeatureGuard></Protected>} />
+          <Route path="/pharmacy/sync" element={<Protected><FeatureGuard moduleKey="inventory"><SyncPage /></FeatureGuard></Protected>} />
           <Route path="/pharmacy/:slug/catalog" element={<PublicPharmacyCatalogPage />} />
           <Route path="/pharmacy/:slug/compliance" element={<PublicPharmacyCompliancePage />} />
           <Route path="/school/:slug" element={<PublicSchoolWebsitePage />} />

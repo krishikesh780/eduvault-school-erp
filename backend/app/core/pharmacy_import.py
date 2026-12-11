@@ -35,6 +35,7 @@ SPREADSHEET_HEADER_MAP: Dict[str, str] = {
     # batch
     "batch": "batch_no", "batch no": "batch_no", "batch no.": "batch_no",
     "batchno": "batch_no", "batch number": "batch_no", "b.no": "batch_no", "b no": "batch_no",
+    "batch name": "batch_no", "batch code": "batch_no",
     # expiry
     "exp": "expiry", "expiry": "expiry", "exp date": "expiry", "expiry date": "expiry",
     "exp.": "expiry", "expdate": "expiry",
@@ -42,6 +43,11 @@ SPREADSHEET_HEADER_MAP: Dict[str, str] = {
     "qty": "qty", "quantity": "qty", "stock": "qty", "closing qty": "qty",
     "closing stock": "qty", "available": "qty", "available qty": "qty", "balance": "qty",
     "current stock": "qty", "stock qty": "qty", "qty in hand": "qty", "closing": "qty",
+    # Vyapar's Stock Summary export calls it "Stock Quantity" and also ships an
+    # opening figure; both are closing-stock snapshots for our purpose.
+    "stock quantity": "qty", "current stock qty": "qty", "available stock": "qty",
+    "stock in hand": "qty", "closing stock qty": "qty", "opening stock": "qty",
+    "opening qty": "qty", "total qty": "qty",
     # free / scheme
     "free": "free_qty", "free qty": "free_qty", "scheme": "free_qty",
     # purchase rate (PTR)
@@ -49,12 +55,21 @@ SPREADSHEET_HEADER_MAP: Dict[str, str] = {
     "ptr": "purchase_rate", "cost": "purchase_rate", "cost price": "purchase_rate",
     "purchase price": "purchase_rate", "net rate": "purchase_rate", "buying rate": "purchase_rate",
     "purchase": "purchase_rate",
+    # Vyapar splits rate into pre-tax and with-tax columns; the with-tax figure
+    # is the landed cost, so prefer it when both exist (it appears first here).
+    "purchase price with tax": "purchase_rate", "purchase rate with tax": "purchase_rate",
     # mrp / consumer price
     "mrp": "mrp", "mrp rate": "mrp", "sale rate": "mrp", "pts": "mrp", "selling rate": "mrp",
     "ptc": "mrp",
+    "sale price": "mrp", "sale price with tax": "mrp", "selling price": "mrp",
+    "sale price without tax": "mrp", "retail price": "mrp",
     # gst
     "gst": "gst_rate", "gst %": "gst_rate", "gst%": "gst_rate", "tax": "gst_rate",
     "tax %": "gst_rate", "tax%": "gst_rate", "gst rate": "gst_rate",
+    "tax rate": "gst_rate", "gst rate %": "gst_rate",
+    # item code / barcode (Vyapar "Item Code", Marg "Code")
+    "code": "barcode", "item code": "barcode", "item code/sku": "barcode",
+    "sku": "barcode", "barcode": "barcode", "product code": "barcode",
 }
 
 MARG_EXTS = (".csv", ".xlsx")
@@ -98,8 +113,17 @@ def _rows_from(header_cells: List[Any], data_rows: List[List[Any]]) -> List[Dict
         raw = {key: cells[idx] for idx, key in mapping.items() if idx < len(cells)}
         row = normalize_row(raw)
         row["generic_name"] = _clean(raw.get("generic_name"))[:200]
-        if row["name"] and (row["qty"] or row["batch_no"] or row["purchase_rate"] or row["mrp"]):
-            rows.append(row)
+        row["barcode"] = _clean(raw.get("barcode"))[:60]
+        # normalize_row defaults a missing GST to 12; remembering whether the
+        # export actually reported it stops a re-import from resetting 18 -> 12.
+        row["gst_rate_reported"] = bool(_clean(raw.get("gst_rate")))
+        # A zero-quantity row is still a real statement ("out of stock"), so it is
+        # kept when the export named the item and gave any other detail.
+        if not row["name"]:
+            continue
+        if not (row["qty"] or row["batch_no"] or row["purchase_rate"] or row["mrp"] or row["barcode"]):
+            continue
+        rows.append(row)
     return rows
 
 

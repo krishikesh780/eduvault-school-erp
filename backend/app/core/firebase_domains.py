@@ -132,10 +132,14 @@ def _records(mapping: dict) -> list[dict]:
     The API returns `{discovered: [...], desired: [...], checkTime}`, where each
     entry is `{domainName, records: [{type, rdata, requiredAction}]}`. `desired`
     is what must exist, so that is what we hand out.
+
+    `discovered` is the registrar's *current* state (the client's own TXT/SPF,
+    a missing `www`, etc.), so it is never used for the rows — otherwise every
+    domain renders a different record set depending on what is already there.
     """
     updates = mapping.get("requiredDnsUpdates") or {}
     if isinstance(updates, dict):
-        groups = updates.get("desired") or updates.get("discovered") or []
+        groups = updates.get("desired") or []
     else:  # older/alternate shape: a plain list of updates
         groups = updates
 

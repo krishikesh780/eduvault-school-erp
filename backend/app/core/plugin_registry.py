@@ -137,9 +137,14 @@ PLUGIN_MANIFESTS: Dict[str, Dict[str, Any]] = {
     "inventory": {
         "title": "Stock & Batches",
         "summary": "Medicine master with batch-wise stock, expiry and low-stock alerts.",
-        "tables": ["pharmacy_products", "pharmacy_batches"],
+        "tables": ["pharmacy_products", "pharmacy_batches", "pharmacy_sync_settings", "pharmacy_sync_keys"],
         "permissions": ["inventory.read", "inventory.write"],
-        "api_prefixes": ["/api/v1/pharmacy/products", "/api/v1/pharmacy/batches", "/api/v1/pharmacy/stats"],
+        "api_prefixes": [
+            "/api/v1/pharmacy/products",
+            "/api/v1/pharmacy/batches",
+            "/api/v1/pharmacy/stats",
+            "/api/v1/pharmacy/sync",
+        ],
         "page": "/pharmacy/inventory",
         "probe": "pharmacy_stock",
         "form": {
