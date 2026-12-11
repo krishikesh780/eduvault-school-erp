@@ -207,6 +207,10 @@ def normalize(mapping: Optional[dict]) -> dict:
         "certificate": f"{cert.get('type', '')}/{cert.get('state', '')}".strip("/"),
         "records": _records(mapping),
         "domain": domain,
+        # A hostname can only be attached to one Firebase project/site. Google
+        # reports that as HOST_CONFLICT while ownership often still reads ACTIVE,
+        # so the flag (not the ownership state) is what tells the panel apart.
+        "conflict": host_state == "HOST_CONFLICT",
         "host_state": host_state,
         "ownership_state": ownership,
         "provider": "firebase",

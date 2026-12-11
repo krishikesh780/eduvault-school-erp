@@ -1806,6 +1806,21 @@ def _mapping_is_stale(mapping: dict) -> bool:
     return False
 
 
+def _mapping_is_conflict(mapping: dict) -> bool:
+    """True when the hosting provider says another project owns this hostname.
+
+    Google reports that as `HOST_CONFLICT` (while ownership can still read
+    ACTIVE), so the explicit flag and the message are both checked.
+    """
+    if not mapping or str(mapping.get("state") or "").lower() == "active":
+        return False
+    if mapping.get("conflict") is True:
+        return True
+    if str(mapping.get("host_state") or mapping.get("hostState") or "").upper() == "HOST_CONFLICT":
+        return True
+    return "another Firebase project" in str(mapping.get("message") or "")
+
+
 def _record_purpose(rtype: str, host: str) -> str:
     if rtype in ("A", "AAAA", "ALIAS"):
         return "Apex domain" if host == "@" else f"{host} subdomain"
@@ -1881,6 +1896,7 @@ _CONNECTION_COPY = {
     "misconfigured": ("Wrong values", "rose"),
     "ssl_issuing": ("Issuing certificate", "amber"),
     "connected": ("Connected", "emerald"),
+    "conflict": ("Owned by another project", "rose"),
     "error": ("Action needed", "rose"),
 }
 
@@ -1899,13 +1915,36 @@ def _connection_state(
     last_status = str(last.get("status") or "")
     routing_ok = bool(last.get("routing_ok"))
 
+    domain = str((mapping or {}).get("domain") or getattr(site, "custom_domain", "") or "").strip().lower()
+    if domain.startswith("www."):
+        domain = domain[4:]
+    www = (mapping or {}).get("www") or None
+
     if not has_domain:
         state, detail = "not_connected", "Enter the domain the client owns to see the exact records."
+    elif _mapping_is_conflict(mapping):
+        state = "conflict"
+        detail = (
+            "This domain is still attached to another Firebase project. "
+            "Remove it there first, then press Connect domain again."
+        )
     elif mapping_state == "error":
         state = "error"
         detail = str((mapping or {}).get("message") or "The hosting provider refused this domain.")
     elif (mapping or {}).get("ready") or last.get("ok"):
-        state, detail = "connected", "Managed SSL is active — the domain serves the client website."
+        # `www` is a separate certificate. Claiming "Connected" while
+        # https://www.<domain> has no certificate is the exact half-truth a
+        # client notices first, so report it as its own state instead.
+        if isinstance(www, dict) and www.get("ready") is False and www.get("state"):
+            state = "ssl_issuing"
+            detail = (
+                f"Apex is live. The www certificate is still being issued — "
+                f"https://www.{domain} starts working automatically."
+                if domain
+                else "Apex is live. The www certificate is still being issued."
+            )
+        else:
+            state, detail = "connected", "Managed SSL is active — the domain serves the client website."
     elif last_status == "misconfigured":
         state, detail = "misconfigured", str(last.get("message") or "Some records do not match yet.")
     elif routing_ok:
@@ -2045,6 +2084,9 @@ def _dns_instructions(
 
     # Nameserver delegation: one NS change at any registrar replaces every
     # record below with a zone we own. Only offered once a pair exists.
+    mail = _mail_profile(domain, allow_network=detect_registrar) if domain else {
+        "has_mail": False, "mx": [], "spf": "", "providers": [],
+    }
     delegation: dict = {"available": False, "nameservers": [], "steps": [], "state": "disabled"}
     if domain:
         try:
@@ -2061,9 +2103,18 @@ def _dns_instructions(
         except Exception as exc:  # noqa: BLE001
             logger.warning("nameserver delegation unavailable for %s: %s", domain, exc)
 
+    # Changing nameservers deletes the client's MX/SPF along with every other
+    # record in the old zone, so the manual path is the default when mail exists
+    # and the Easy tab has to be confirmed explicitly.
+    delegation["blocked_by_mail"] = bool(mail.get("has_mail"))
+    delegation["mail"] = mail
+
     last = {} if is_preview else _json_safe(getattr(site, "dns_last_check_json", "") or "")
     connection = _connection_state(site, live, registrar, bool(domain), {} if is_preview else last)
-    if delegation.get("state") in ("pending", "missing") and connection.get("state") != "connected":
+    # A zone that has not been created yet is not a delegation in progress: the
+    # operator is pasting records at the registrar. Only a real pending zone
+    # (nameservers staged, waiting for propagation) may relabel the connection.
+    if delegation.get("state") == "pending" and connection.get("state") != "connected":
         connection = {
             **connection,
             "state": "delegating",
@@ -2102,6 +2153,9 @@ def _dns_instructions(
         "message": str(last.get("message") or live.get("message") or ""),
         "provider": (live.get("provider") or summary.get("provider") or provider),
         "mapping_state": live.get("state") or "none",
+        "host_state": live.get("host_state") or "",
+        "ownership_state": live.get("ownership_state") or "",
+        "conflict": bool(live.get("conflict")) or _mapping_is_conflict(live or {}),
         "registrar": {
             "id": registrar.get("id") or "other",
             "label": registrar.get("label") or "",
@@ -2115,8 +2169,10 @@ def _dns_instructions(
         "steps": steps,
         "docs_url": registrar.get("docs_url") or summary.get("docs_url") or "",
         "delegation": delegation,
+        "mail": mail,
         "connection": connection,
         "checks": checks,
+        "proxied": bool(last.get("proxied")),
         "checked_at": last.get("checked_at") or "",
     }
 
@@ -10651,9 +10707,16 @@ class AdminClientDnsApplyIn(BaseModel):
 
 
 class AdminClientDnsConnectIn(BaseModel):
-    """One-click connect: the domain is the only thing the operator supplies."""
+    """Connect a client domain. Manual DNS records are the default path."""
 
     custom_domain: Optional[str] = None
+    # `manual` (default) only saves the domain and hands back the records to
+    # copy at the registrar. `delegation` additionally creates a platform zone
+    # and asks the client to change nameservers — never implied.
+    mode: Optional[str] = None
+    # Nameserver delegation replaces the client's whole zone. It is only used
+    # when the domain has no mail, or the operator explicitly accepted losing it.
+    allow_delegation: Optional[bool] = False
 
 
 def _store_mapping_result(site: SchoolWebsite, mapping: dict, db: Optional[Session] = None) -> None:
@@ -10775,7 +10838,66 @@ _DOH_TYPES = {
     "CNAME": {5},
     "TXT": {16},
     "AAAA": {28},
+    "MX": {15},
 }
+
+
+_MAIL_TTL = 300.0
+_MAIL_CACHE: dict[str, tuple[float, dict]] = {}
+
+
+def _mail_profile(domain: str, allow_network: bool = True) -> dict:
+    """Does this domain run email? Nameserver delegation would erase these.
+
+    MX and SPF live in the zone, so replacing the nameservers with ours makes
+    them disappear — a school on Google Workspace or Zoho would silently stop
+    receiving mail. Detected once here and cached: the panel is polled often.
+    """
+    import time as _time
+
+    host = (domain or "").strip().lower().rstrip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    empty = {"has_mail": False, "mx": [], "spf": "", "providers": []}
+    if not host:
+        return empty
+    cached = _MAIL_CACHE.get(host)
+    if cached and (_time.time() - cached[0]) < _MAIL_TTL:
+        return cached[1]
+    if not allow_network:
+        return empty
+
+    mx: list[dict] = []
+    for row in _doh(host, "MX"):
+        parts = str(row).split()
+        if len(parts) >= 2 and parts[0].isdigit():
+            mx.append({"priority": int(parts[0]), "host": parts[1].lower().rstrip(".")})
+    txt = _doh(host, "TXT")
+    spf = next((v for v in txt if v.lower().startswith("v=spf1")), "")
+    providers: list[str] = []
+    for entry in mx:
+        mail_host = entry["host"]
+        for label, token in (
+            ("Google Workspace", "google.com"),
+            ("Google Workspace", "googlemail.com"),
+            ("Microsoft 365", "outlook.com"),
+            ("Microsoft 365", "protection.outlook.com"),
+            ("Zoho Mail", "zoho."),
+            ("Hostinger Email", "hostinger.com"),
+            ("Namecheap Private Email", "privateemail.com"),
+            ("GoDaddy Email", "secureserver.net"),
+            ("Yahoo / AOL", "yahoodns.net"),
+        ):
+            if token in mail_host and label not in providers:
+                providers.append(label)
+    info = {
+        "has_mail": bool(mx) or bool(spf),
+        "mx": mx[:8],
+        "spf": spf,
+        "providers": providers[:4],
+    }
+    _MAIL_CACHE[host] = (_time.time(), info)
+    return info
 
 
 def _platform_a_records() -> list[str]:
@@ -11718,6 +11840,16 @@ def _apply_client_domain(
         site.domain_status = "none"
         site.dns_verified_at = None
         site.dns_last_check_json = "{}"
+        # Drop the delegation zone a previous connect may have created, so the
+        # panel does not keep showing "Nameservers pending" for a removed domain.
+        if previous_domain:
+            try:
+                from app.core import zone_dns as _zone
+
+                if _zone.enabled():
+                    _zone.delete_zone(previous_domain, include_active=True)
+            except Exception as exc:  # noqa: BLE001 - cleanup is best-effort
+                logger.warning("delegation zone cleanup skipped for %s: %s", previous_domain, exc)
     elif changed or site.domain_status in (None, "", "none"):
         site.domain_status = "pending_dns"
 
@@ -11726,6 +11858,17 @@ def _apply_client_domain(
 
     # Automatic hosting: register the domain with Google (managed SSL, no gcloud)
     # and drop the old mapping when the domain was replaced or removed.
+    # The old domain's delegation zone would otherwise linger as a ghost
+    # "Nameservers pending" row inside our Cloudflare account.
+    if previous_domain and previous_domain != domain:
+        try:
+            from app.core import zone_dns as _zone
+
+            if _zone.enabled():
+                _zone.delete_zone(previous_domain, include_active=True)
+        except Exception as exc:  # noqa: BLE001 - cleanup is best-effort
+            logger.warning("delegation zone cleanup skipped for %s: %s", previous_domain, exc)
+
     mapping = None
     try:
         from app.core import domains as _domains
@@ -11818,7 +11961,7 @@ def admin_get_client_dns(
         try:
             from app.core import domains as _domains
 
-            fresh = _domains.get_mapping(stored)
+            fresh = _domains.get_mapping(stored, include_www=True)
         except Exception as exc:  # noqa: BLE001
             logger.warning("domain mapping refresh skipped for %s: %s", stored, exc)
             fresh = None
@@ -11845,6 +11988,48 @@ def admin_get_client_dns(
         "mapping": {} if is_preview else mapping,
         "hosting": _domains_summary(),
     }
+
+
+_CLOUDFLARE_PROXY_RANGES = (
+    ("104.16.0.0", "104.31.255.255"),
+    ("172.64.0.0", "172.71.255.255"),
+    ("188.114.96.0", "188.114.111.255"),
+    ("190.93.240.0", "190.93.255.255"),
+    ("198.41.128.0", "198.41.255.255"),
+    ("162.158.0.0", "162.159.255.255"),
+    ("173.245.48.0", "173.245.63.255"),
+    ("103.21.244.0", "103.22.200.255"),
+    ("141.101.64.0", "141.101.127.255"),
+)
+
+
+def _ipv4_int(value: str) -> Optional[int]:
+    parts = str(value or "").strip().split(".")
+    if len(parts) != 4:
+        return None
+    try:
+        octets = [int(p) for p in parts]
+    except ValueError:
+        return None
+    if any(o < 0 or o > 255 for o in octets):
+        return None
+    return (octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]
+
+
+def _is_cloudflare_ip(value: str) -> bool:
+    """True for an IPv4 inside Cloudflare's published proxy ranges.
+
+    A proxied ("orange cloud") apex answers with Cloudflare edge IPs instead of
+    the hosting IP we issued, which used to read as a plain "Wrong value".
+    """
+    ip = _ipv4_int(value)
+    if ip is None:
+        return False
+    for low, high in _CLOUDFLARE_PROXY_RANGES:
+        lo, hi = _ipv4_int(low), _ipv4_int(high)
+        if lo is not None and hi is not None and lo <= ip <= hi:
+            return True
+    return False
 
 
 def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
@@ -11896,6 +12081,13 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
     cname_ok = any(v.lower().rstrip(".") in (target, f"www.{domain}") or target in v.lower() for v in found_cname) \
         or bool(set(www_ips) & set(apex_ips))
     apex_ok = bool(set(found_apex) & set(apex_ips)) if apex_ips else bool(found_apex)
+    # A proxied ("orange cloud") apex answers with Cloudflare edge IPs, so the
+    # owner sees "Wrong value" on a record they pasted correctly. Name the cause.
+    proxied = (
+        bool(found_apex)
+        and not apex_ok
+        and all(_is_cloudflare_ip(ip) for ip in found_apex)
+    )
 
     checks = [
         {
@@ -11949,7 +12141,12 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
         )
     elif any_found or provider_ready:
         status = "misconfigured"
-        message = "Some records resolve but do not match yet — copy the exact values shown."
+        message = (
+            "The apex resolves to Cloudflare proxy IPs — open the record and switch the orange "
+            "cloud off (DNS only), then check again."
+            if proxied
+            else "Some records resolve but do not match yet — copy the exact values shown."
+        )
     else:
         status = "pending_dns"
         message = "No records found yet — add the TXT, A and CNAME records at the registrar."
@@ -11973,6 +12170,7 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
         "ok": ok,
         "status": status,
         "provider_ready": provider_ready,
+        "proxied": proxied,
         "message": message,
     }
 
@@ -12017,8 +12215,13 @@ def admin_verify_client_dns(
 
         if _domains.enabled():
             mapping = _domains.ensure_mapping(domain, wait_seconds=4)
+            # Apex can be live while the separate www certificate is pending.
+            try:
+                mapping = _domains.get_mapping(domain, include_www=True) or mapping
+            except Exception:  # noqa: BLE001 - informational only
+                pass
         else:
-            mapping = _domains.get_mapping(domain)
+            mapping = _domains.get_mapping(domain, include_www=True)
     except Exception as exc:  # noqa: BLE001
         logger.warning("domain mapping verify skipped for %s: %s", domain, exc)
 
@@ -12147,15 +12350,14 @@ def admin_connect_client_domain(
     db: Session = Depends(get_db),
     _: dict = Depends(require_admin_perm("manage_schools")),
 ):
-    """One-click custom domain connect (Vercel-style).
+    """Connect a client domain, Vercel-style: save, register and verify.
 
-    Same single request does what used to be four: save the domain, register it
-    with the hosting provider, write the records where we are allowed to, and
-    verify. The write path degrades honestly:
+    Manual DNS records are the only default path. `mode="delegation"` is the
+    explicit Advanced opt-in that additionally stages a platform zone:
 
       1. Hostinger zone + token      -> records written, zero client action
-      2. delegation zone available   -> records staged, client pastes 2 nameservers
-      3. nothing writable            -> `manual` with the copy-paste records
+      2. mode=delegation             -> zone staged, client pastes 2 nameservers
+      3. anything else               -> `manual` with the copy-paste records
     """
     school = db.query(School).filter(School.id == school_id, School.role != "super_admin").first()
     if not school:
@@ -12163,6 +12365,8 @@ def admin_connect_client_domain(
 
     site = _client_site(db, school)
     raw = body.custom_domain if body and body.custom_domain is not None else site.custom_domain
+    allow_delegation = bool(body.allow_delegation) if body else False
+    wants_delegation = str(body.mode or "").strip().lower() == "delegation" if body else False
     if not _normalize_client_domain(raw):
         raise HTTPException(status_code=400, detail="Enter the domain the client owns first.")
 
@@ -12178,15 +12382,17 @@ def admin_connect_client_domain(
 
     registrar = _registrar_info(domain)
     registrar_id = str(registrar.get("id") or "")
+    mail = _mail_profile(domain)
 
     result: dict = {"ok": False, "state": "manual", "message": "", "applied": []}
 
-    # 1) Registrar API we already hold a token for.
+    # 1) Registrar API we already hold a token for (adds rows, never moves NS).
     if _hostinger.registrar(domain) == "hostinger" and _hostinger.enabled():
         result = _hostinger.apply_records(domain, records, overwrite=False)
         result["mode"] = "registrar"
-    # 2) Delegation: the only path that works at every registrar.
-    elif _zone.enabled():
+    # 2) Delegation only when explicitly requested. It replaces the whole zone,
+    #    so a domain that still runs email needs a second, separate consent.
+    elif wants_delegation and _zone.enabled() and (not mail.get("has_mail") or allow_delegation):
         zone = _zone.write_records(domain, records)
         result = {
             "ok": bool(zone.get("ok")),
@@ -12200,14 +12406,28 @@ def admin_connect_client_domain(
             # Never leave the operator with an error toast and nothing to do.
             result["state"] = "manual"
             result["message"] = zone.get("message") or "Could not stage the records — copy them below."
+    elif wants_delegation and mail.get("has_mail"):
+        mx_list = ", ".join(f"{m['host']} ({m['priority']})" for m in mail.get("mx") or [])
+        result = {
+            "ok": False,
+            "state": "manual",
+            "message": (
+                "This domain receives email"
+                + (f" ({mx_list})" if mx_list else "")
+                + " — changing nameservers would stop it. Add the records below instead."
+            ),
+            "applied": [],
+            "mode": "manual",
+            "blocked_by_mail": True,
+        }
     else:
         if _hostinger.registrar(domain) == "hostinger" and not _hostinger.enabled():
             # The one registrar we *can* write to — say why we did not.
             reason = _hostinger.problem()
         else:
             reason = (
-                f"{registrar.get('label') or registrar_id or 'This registrar'} has no automatic write path — "
-                "copy the records below (or enable nameserver delegation)."
+                f"Add these records in {registrar.get('label') or registrar_id or 'the registrar panel'} — "
+                "the domain then verifies in a few minutes."
             )
         result = {
             "ok": False,
@@ -12219,10 +12439,7 @@ def admin_connect_client_domain(
 
     # Firebase refuses a hostname that another project still owns. Surface that as
     # its own state instead of blaming the records the operator just pasted.
-    if str(result.get("state") or "") != "conflict" and str(mapping.get("state") or "").lower() != "active" and (
-        str(mapping.get("state") or "").lower() == "conflict"
-        or str(mapping.get("ownership_state") or "").upper() == "OWNERSHIP_MISMATCH"
-    ):
+    if str(result.get("state") or "") != "conflict" and _mapping_is_conflict(mapping or {}):
         result = {
             "ok": False,
             "state": "conflict",
@@ -12233,6 +12450,14 @@ def admin_connect_client_domain(
             "applied": result.get("applied") or [],
             "mode": result.get("mode") or "manual",
         }
+
+    # A connect that ends up manual (or refused) must not leave a half-made
+    # delegation zone behind — it would keep the panel on "Nameservers pending".
+    if str(result.get("state") or "") in ("manual", "conflict", "error"):
+        try:
+            _zone.delete_zone(domain)
+        except Exception as exc:  # noqa: BLE001 - cleanup is best-effort
+            logger.warning("delegation zone cleanup skipped for %s: %s", domain, exc)
 
     # 3) Verify right away so one click ends on a real status.
     verified = _verify_site_dns_records(site, db)
