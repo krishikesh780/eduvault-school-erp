@@ -155,6 +155,11 @@ def _write_zone(domain: str, records: Iterable[dict], overwrite: bool = False) -
     zone = build_zone(host, records)
     if not zone:
         return {"ok": False, "state": "error", "message": "No records to write.", "applied": []}
+    return _put_zone(host, zone, overwrite=overwrite)
+
+
+def _put_zone(host: str, zone: list[dict], overwrite: bool = False) -> dict:
+    """PUT an already-built zone list at Hostinger. Never raises."""
     if not enabled():
         return {
             "ok": False,
@@ -244,7 +249,7 @@ def apply_records(domain: str, records: Iterable[dict], overwrite: bool = False)
         logger.warning("hostinger dns diff failed for %s: %s", host, exc)
         return _write_zone(domain, records, overwrite=overwrite)
 
-    result = _write_zone(domain, pending, overwrite=False)
+    result = _put_zone(host, pending, overwrite=False)
     if not result.get("ok"):
         # A concurrent/late write can still 4008: re-read and accept the zone if
         # what we asked for is already there.
