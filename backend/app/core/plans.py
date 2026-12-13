@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -571,51 +571,63 @@ def _bullet_limit_keys(text: Any) -> set:
     return keys
 
 
+def _entitlement_label(key: str) -> str:
+    """Human name for the capability behind a card line."""
+    return _EXCLUDED_LABEL.get(key) or FEATURE_FIELDS.get(key, {}).get("label", key)
+
+
+def _missing_reason(keys: List[str]) -> str:
+    """"Needs the “Design / theme editor” entitlement" — why a line was withheld."""
+    labels = [_entitlement_label(key) for key in keys]
+    joined = " and ".join(f"\u201c{label}\u201d" for label in labels)
+    return f"Needs the {joined} entitlement" + ("s" if len(labels) > 1 else "")
+
+
+def _auto_excluded(resolved: Dict[str, Any]) -> List[str]:
+    """The derived crossed-out list, used only when the admin wrote nothing."""
+    lines: list = []
+    seen: set = set()
+    for key in _EXCLUDED_ORDER:
+        if len(lines) >= PLAN_CARD_MAX_EXCLUDED:
+            break
+        if not _limit_off(resolved, key):
+            continue
+        line = _EXCLUDED_LABEL.get(key) or FEATURE_FIELDS.get(key, {}).get("label", key)
+        norm = _bullet_key(line)
+        if norm in seen:
+            continue
+        seen.add(norm)
+        lines.append(line)
+    return lines
+
+
 def plan_card(limits: Any, features: Any = None, not_included: Any = None) -> Dict[str, Any]:
     """The one card shape both the public pricing page and Billing -> Plans draw.
 
-    Returns `included` (at most `PLAN_CARD_MAX_LINES`), `excluded` (at most
-    `PLAN_CARD_MAX_EXCLUDED`) and the copy warnings for the editor.
+    Returns `included` (at most `PLAN_CARD_MAX_LINES`), `excluded` (the admin's
+    own lines, in their own order) and the copy warnings for the editor.
+
+    What the admin types is what the card prints. Nothing is reordered, renamed
+    or swapped for a generic label, and nothing is withheld silently: a line the
+    limits cannot back is reported in `dropped` with the reason, so the editor
+    can show it instead of pretending it was published.
     """
     resolved = normalize_limits(limits or {})
     raw_features = [str(x).strip() for x in (features or []) if str(x).strip()]
     raw_excluded = [str(x).strip() for x in (not_included or []) if str(x).strip()]
+    dropped: List[Dict[str, str]] = []
 
-    # Admin wording wins when it names a capability this plan genuinely lacks,
-    # so a stored "No design / theme editor" replaces the generic label instead
-    # of printing next to a tick for the same thing.
-    stored_excluded: Dict[str, str] = {}
-    for line in raw_excluded:
-        for key in _bullet_limit_keys(line):
-            if _limit_off(resolved, key):
-                stored_excluded.setdefault(key, _strip_no(line))
-
-    excluded = []
-    seen_excluded: set = set()
-    for key in _EXCLUDED_ORDER:
-        if len(excluded) >= PLAN_CARD_MAX_EXCLUDED:
-            break
-        if not _limit_off(resolved, key):
-            continue
-        line = (
-            stored_excluded.get(key)
-            or _EXCLUDED_LABEL.get(key)
-            or FEATURE_FIELDS.get(key, {}).get("label", key)
-        )
-        norm = _bullet_key(line)
-        if norm in seen_excluded:
-            continue
-        seen_excluded.add(norm)
-        excluded.append(line)
-
+    # ── included: the admin's bullets, topped up from the limits ─────────────
     included: list = []
     seen: set = set()
     covered: set = set()
     for raw in raw_features:
         keys = _bullet_limit_keys(raw)
-        # A bullet the limits do not back is a lie the card must not print.
-        if any(_limit_off(resolved, key) for key in keys):
+        missing = sorted(key for key in keys if _limit_off(resolved, key))
+        if missing:
+            # A bullet the limits do not back is a lie the card must not print.
             covered |= keys
+            dropped.append({"line": raw, "reason": _missing_reason(missing)})
             continue
         norm = _bullet_key(raw)
         if not norm or norm in seen:
@@ -651,10 +663,44 @@ def plan_card(limits: Any, features: Any = None, not_included: Any = None) -> Di
             seen.add(norm)
             included.append(line)
 
+    # ── excluded: verbatim, in the typed order ──────────────────────────────
+    warnings = plan_copy_warnings(resolved, raw_features, raw_excluded)
+    ticked = {_bullet_key(line) for line in included}
+    # A line about a capability the card already ticks is the same contradiction
+    # the limits cause, so it is reported too (without rewriting its wording).
+    ticked_keys: set = set()
+    for line in included:
+        ticked_keys |= _bullet_limit_keys(line)
+    excluded: list = []
+    seen_excluded: set = set()
+    for raw in raw_excluded:
+        line = _strip_no(raw)
+        norm = _bullet_key(line)
+        if not norm or norm in seen_excluded:
+            continue
+        keys = _bullet_limit_keys(line)
+        if norm in ticked or (keys and keys <= ticked_keys):
+            dropped.append({"line": raw, "reason": "It is already ticked on the card."})
+            continue
+        if len(excluded) >= PLAN_CARD_MAX_LINES:
+            warnings.append(
+                f"Only {PLAN_CARD_MAX_LINES} crossed-out lines fit on a card; "
+                f"\u201c{raw}\u201d and the lines after it are not shown."
+            )
+            break
+        seen_excluded.add(norm)
+        excluded.append(line)
+
+    # Nothing typed (parent / Custom tiers) keeps the derived list, so the card
+    # is never blank on the exclusion side.
+    if not raw_excluded:
+        excluded = _auto_excluded(resolved)
+
     return {
         "included": included,
         "excluded": excluded,
-        "warnings": plan_copy_warnings(resolved, raw_features, raw_excluded),
+        "dropped": dropped,
+        "warnings": warnings,
     }
 
 

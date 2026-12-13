@@ -103,7 +103,8 @@ def test_plan_card_is_a_summary_not_a_spec_sheet():
         card = P.plan_card(plan["limits"], plan["features"], plan["not_included"])
         code = plan["code"]
         assert 4 <= len(card["included"]) <= P.PLAN_CARD_MAX_LINES, code
-        assert len(card["excluded"]) <= P.PLAN_CARD_MAX_EXCLUDED, code
+        assert len(card["excluded"]) <= P.PLAN_CARD_MAX_LINES, code
+        assert not card["dropped"], f"{code}: {card['dropped']}"
         norm = [line.lower() for line in card["included"]]
         assert len(set(norm)) == len(norm), f"{code}: duplicate bullet"
         assert not set(norm) & {line.lower() for line in card["excluded"]}, code

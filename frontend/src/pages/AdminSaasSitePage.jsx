@@ -74,6 +74,14 @@ function TextArea({ label, value, onChange, rows = 2 }) {
   );
 }
 
+const CYCLE_LABELS = {
+  monthly: 'Monthly',
+  quarterly: 'Quarterly',
+  half_yearly: 'Half-yearly',
+  yearly: 'Yearly',
+  one_time: 'One-time',
+};
+
 const planDraft = (plan) => ({
   name: plan.name || '',
   description: plan.description || '',
@@ -247,7 +255,7 @@ function PlanEditorRow({ plan, onChanged }) {
                   price: Number(draft.price || 0),
                   custom_price: draft.custom_price,
                   billing_cycle: draft.billing_cycle,
-                  billing_cycle_label: draft.billing_cycle,
+                  billing_cycle_label: CYCLE_LABELS[draft.billing_cycle] || 'Monthly',
                   is_featured: draft.is_featured,
                   is_active: draft.is_active,
                 },

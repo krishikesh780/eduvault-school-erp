@@ -22,6 +22,7 @@ export function previewPlan(draft, preview) {
     ...draft,
     included_lines: preview?.included_lines || [],
     excluded_lines: preview?.excluded_lines || [],
+    dropped_lines: preview?.dropped_lines || [],
     warnings: preview?.warnings || [],
     limits: preview?.limits || draft?.limits || {},
   };

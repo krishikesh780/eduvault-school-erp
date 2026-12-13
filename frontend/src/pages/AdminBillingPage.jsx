@@ -3037,7 +3037,7 @@ export default function AdminBillingPage() {
             <Field label="Features (one per line)" className="sm:col-span-2">
               <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[10px] text-slate-400">
-                  Highlights shown above the enforced checklist — the card adds the real limits itself.
+                  Shown in this order. The card tops the list up from the entitlements below.
                 </span>
                 <button
                   type="button"
@@ -3049,7 +3049,11 @@ export default function AdminBillingPage() {
               </div>
               <textarea rows={5} value={planEditor.features_text} onChange={(event) => setPlanEditor((prev) => ({ ...prev, features_text: event.target.value }))} className={inputClass} />
             </Field>
-            <Field label="Not included (one per line — shown struck through on the card)" className="sm:col-span-2">
+            <Field
+              label="Not included (one per line — shown struck through on the card)"
+              hint="Shown exactly as typed, in this order. Leave empty to derive the crossed-out list from the entitlements."
+              className="sm:col-span-2"
+            >
               <textarea rows={3} value={planEditor.not_included_text || ''} onChange={(event) => setPlanEditor((prev) => ({ ...prev, not_included_text: event.target.value }))} className={inputClass} />
             </Field>
             <div className="sm:col-span-2 rounded-xl border border-orange-100 bg-[#FFF9F5] p-3">
@@ -3229,7 +3233,8 @@ export default function AdminBillingPage() {
               </div>
               {(() => {
                 const warnings = planPreview?.warnings || [];
-                if (!warnings.length) return null;
+                const dropped = planPreview?.dropped_lines || [];
+                if (!warnings.length && !dropped.length) return null;
                 return (
                   <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
                     <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-amber-800">
@@ -3240,6 +3245,18 @@ export default function AdminBillingPage() {
                         <li key={note}>• {note}</li>
                       ))}
                     </ul>
+                    {dropped.length ? (
+                      <>
+                        <div className="mt-2 text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                          Not on the card
+                        </div>
+                        <ul className="mt-1 space-y-0.5 text-[10px] text-amber-800">
+                          {dropped.map((row) => (
+                            <li key={`${row.line}-${row.reason}`}>• {row.line} — {row.reason}</li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : null}
                   </div>
                 );
               })()}
