@@ -74,7 +74,7 @@ export default function DisEdgeThemeView({
 
   // Super Admin → Client Control → Edit Theme (content controls)
   const controls = getThemeControls(w);
-  const { editMode, ed, edImg, edLogo, t, ts, tn, et, icon } = useSiteInlineEdit(w);
+  const { editMode, ed, edImg, edLogo, t, ts, tn, et, icon, coll } = useSiteInlineEdit(w);
 
   const CAMPUS_LIFE_CARDS = [
     { title: et(controls, 'campus_card_1', 'Community Events'), image: imgs.classroom, slot: 'classroom' },
@@ -84,6 +84,13 @@ export default function DisEdgeThemeView({
 
   const nav = siteNav(controls, slug, qs, sitePrefixKey, siteBase);
   const isPlainGallery = plainGallery(controls);
+  // Programme cards are a repeatable group: add / remove / reorder from the
+  // editor writes the tenant's own `programs` column.
+  const programmesCol = coll({
+    group: 'programmes',
+    path: 'programs',
+    defaults: Array.isArray(w.programs) ? w.programs : [],
+  });
 
   const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
     student_name: p.caption || `School Photo ${i + 1}`,
@@ -451,14 +458,16 @@ export default function DisEdgeThemeView({
               <h1 className="font-serif text-2xl sm:text-3xl font-bold">{t(controls, 'academics_page_title', 'Academics')}</h1>
               {w.classes_offered && <p className="text-xs text-white/80 mt-1">{et(controls, 'academics_page_classes', w.classes_offered)}</p>}
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {(w.programs || []).map((p, idx) => (
-                <div key={idx} className="rounded-xl border border-neutral-200 p-6 bg-white space-y-2">
+            <div {...programmesCol.attrs} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {programmesCol.rows.map((p, idx) => (
+                <div key={idx} className="relative group rounded-xl border border-neutral-200 p-6 bg-white space-y-2">
+                  {programmesCol.tools(idx)}
                   <span className="text-xs font-extrabold text-[#ea8f37]">0{idx + 1}</span>
                   <h2 className="text-base font-bold text-[#0d2d52]">{ed(`programs.${idx}.title`, p.title)}</h2>
                   <p className="text-xs text-neutral-600 leading-relaxed">{ed(`programs.${idx}.description`, p.description, 'longtext')}</p>
                 </div>
               ))}
+              {programmesCol.addTile()}
             </div>
           </section>
         )}

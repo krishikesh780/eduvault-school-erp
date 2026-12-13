@@ -11,7 +11,7 @@ import { getThemeControls } from './themeControls';
 export const REMOVAL_CAP = 30;
 
 /** Kinds that delete a value (as opposed to hiding an element). */
-const VALUE_KINDS = ['photo', 'tile', 'list_item', 'block', 'page', 'nav'];
+const VALUE_KINDS = ['photo', 'tile', 'list_item', 'block', 'page', 'nav', 'row'];
 
 export function makeRemovalId() {
   return `rm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -91,6 +91,12 @@ function arrayPath(path) {
   if (raw === 'theme_controls.lists') return { scope: 'lists' };
   const lm = /^theme_controls\.lists\.([a-z0-9_]+)$/.exec(raw);
   if (lm) return { scope: 'list', key: lm[1] };
+  // Repeatable groups the site owns (stats, highlights, reviews).
+  const cm = /^theme_controls\.collections\.([a-z0-9_]+)$/.exec(raw);
+  if (cm) return { scope: 'collection', key: cm[1] };
+  // Tenant columns the collections engine can add / remove rows on.
+  if (raw === 'programs') return { scope: 'column', key: 'programs' };
+  if (raw === 'faqs') return { scope: 'column', key: 'faqs' };
   if (raw === 'photos') return { scope: 'photos' };
   const hm = /^theme_controls\.(hidden_tiles|hidden_gallery)$/.exec(raw);
   if (hm) return { scope: 'hidden', key: hm[1] };
@@ -103,11 +109,17 @@ function withArray(site, target, value) {
     next.photos = value;
     return next;
   }
+  if (target.scope === 'column') {
+    next[target.key] = value;
+    return next;
+  }
   const controls = { ...(next.theme_controls || {}) };
   if (target.scope === 'page_block') {
     controls.page_blocks = { ...(controls.page_blocks || {}), [target.key]: value };
   } else if (target.scope === 'list') {
     controls.lists = { ...(controls.lists || {}), [target.key]: value };
+  } else if (target.scope === 'collection') {
+    controls.collections = { ...(controls.collections || {}), [target.key]: value };
   } else if (target.scope === 'hidden') {
     controls[target.key] = value;
   } else {
@@ -191,6 +203,21 @@ export function restoreEntry(site, entry) {
     lists[target.key] = insertAt(lists[target.key], entry.index, entry.payload);
     controls.lists = lists;
     next.theme_controls = controls;
+    return next;
+  }
+
+  if (target.scope === 'collection') {
+    const controls = { ...(next.theme_controls || {}) };
+    const groups = { ...(controls.collections || {}) };
+    groups[target.key] = insertAt(groups[target.key], entry.index, entry.payload);
+    controls.collections = groups;
+    next.theme_controls = controls;
+    return next;
+  }
+
+  if (target.scope === 'column') {
+    const rows = insertAt(next[target.key], entry.index, entry.payload);
+    next[target.key] = rows;
     return next;
   }
 

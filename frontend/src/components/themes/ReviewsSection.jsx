@@ -37,14 +37,20 @@ export default function ReviewsSection({
   max = 6,
   controls = {},
 }) {
-  const { ed, et } = useSiteInlineEdit({ theme_controls: controls });
+  const { ed, et, coll } = useSiteInlineEdit({ theme_controls: controls });
   const list = useMemo(
     () => (Array.isArray(reviews) ? reviews.filter((r) => r && (r.message || r.quote)).map((r) => ({ ...r, message: r.message || r.quote })) : []),
     [reviews]
   );
+  // Theme templates own their sample reviews, so rows are add / remove / reorder
+  // ready. On a live site reviews are approved in the dashboard and the API is
+  // the only writer, so the section stays read-only there.
+  const reviewsCol = isSample
+    ? coll({ group: 'reviews', path: 'reviews', defaults: list })
+    : { rows: list, attrs: {}, tools: () => null, addTile: () => null, canAdd: false };
   const avg = summary?.average || (list.length ? (list.reduce((s, r) => s + (Number(r.rating) || 5), 0) / list.length).toFixed(1) : 0);
   const count = summary?.count ?? list.length;
-  const visible = list.slice(0, max);
+  const visible = isSample ? reviewsCol.rows.slice(0, max) : list.slice(0, max);
 
   return (
     <section id="reviews" className="px-5 sm:px-10 py-14">
@@ -67,10 +73,11 @@ export default function ReviewsSection({
           </div>
         </div>
 
-      {visible.length > 0 ? (
-          <div className="mt-6 grid md:grid-cols-3 gap-4">
+      {visible.length > 0 || reviewsCol.canAdd ? (
+        <div {...reviewsCol.attrs} className="mt-6 grid md:grid-cols-3 gap-4">
             {visible.map((r, i) => (
-              <article key={r.id || i} className="p-5 border flex flex-col" style={{ borderRadius: radius, borderColor: `${primary}1f`, background: '#fff' }}>
+              <article key={r.id || i} className="relative group p-5 border flex flex-col" style={{ borderRadius: radius, borderColor: `${primary}1f`, background: '#fff' }}>
+                {reviewsCol.tools(i)}
                 <Stars value={Number(r.rating) || 5} color={accent} />
                 <p className="mt-3 text-[12px] leading-relaxed opacity-75 flex-1">“{ed(`reviews.${i}.message`, r.message, 'longtext')}”</p>
                 <div className="mt-4 flex items-center gap-2">
@@ -88,10 +95,11 @@ export default function ReviewsSection({
                 </div>
               </article>
             ))}
+            {reviewsCol.addTile()}
           </div>
-        ) : (
+      ) : (
           <p className="mt-6 text-sm opacity-60">{et(controls, 'reviews_empty', 'No reviews yet.')}</p>
-        )}
+      )}
       </div>
     </section>
   );

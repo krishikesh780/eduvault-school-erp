@@ -2,7 +2,18 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import declarative_base
 
 Base = declarative_base()
@@ -48,6 +59,17 @@ class School(Base):
 
 class SchoolWebsite(Base):
     __tablename__ = "school_websites"
+    __table_args__ = (
+        # One host, one tenant. Partial so the (many) clients without a custom
+        # domain are not all colliding on the empty string.
+        Index(
+            "uq_school_websites_custom_domain",
+            "custom_domain",
+            unique=True,
+            postgresql_where=text("custom_domain <> ''"),
+            sqlite_where=text("custom_domain <> ''"),
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), unique=True, nullable=False)

@@ -127,7 +127,7 @@ export default function GoenkaThemeView({
   const controls = getThemeControls(w);
   const nav = siteNav(controls, slug, qs, sitePrefixKey, siteBase);
   const base = siteBase || (slug ? `/school/${slug}` : '');
-  const { editMode, ed, edImg, edLogo, t, ts, tn, et, icon } = useSiteInlineEdit(w);
+  const { editMode, ed, edImg, edLogo, t, ts, tn, et, icon, coll } = useSiteInlineEdit(w);
   const isPlainGallery = plainGallery(controls);
 
   const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
@@ -206,9 +206,18 @@ export default function GoenkaThemeView({
     },
   ];
 
+  // FAQs are a repeatable group (add / remove / reorder). The two-column layout
+  // is preserved by splitting the rows by parity, so a new question appends into
+  // the shorter visual column without any per-column state.
+  const faqsCol = coll({
+    group: 'faqs',
+    path: 'theme_controls.collections.faqs',
+    defaults: [...faqsLeft, ...faqsRight].map((f) => ({ question: f.q, answer: f.a })),
+  });
+  const faqRows = faqsCol.rows;
+
   const initials = (name) =>
-    (name || 'S')
-      .split(/\s+/)
+    (name || 'S')      .split(/\s+/)
       .filter(Boolean)
       .slice(0, 2)
       .map((p) => p[0].toUpperCase())
@@ -725,18 +734,20 @@ export default function GoenkaThemeView({
             <section className="max-w-6xl mx-auto px-5 py-14 space-y-6">
               <h2 className="text-2xl font-extrabold text-neutral-900">{et(controls, 'faq_title', 'Frequently asked questions (FAQ)')}</h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-                {[
-                  { items: faqsLeft, open: openFaqLeft, setOpen: setOpenFaqLeft },
-                  { items: faqsRight, open: openFaqRight, setOpen: setOpenFaqRight },
-                ].map((col, colIdx) => (
+                {[0, 1].map((colIdx) => (
                   <div key={colIdx} className="border border-neutral-200 divide-y divide-neutral-200 bg-white">
-                    {col.items.map((item, idx) => {
-                      const isOpen = col.open === idx;
+                    {faqRows
+                      .map((row, gi) => ({ row, gi }))
+                      .filter(({ gi }) => gi % 2 === colIdx)
+                      .map(({ row, gi }) => {
+                      const isOpen = (colIdx === 0 ? openFaqLeft : openFaqRight) === gi;
+                      const setOpen = colIdx === 0 ? setOpenFaqLeft : setOpenFaqRight;
                       return (
-                        <div key={idx}>
+                        <div key={gi} className="relative group">
+                          {faqsCol.tools(gi)}
                           <button
                             type="button"
-                            onClick={() => col.setOpen(isOpen ? -1 : idx)}
+                            onClick={() => setOpen(isOpen ? -1 : gi)}
                             className="w-full px-4 py-3.5 bg-neutral-50/70 flex items-start gap-2.5 text-left"
                           >
                             {isOpen ? (
@@ -745,12 +756,12 @@ export default function GoenkaThemeView({
                               <ChevronDown className="w-4 h-4 text-neutral-600 shrink-0 mt-0.5" />
                             )}
                             <span className={`text-xs font-semibold ${isOpen ? 'text-[#b91c1c]' : 'text-neutral-800'}`}>
-                              {et(controls, `faq_${colIdx}_q_${idx + 1}`, item.q)}
+                              {ed(`theme_controls.collections.faqs.${gi}.question`, row.question)}
                             </span>
                           </button>
                           {isOpen && (
                             <p className="px-5 py-4 text-xs text-neutral-600 leading-relaxed bg-white">
-                              {et(controls, `faq_${colIdx}_a_${idx + 1}`, item.a, 'longtext')}
+                              {ed(`theme_controls.collections.faqs.${gi}.answer`, row.answer, 'longtext')}
                             </p>
                           )}
                         </div>
@@ -758,6 +769,7 @@ export default function GoenkaThemeView({
                     })}
                   </div>
                 ))}
+                {faqsCol.addTile('md:col-span-2')}
               </div>
             </section>
             )}

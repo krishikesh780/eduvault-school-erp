@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
   ExternalLink,
   Eye,
   EyeOff,
@@ -25,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { useNavigate } from 'react-router-dom';
 import { apiFetch, resolveMediaUrl } from '../api/client';
 import { useCatalog } from '../lib/catalog';
 import { scanCoverage, computeScore, validateThemeSections } from '../lib/themeSchema';
@@ -552,6 +554,7 @@ function ThemeSwatches({ swatch, accent }) {
 }
 
 export default function AdminWebsiteThemesPage() {
+  const navigate = useNavigate();
   const [themes, setThemes] = useState([]);
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -1030,6 +1033,44 @@ export default function AdminWebsiteThemesPage() {
       setStructureError(check.ok ? '' : `Not in schema: ${check.unknown.join(', ')}`);
     } catch (err) {
       setStructureError(err.message || 'Invalid JSON');
+    }
+  }
+
+  // The SaaS landing page lives in the theme registry only so its copy can be
+  // edited in one place; copying it would create a second unsynced owner.
+  const PLATFORM_THEME_KEY = 'smartweb-platform';
+  const isPlatformTheme = (theme) => String(theme?.key || '') === PLATFORM_THEME_KEY;
+
+  // The builder IS the theme preview in edit mode: full-screen, same tab, the
+  // exact chrome a client gets in Edit Theme (page switcher, undo/redo, save).
+  function openBuilder(theme) {
+    if (!theme?.key) return;
+    navigate(`/theme-preview/${encodeURIComponent(theme.key)}?edit=1`);
+  }
+
+  // Clone design + copy into a new Draft, then land straight in its builder so
+  // the duplicate can be renamed/redesigned in one flow.
+  async function duplicate(theme) {
+    if (!theme?.id) return;
+    if (isPlatformTheme(theme)) {
+      toast.error('The platform landing-page theme cannot be duplicated.');
+      return;
+    }
+    setBusy(`duplicate-${theme.id}`);
+    try {
+      const res = await apiFetch(`/website/admin/themes/${theme.id}/duplicate`, { method: 'POST' });
+      const created = res?.theme || null;
+      toast.success(res?.message || `“${theme.label}” duplicated as a draft.`);
+      if (created?.key) {
+        await load();
+        navigate(`/theme-preview/${encodeURIComponent(created.key)}?edit=1`);
+      } else {
+        await load();
+      }
+    } catch (err) {
+      toast.error(err.message || 'Could not duplicate the theme');
+    } finally {
+      setBusy('');
     }
   }
 
@@ -1661,15 +1702,26 @@ export default function AdminWebsiteThemesPage() {
                   title={`${theme.label} live preview`}
                   height={640}
                 />
+                {/* The thumbnail opens the builder — same gesture a client uses. */}
+                <button
+                  type="button"
+                  onClick={() => openBuilder(theme)}
+                  title={`Open the visual editor for “${theme.label}”`}
+                  className="absolute inset-0 z-10 flex items-end justify-center bg-slate-900/0 pb-3 opacity-0 transition hover:bg-slate-900/45 hover:opacity-100 focus:opacity-100"
+                >
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EE6330] px-3 py-1.5 text-[11px] font-bold text-white shadow-lg">
+                    <Pencil className="w-3 h-3" /> Edit this theme
+                  </span>
+                </button>
                 <span
-                  className={`absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  className={`absolute top-2 right-2 z-20 px-2 py-0.5 rounded-full text-[10px] font-bold ${
                     theme.is_active ? 'bg-emerald-500 text-white' : 'bg-gray-700 text-white'
                   }`}
                 >
                   {theme.is_active ? 'Live' : 'Off'}
                 </span>
                 <span
-                  className={`absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-black shadow-sm ${
+                  className={`absolute top-2 left-2 z-20 px-2 py-0.5 rounded-full text-[10px] font-black shadow-sm ${
                     theme.schema_status === 'verified' ? 'bg-emerald-500 text-white' : 'bg-amber-500 text-white'
                   }`}
                   title={
@@ -1723,15 +1775,43 @@ export default function AdminWebsiteThemesPage() {
                     href={previewHref(theme.key)}
                     target="_blank"
                     rel="noreferrer"
-                    className="flex-1 min-w-[104px] inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#EE6330] text-[11px] font-bold text-white hover:bg-[#d9561f]"
+                    title="Open the live theme in a new tab (read-only)"
+                    className="min-w-[76px] inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border border-orange-200 bg-orange-50 text-[11px] font-bold text-[#c2461c] hover:bg-orange-100"
                   >
                     <ExternalLink className="w-3 h-3" /> View
                   </a>
                 )}
                 <button
                   type="button"
+                  onClick={() => openBuilder(theme)}
+                  title="Open the visual editor (pages, menu, texts, images)"
+                  className="flex-1 min-w-[92px] inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-[#EE6330] text-[11px] font-bold text-white hover:bg-[#d9561f]"
+                >
+                  <Pencil className="w-3 h-3" /> Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => duplicate(theme)}
+                  disabled={
+                    busy === `duplicate-${theme.id}` || busy === 'order' || isPlatformTheme(theme)
+                  }
+                  title={
+                    isPlatformTheme(theme)
+                      ? 'The platform landing-page theme cannot be duplicated'
+                      : 'Duplicate this theme into a new draft'
+                  }
+                  className="px-2 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {busy === `duplicate-${theme.id}` ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => openEdit(theme)}
-                  title="Theme settings"
+                  title="Theme settings (name, colours, design, AI copy)"
                   className="px-2 py-1.5 rounded-lg border border-gray-200 text-[11px] font-semibold text-gray-700 hover:bg-gray-50"
                 >
                   <Pencil className="w-3 h-3" />

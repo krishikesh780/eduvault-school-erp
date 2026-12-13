@@ -272,7 +272,11 @@ export default function ClientDomainPanel({ schoolId, category, website, onWebsi
       setPreview(null);
       setPoll(0);
       if (res.ok && res.mode === 'registrar') {
-        toast.success(`Connected — ${res.applied?.length || 0} record(s) written at the registrar`);
+        const replaced = res.removed?.length || 0;
+        toast.success(
+          `Connected — ${res.applied?.length || 0} record(s) written at the registrar` +
+            (replaced ? `, ${replaced} conflicting record(s) replaced` : ''),
+        );
       } else if (res.mode === 'delegation' && res.ok) {
         toast.success('Records staged — paste the two nameservers below at the registrar');
       } else if (res.connection?.state === 'connected') {

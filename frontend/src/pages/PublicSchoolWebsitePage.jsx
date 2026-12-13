@@ -242,6 +242,46 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
     };
   }, [data?.website?.brand_name, data?.website?.tagline]);
 
+  // Canonical URL. A client's own domain is their real home, so `www.` and the
+  // apex must not be treated as two sites: both point at the apex. On the
+  // platform host the canonical is the hosted page itself.
+  useEffect(() => {
+    const w = data?.website;
+    if (!w?.brand_name) return undefined;
+
+    const host = window.location.hostname.toLowerCase();
+    const isPlatformHost =
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === 'selectionaim.com' ||
+      /\.(selectionaim\.com|run\.app|web\.app|firebaseapp\.com|vercel\.app|netlify\.app)$/.test(host);
+    const canonical = isPlatformHost
+      ? `${window.location.origin}${window.location.pathname}`
+      : `https://${host.replace(/^www\./, '')}${window.location.pathname}`;
+
+    const upsert = (tag, attrs, valueKey, value) => {
+      const selector = attrs.rel ? `link[rel="${attrs.rel}"]` : `meta[property="${attrs.property}"]`;
+      const existing = document.head.querySelector(selector);
+      if (existing) {
+        const previousValue = existing.getAttribute(valueKey) || '';
+        existing.setAttribute(valueKey, value);
+        return () => existing.setAttribute(valueKey, previousValue);
+      }
+      const el = document.createElement(tag);
+      Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+      el.setAttribute(valueKey, value);
+      document.head.appendChild(el);
+      return () => el.remove();
+    };
+
+    const restores = [
+      upsert('link', { rel: 'canonical' }, 'href', canonical),
+      upsert('meta', { property: 'og:url' }, 'content', canonical),
+      upsert('meta', { property: 'og:title' }, 'content', w.brand_name),
+    ];
+    return () => restores.forEach((restore) => restore());
+  }, [data?.website?.brand_name, slug]);
+
   useEffect(() => {
     let alive = true;
     const params = new URLSearchParams();
