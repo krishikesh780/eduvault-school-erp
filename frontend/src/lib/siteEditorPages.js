@@ -75,7 +75,17 @@ export function editorPages({ navLinks = [], controls = null } = {}) {
   });
 
   // A custom page hidden from the menu still needs an editor entry, otherwise a
-  // client cannot fix it without re-publishing the link.
+  // client cannot fix it without re-publishing the link. Its URL is rebuilt from
+  // the site's own root + the live query string (`?edit=1&preview_token=…`), so
+  // opening it keeps the visual editor alive instead of dropping into read-only.
+  const routeRow = rows.find((r) => r.mode === 'route' && r.to);
+  let pageRoot = '';
+  let pageQuery = '';
+  if (routeRow) {
+    const [pathPart, query = ''] = String(routeRow.to).split('?');
+    pageRoot = pathPart.split('#')[0].replace(/\/+$/, '');
+    pageQuery = query ? `?${query}` : '';
+  }
   getSitePages(controls).forEach((page, index) => {
     if (seen.has(String(page.id).toLowerCase())) return;
     if (rows.some((r) => r.section === page.slug)) return;
@@ -85,7 +95,7 @@ export function editorPages({ navLinks = [], controls = null } = {}) {
       kind: 'custom',
       mode: 'route',
       section: page.slug,
-      to: '',
+      to: pageRoot ? `${pageRoot}/${page.slug}${pageQuery}` : '',
       hidden: !page.visible,
       order: 1000 + index,
     });

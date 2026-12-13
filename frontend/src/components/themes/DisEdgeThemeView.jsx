@@ -7,6 +7,7 @@ import NavLoginButton from './NavLoginButton';
 import { admissionSession } from '../../lib/session';
 import { onMediaError } from '../../lib/mediaFallback';
 import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
+import { readableOn, withAlpha } from '../../lib/colorSafe';
 import { siteNav } from '../../lib/siteNav';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -39,6 +40,12 @@ const CLASSES = [
   'Class VI', 'Class VII', 'Class VIII', 'Class IX', 'Class X', 'Class XI (Science)',
   'Class XI (Commerce)', 'Class XI (Humanities)', 'Class XII',
 ];
+
+const AMBER_BG = '#ea9c46';
+// The warm amber band is light: white copy on it disappears, so pick the ink
+// that actually reads and keep the designed amber surface untouched.
+const AMBER_INK = readableOn(AMBER_BG);
+const AMBER_SOFT = withAlpha(AMBER_INK, 0.85);
 
 export default function DisEdgeThemeView({
   slug,
@@ -287,10 +294,10 @@ export default function DisEdgeThemeView({
 
             {/* WARM AMBER "CAMPUS LIFE" EDITORIAL SECTION (Screenshot 1) */}
             {sectionOn(controls, 'campus_life') && (
-            <section className="bg-[#ea9c46] text-white py-16 sm:py-20 px-4 sm:px-6 mt-4">
+            <section className="bg-[#ea9c46] py-16 sm:py-20 px-4 sm:px-6 mt-4" style={{ color: AMBER_INK }}>
               <div className="max-w-6xl mx-auto space-y-10">
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-10">
-                  <p className="text-xs sm:text-sm text-white/95 max-w-xs leading-relaxed text-center sm:text-left">
+                  <p className="text-xs sm:text-sm max-w-xs leading-relaxed text-center sm:text-left" style={{ color: AMBER_SOFT }}>
                     {et(controls, 'campus_life_intro', 'Building a vibrant community of creative and accomplished learners ready for the world.')}
                   </p>
                   <h2 className="font-serif text-4xl sm:text-6xl font-normal leading-[0.95] tracking-tight text-center sm:text-left">
@@ -315,7 +322,7 @@ export default function DisEdgeThemeView({
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
                       </div>
-                      <span className="inline-flex items-center gap-1.5 font-serif text-base sm:text-lg text-white group-hover:underline underline-offset-4">
+                      <span className="inline-flex items-center gap-1.5 font-serif text-base sm:text-lg group-hover:underline underline-offset-4" style={{ color: AMBER_INK }}>
                         {et(controls, `campus_card_${ci + 1}`, card.title)}
                         <ArrowUpRight className="w-4 h-4" />
                       </span>
@@ -459,7 +466,7 @@ export default function DisEdgeThemeView({
               {w.classes_offered && <p className="text-xs text-white/80 mt-1">{et(controls, 'academics_page_classes', w.classes_offered)}</p>}
             </div>
             <div {...programmesCol.attrs} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {programmesCol.rows.map((p, idx) => (
+              {programmesCol.rows.map((p, idx) => ({ p, idx })).filter(({ idx }) => !programmesCol.isRowHidden(idx)).map(({ p, idx }) => (
                 <div key={idx} className="relative group rounded-xl border border-neutral-200 p-6 bg-white space-y-2">
                   {programmesCol.tools(idx)}
                   <span className="text-xs font-extrabold text-[#ea8f37]">0{idx + 1}</span>
@@ -475,7 +482,7 @@ export default function DisEdgeThemeView({
         {/* -------- SUBPAGE: GALLERY / CAMPUS LIFE -------- */}
         {activePage === 'gallery' && (
           <section className="max-w-6xl mx-auto px-5 py-12 space-y-6">
-            <div className="rounded-2xl bg-[#ea9c46] text-white p-7">
+            <div className="rounded-2xl bg-[#ea9c46] p-7" style={{ color: AMBER_INK }}>
               <h1 className="font-serif text-2xl sm:text-3xl font-bold">
                 {ts(controls, 'site_gallery_title', 'Campus Life & Student Achievers')}
               </h1>
@@ -553,8 +560,8 @@ export default function DisEdgeThemeView({
               <div className="p-4 rounded-xl border border-neutral-200"><span className="text-neutral-500 block">{t(controls, 'school_code_label', 'School Code')}</span><strong className="mt-1 block">{et(controls, 'school_code_value', w.school_code || 'Verified')}</strong></div>
             </div>
             {w.principal_message && (
-              <div className="rounded-2xl p-7 bg-[#ea9c46] text-white space-y-2">
-                <p className="text-xs font-bold uppercase tracking-wider text-white/80">{t(controls, 'principal_message_title', "Principal's Message")}</p>
+              <div className="rounded-2xl p-7 bg-[#ea9c46] space-y-2" style={{ color: AMBER_INK }}>
+                <p className="text-xs font-bold uppercase tracking-wider" style={{ color: AMBER_SOFT }}>{t(controls, 'principal_message_title', "Principal's Message")}</p>
                 <p className="text-base italic leading-relaxed">"{ed('principal_message', w.principal_message, 'longtext')}"</p>
                 {w.principal_name && <p className="text-xs font-bold pt-1">— {ed('leader_name', w.principal_name)}</p>}
               </div>

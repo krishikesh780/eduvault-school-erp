@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Download,
+  ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Clock, Download,
   Facebook, Globe, GripVertical, ImagePlus, Instagram, Link2, Linkedin, MapPin, MessageCircle,
   Plus, Quote, Send, Star, Trash2, Twitter, Youtube,
 } from 'lucide-react';
@@ -12,6 +12,7 @@ import { getThemeControls } from '../../lib/themeControls';
 import { nextIconName } from '../../lib/siteIcons';
 import SiteIconPicker, { IconGlyph } from './SiteIconPicker';
 import { SECTION_COLOR_TOKENS, SECTION_FONT_TOKENS, sectionStyle } from '../../lib/siteFonts';
+import { bandColor, ensureText, readableOn } from '../../lib/colorSafe';
 
 // Client-added sections ("Add section" in the visual editor). Rendered by every
 // theme just above the footer, so one block library works for all categories.
@@ -23,11 +24,25 @@ const sub = 'mt-3 text-sm sm:text-[15px] leading-relaxed opacity-80 max-w-2xl';
 function BlockShell({ block, index, total, children, pal, tight = false, onMove, onMoveTo, onRemove }) {
   const { editMode } = useSiteInlineEdit();
   const [over, setOver] = React.useState(false);
+  // The paper this block actually paints. A client-chosen fill decides whether
+  // the copy must be dark or light; a "dark" tone on a pale fill stays readable.
+  const fill = /^#[0-9a-f]{6}$/i.test(block.bg || '') ? block.bg : '';
+  const toneBg = block.tone === 'dark' ? bandColor(pal?.s700 || '#0b1220') : '';
+  const paper = fill || toneBg || '#ffffff';
+  const blockInk = /^#[0-9a-f]{6}$/i.test(block.ink || '')
+    ? ensureText(block.ink, paper, 3)
+    : '';
+  // This shell only reorders sections (its own payload is `block:<index>`).
+  // Adding a palette element is handled by one page-level pipeline, so a drop
+  // anywhere on the page lands at the release point instead of below a section.
   return (
     <section
       data-edit-block={index}
       onDragOver={(e) => {
         if (!editMode) return;
+        // `effectAllowed` is the only readable hint during dragover; a palette
+        // tile is a copy, so leave those drags to the page-level pipeline.
+        if (String(e.dataTransfer?.effectAllowed || '') === 'copy') return;
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
         setOver(true);
@@ -35,10 +50,12 @@ function BlockShell({ block, index, total, children, pal, tight = false, onMove,
       onDragLeave={() => setOver(false)}
       onDrop={(e) => {
         if (!editMode) return;
-        e.preventDefault();
-        setOver(false);
+        // Palette elements are inserted by the page-level drag pipeline; this
+        // shell only reorders (so nothing lands twice).
         const raw = String(e.dataTransfer.getData('text/plain') || '');
         if (!raw.startsWith('block:')) return;
+        e.preventDefault();
+        setOver(false);
         const from = Number(raw.slice(6));
         if (Number.isInteger(from) && from !== index) onMoveTo?.(from, index);
       }}
@@ -48,8 +65,9 @@ function BlockShell({ block, index, total, children, pal, tight = false, onMove,
         over ? 'ring-2 ring-orange-400 ring-inset' : ''
       }`}
       style={{
-        backgroundColor: block.tone === 'dark' ? pal?.s700 : undefined,
-        ...(sectionStyle(block, pal) || {}),
+        backgroundColor: toneBg || fill || undefined,
+        ...(sectionStyle(block, pal, '', paper) || {}),
+        ...(blockInk ? { color: blockInk } : {}),
       }}
     >
       {editMode && (
@@ -137,13 +155,56 @@ function CarouselTrack({ children, ink, center = false }) {
   );
 }
 
+/** Smart photo frame: one fixed ratio for every upload, so any size (phone
+    snap, wide banner, small logo) lands at the size the layout expects instead
+    of stretching the page. Big photos crop-fill like a hero; sources smaller
+    than their frame switch to contain so a logo stays crisp and complete.
+    `ratio=""` fills the parent (PhotoTile already owns its aspect ratio). */
+export function AutoPhoto({
+  src,
+  alt = '',
+  ratio = 'aspect-[16/9]',
+  maxH = '',
+  position = 'relative',
+  className = '',
+  imgClassName = '',
+  editAttrs = null,
+  children,
+}) {
+  const [fit, setFit] = React.useState('cover');
+  if (!src) return null;
+  return (
+    <div className={`${position} overflow-hidden bg-slate-100 ${ratio} ${maxH} ${className}`}>
+      <img
+        src={resolveMediaUrl(src)}
+        alt={alt}
+        {...(editAttrs || {})}
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onLoad={(e) => {
+          const el = e.currentTarget;
+          const frame = el.parentElement?.clientWidth || el.clientWidth || 0;
+          // Low-res art (a crest, a scanned slip) has no pixels to spare: show
+          // all of it. Real photos fill the frame.
+          setFit(el.naturalWidth && frame && el.naturalWidth < frame * 1.2 ? 'contain' : 'cover');
+        }}
+        className={`h-full w-full ${
+          fit === 'cover' ? 'object-cover' : 'object-contain p-2'
+        } ${imgClassName}`}
+      />
+      {children}
+    </div>
+  );
+}
+
 /** Photo slot: click to upload, hover to change, ✕ to remove (edit mode only). */
 function PhotoTile({ value, onFile, onRemove, className = '', label = 'Upload a photo', children }) {
   const inputRef = React.useRef(null);
   return (
     <div className={`group/photo relative overflow-hidden ${className}`}>
       {value ? (
-        <img src={resolveMediaUrl(value)} alt="" className="h-full w-full object-cover" />
+        <AutoPhoto src={value} ratio="" position="absolute inset-0" />
       ) : (
         <button
           type="button"
@@ -193,10 +254,6 @@ export function InsertSlot({ before = '', label = '' }) {
   const { editMode } = useSiteInlineEdit();
   const [over, setOver] = React.useState(false);
   if (!editMode) return null;
-  const kindFrom = (e) => {
-    const raw = String(e.dataTransfer.getData('text/plain') || '');
-    return raw.startsWith('element:') ? raw.slice(8) : '';
-  };
   return (
     <div
       data-insert-slot={before}
@@ -210,16 +267,13 @@ export function InsertSlot({ before = '', label = '' }) {
         onDragOver={(e) => {
           if (!String(e.dataTransfer.types || '').includes('text/plain')) return;
           e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
           setOver(true);
         }}
         onDragLeave={() => setOver(false)}
-        onDrop={(e) => {
-          const kind = kindFrom(e);
-          if (!kind) return;
-          e.preventDefault();
-          setOver(false);
-          emitEditorEvent('add-block', { before, kind });
-        }}
+        // No insert here: the page-level pipeline resolves the release point
+        // first, so a drop on this slot adds the section exactly once.
+        onDrop={() => setOver(false)}
       >
         <span className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-orange-300/60" />
         <button
@@ -235,8 +289,56 @@ export function InsertSlot({ before = '', label = '' }) {
   );
 }
 
-/** Parallel row arrays (`items`, `item_texts`, `item_values`, `images`). */
-const rowArr = (block, field) => (Array.isArray(block?.[field]) ? block[field] : []);
+/**
+ * Trailing "add a section" strip. It is both a button (opens the picker) and a
+ * real drop target, so a palette element can be dropped at the end of the page
+ * without hunting for a section row to hover.
+ */
+function BlockDropStrip({ before = '' }) {
+  const { editMode } = useSiteInlineEdit();
+  const [over, setOver] = React.useState(false);
+  if (!editMode) return null;
+  return (
+    <div className="max-w-7xl mx-auto px-5 sm:px-8 pb-6">
+      <button
+        type="button"
+        onDragOver={(e) => {
+          if (!String(e.dataTransfer?.types || '').includes('text/plain')) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        // Click still opens the picker / adds at the end; a drop is inserted by
+        // the page-level pipeline so it can never be added twice.
+        onDrop={() => setOver(false)}
+        onClick={() => emitEditorEvent('add-block', { before })}
+        className={`w-full rounded-2xl border-2 border-dashed py-5 text-[12px] font-bold transition ${
+          over
+            ? 'border-[#EE6330] bg-orange-50 text-[#c2461c]'
+            : 'border-orange-300 text-orange-600 hover:bg-orange-50'
+        }`}
+      >
+        <Plus className="inline w-4 h-4" />{' '}
+        {over ? 'Drop to add it here' : 'Add a section here (text, image + text, bullets, cards, table, CTA…)'}
+      </button>
+    </div>
+  );
+}
+
+/** A typed list-item URL → a real href. A bare domain (`irs.gov`) gets https://
+    so a non-technical client never has to know about protocols. Anything that
+    is not a link (empty, `#`, plain words) returns '' and renders as text. */
+function linkHref(raw) {
+  const v = String(raw || '').trim();
+  if (!v || v === '#') return '';
+  if (/^(https?:|mailto:|tel:|sms:|\/|\.{1,2}\/)/i.test(v)) return v;
+  if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(?:[/?#].*)?$/i.test(v)) return `https://${v}`;
+  return '';
+}
+const isExternalHref = (href) => /^(https?|mailto|tel|sms):/i.test(String(href || ''));
+
+/** Parallel row arrays (`items`, `item_texts`, `item_values`, `images`). */const rowArr = (block, field) => (Array.isArray(block?.[field]) ? block[field] : []);
 
 /** Per-row trash button — same look in every widget. */
 function RowTrash({ onRemove, className = '' }) {
@@ -428,6 +530,8 @@ function LeadFormBlock({ block, blockKey, ed, editMode, ink, slug, newsletter = 
   const field =
     'w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-[13px] text-slate-800 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none';
   const labels = rowArr(block, 'items');
+  // Button copy must read on the button itself, whatever brand colour it uses.
+  const buttonFg = ensureText(buttonText, ink, 3.5);
 
   return (
     <form onSubmit={submit} className="mt-6 space-y-2.5">
@@ -444,7 +548,7 @@ function LeadFormBlock({ block, blockKey, ed, editMode, ink, slug, newsletter = 
           <button
             type="submit"
             className="shrink-0 rounded-lg px-5 py-2.5 text-[13px] font-bold"
-            style={{ backgroundColor: ink, color: buttonText }}
+            style={{ backgroundColor: ink, color: buttonFg }}
           >
             {ed(`${blockKey}.cta_label`, block.cta_label || 'Subscribe')}
           </button>
@@ -480,8 +584,8 @@ function LeadFormBlock({ block, blockKey, ed, editMode, ink, slug, newsletter = 
           <button
             type="submit"
             disabled={status === 'sending'}
-            className="inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-[13px] font-bold text-white disabled:opacity-60"
-            style={{ backgroundColor: ink }}
+            className="inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-[13px] font-bold disabled:opacity-60"
+            style={{ backgroundColor: ink, color: buttonFg }}
           >
             {status === 'sending' ? 'Sending…' : ed(`${blockKey}.cta_label`, block.cta_label || 'Send enquiry')}
             <Send className="h-3.5 w-3.5" />
@@ -529,6 +633,9 @@ function socialFromUrl(url) {
 export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '', rows = null, path = 'theme_controls.blocks' }) {  const controls = getThemeControls(w);
   const all = Array.isArray(rows) ? rows : Array.isArray(controls.blocks) ? controls.blocks : [];
   const { ed, editMode } = useSiteInlineEdit(w);
+  // Row editors are uncontrolled (no re-render per keystroke), so a structural
+  // change — move up/down, delete — bumps this to remount them with fresh values.
+  const [rowEpoch, setRowEpoch] = React.useState(0);
   // Each section remembers the theme section it should sit above (`before`), so
   // a client can insert a block between Hero and Programmes — not just at the end.
   const entries = all
@@ -536,8 +643,14 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
     .filter(({ block }) => String(block?.before || '') === String(anchor));
   if (!entries.length && (anchor || !editMode)) return null;
 
-  const ink = pal?.s600 || '#1e3a8a';
-  const deep = pal?.s700 || ink;
+  // Brand colour used for text/icons: darkened only when the brand is too pale
+  // to read on the white cards. `band` is the same brand when it must carry
+  // white copy instead.
+  const ink = ensureText(pal?.s600 || '#1e3a8a', '#ffffff', 3.2);
+  const band = bandColor(pal?.s600 || '#1e3a8a');
+  const onBand = readableOn(band);
+  // Cards/bars that carry white copy are darkened just enough to stay readable.
+  const deep = bandColor(pal?.s700 || pal?.s600 || '#0f172a');
   const dark = 'bg-white';
 
   const addItem = (index, items) =>
@@ -600,6 +713,26 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
       if (Array.isArray(block[field])) patch[field] = drop(field);
     });
     saveBlock(index, patch);
+    setRowEpoch((n) => n + 1);
+  };
+
+  /** Move a paired row up/down, keeping every parallel array on the same row. */
+  const moveRowAt = (block, index, i, delta) => {
+    const items = rowArr(block, 'items');
+    const to = i + delta;
+    if (to < 0 || to >= items.length) return;
+    const swap = (arr) => {
+      const out = [...arr];
+      while (out.length < items.length) out.push('');
+      [out[i], out[to]] = [out[to], out[i]];
+      return out;
+    };
+    const patch = { items: swap(items) };
+    ['item_texts', 'item_values', 'images', 'item_icons'].forEach((field) => {
+      if (Array.isArray(block[field])) patch[field] = swap(block[field]);
+    });
+    saveBlock(index, patch);
+    setRowEpoch((n) => n + 1);
   };
 
   /** Edit one cell of a paired array without touching the others. */
@@ -701,7 +834,7 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
         if (block.kind === 'banner') {
           return (
             <BlockShell key={block.id || index} {...blockProps(index)} tight>
-              <div className="px-4 py-3 text-center text-[12px] font-semibold text-white" style={{ backgroundColor: ink }}>
+              <div className="px-4 py-3 text-center text-[12px] font-semibold" style={{ backgroundColor: band, color: onBand }}>
                 {body}
               </div>
             </BlockShell>
@@ -1207,8 +1340,8 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
               <div className={`max-w-7xl mx-auto px-5 sm:px-8 py-8 ${center ? 'text-center' : ''}`}>
                 <a
                   href={block.cta_href || '#contact'}
-                  className="inline-flex items-center gap-2 rounded-lg px-6 py-3 text-sm font-bold text-white shadow-sm"
-                  style={{ backgroundColor: ink }}
+                  className="inline-flex items-center gap-2 rounded-lg px-6 py-3 text-sm font-bold shadow-sm"
+                  style={{ backgroundColor: band, color: onBand }}
                 >
                   {ed(`${key}.cta_label`, block.cta_label || 'Get started')} <ArrowRight className="w-4 h-4" />
                 </a>
@@ -1238,7 +1371,7 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
                 <PhotoTile
                   value={block.image}
                   label="Upload a photo"
-                  className="aspect-[16/9] w-full rounded-2xl border border-slate-200 bg-slate-100"
+                  className="aspect-[16/9] w-full max-h-[420px] rounded-2xl border border-slate-200 bg-slate-100"
                   onFile={(file) => {
                     if (file) postToParent({ action: 'image-file', key: `${path}.${index}.image`, file });
                   }}
@@ -1350,7 +1483,7 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
               <ol className="mt-7 grid gap-4 sm:grid-cols-3">
                 {items.map((item, i) => (
                   <li key={i} className="relative rounded-2xl border border-slate-200 bg-white p-5">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full text-[12px] font-black text-white" style={{ backgroundColor: ink }}>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full text-[12px] font-black" style={{ backgroundColor: band, color: onBand }}>
                       {i + 1}
                     </span>
                     <h3 className="mt-3 text-[14px] font-bold text-slate-900">{ed(`${key}.items.${i}`, item || 'Step')}</h3>
@@ -1393,8 +1526,8 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
                       </ul>
                       <a
                         href={block.cta_href || '#contact'}
-                        className="mt-4 rounded-lg px-4 py-2 text-center text-[12px] font-bold text-white"
-                        style={{ backgroundColor: ink }}
+                        className="mt-4 rounded-lg px-4 py-2 text-center text-[12px] font-bold"
+                        style={{ backgroundColor: band, color: onBand }}
                       >
                         {ed(`${key}.cta_label`, block.cta_label || 'Choose this plan')}
                       </a>
@@ -1673,11 +1806,300 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
           );
         }
 
+        if (block.kind === 'links') {
+          const labels = items.map((v) => String(v || ''));
+          const urls = rowArr(block, 'item_texts');
+          const notes = rowArr(block, 'item_values');
+          const icons = rowArr(block, 'item_icons');
+          const noteAt = (i) => String(notes[i] || '').trim();
+          const iconAt = (i) => String(icons[i] || '').trim().toLowerCase();
+          // Auto: a short row of short labels reads best as buttons; any written
+          // description needs a second column (table); everything else is a list.
+          const auto =
+            labels.some((_l, i) => noteAt(i)) || labels.length >= 5
+              ? 'table'
+              : labels.length <= 3 && labels.every((l) => l.length <= 22)
+                ? 'buttons'
+                : 'list';
+          const layout = ['list', 'table', 'buttons'].includes(block.layout) ? block.layout : auto;
+          const pick = (next) => saveBlock(index, { layout: next });
+          if (!labels.length && !editMode) return null;
+          // One wrapper for every row: a real link when there is a URL, plain
+          // text otherwise — so a half-filled row never becomes a dead link.
+          const asLink = (href, cls, children, style) =>
+            href ? (
+              <a
+                href={href}
+                target={isExternalHref(href) ? '_blank' : undefined}
+                rel={isExternalHref(href) ? 'noreferrer' : undefined}
+                className={cls}
+                style={style}
+              >
+                {children}
+              </a>
+            ) : (
+              <span className={cls} style={style}>{children}</span>
+            );
+          const mark = (icon) =>
+            icon ? (
+              <span
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                style={{ background: `${ink}12`, color: ink }}
+              >
+                <IconGlyph name={icon} className="h-4 w-4" />
+              </span>
+            ) : null;
+          const rowsUi = labels.map((label, i) => {
+            const href = linkHref(urls[i]);
+            const note = noteAt(i);
+            const icon = iconAt(i);
+            const head_ = (
+              <span className="flex flex-1 min-w-0 flex-col">
+                <span className="block font-bold leading-snug text-slate-900">{label || 'Untitled link'}</span>
+                {note ? (
+                  <span className="mt-0.5 block text-[12px] font-normal leading-snug text-slate-500">{note}</span>
+                ) : null}
+              </span>
+            );
+            return { label, i, href, note, icon, head_ };
+          });
+          const LAYOUTS = [
+            ['auto', 'Auto', 'Picks buttons, list or table from your links'],
+            ['list', 'List', 'Stacked rows with an arrow'],
+            ['table', 'Table', 'Two columns: link + description'],
+            ['buttons', 'Buttons', 'Inline pills — best for 2–3 short links'],
+          ];
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <div className="max-w-4xl">
+                <h2 className={`${head} text-slate-900`}>{title}</h2>
+                {body ? <p className={`${sub} text-slate-600`}>{body}</p> : null}
+
+                {editMode ? (
+                  <div data-edit-ui="1" className="mt-4 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[9px] font-bold uppercase tracking-widest text-slate-400">Layout</span>
+                    {LAYOUTS.map(([id2, lbl, tip]) => (
+                      <button
+                        key={id2}
+                        type="button"
+                        title={tip}
+                        onClick={() => pick(id2)}
+                        className={`rounded-md border px-2 py-1 text-[10px] font-bold ${
+                          String(block.layout || 'auto') === id2
+                            ? 'border-[#EE6330] bg-orange-50 text-[#c2461c]'
+                            : 'border-slate-200 bg-white text-slate-600 hover:border-orange-300'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                    <span className="ml-auto text-[9px] font-semibold text-slate-400">
+                      {labels.length} link{labels.length === 1 ? '' : 's'} · auto picks the best fit
+                    </span>
+                  </div>
+                ) : null}
+
+                {!labels.length ? (
+                  <div className="mt-5 rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-5 py-6 text-center text-[13px] font-semibold text-slate-500">
+                    No links yet — add the first one below.
+                  </div>
+                ) : layout === 'buttons' ? (
+                  <div className="mt-5 flex flex-wrap gap-2.5">
+                    {rowsUi.map(({ i, href, label, icon, note }) => (
+                      <span key={i} className="relative inline-flex">
+                        {asLink(
+                          href,
+                          'inline-flex items-center gap-2 rounded-full px-4 py-2 text-[13px] font-bold transition hover:opacity-90',
+                          <>
+                            {icon ? <IconGlyph name={icon} className="h-3.5 w-3.5" /> : null}
+                            <span>{label || 'Untitled link'}</span>
+                            {href ? <ArrowRight className="h-3.5 w-3.5" /> : null}
+                            {note ? <span className="sr-only">{note}</span> : null}
+                          </>,
+                          { backgroundColor: href ? `${ink}12` : `${ink}0f`, color: ink }
+                        )}
+                        {editMode ? <RowTrash onRemove={() => removeRowAt(block, index, i)} /> : null}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    className={`mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white ${
+                      layout === 'table' ? '' : 'divide-y divide-slate-100'
+                    }`}
+                  >
+                    {layout === 'table' ? (
+                      <div className="flex items-center gap-3 border-b border-slate-200 bg-slate-50 px-4 py-2 text-[10px] font-black uppercase tracking-widest text-slate-500">
+                        <span className="flex-1">Link</span>
+                        <span className="hidden flex-1 sm:block">What it is</span>
+                        <span className="w-4 shrink-0" />
+                      </div>
+                    ) : null}
+                    {rowsUi.map(({ i, href, label, note, icon, head_ }) => (
+                      <div key={i} className="relative flex items-center gap-3 px-4 py-3 transition hover:bg-slate-50">
+                        {layout === 'table' ? (
+                          <>
+                            <span className="flex min-w-0 flex-1">
+                              {asLink(
+                                href,
+                                'flex items-center gap-2 font-bold text-slate-900',
+                                <>
+                                  {icon ? (
+                                    <span style={{ color: ink }}>
+                                      <IconGlyph name={icon} className="h-3.5 w-3.5" />
+                                    </span>
+                                  ) : null}
+                                  <span className="truncate">{label || 'Untitled link'}</span>
+                                  {href ? <ArrowRight className="h-3.5 w-3.5 shrink-0" style={{ color: ink }} /> : null}
+                                </>
+                              )}
+                            </span>
+                            <span className="hidden flex-1 text-[12px] leading-snug text-slate-500 sm:block">
+                              {note || <span className="text-slate-300">—</span>}
+                            </span>
+                          </>
+                        ) : (
+                          asLink(
+                            href,
+                            'flex flex-1 min-w-0 items-center gap-3',
+                            <>
+                              {mark(icon)}
+                              {head_}
+                              {href ? <ArrowRight className="h-4 w-4 shrink-0" style={{ color: ink }} /> : null}
+                            </>
+                          )
+                        )}
+                        {editMode ? <RowTrash onRemove={() => removeRowAt(block, index, i)} /> : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {editMode ? (
+                  <div data-edit-ui="1" className="mt-4 rounded-2xl border border-dashed border-orange-300 bg-orange-50/40 p-2.5">
+                    <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
+                      <span className="text-[9px] font-black uppercase tracking-widest text-orange-700">Links</span>
+                      <span className="text-[10px] font-semibold text-slate-500">
+                        Label, where it goes, and an optional one-line note.
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {labels.map((label, i) => {
+                        const href = linkHref(urls[i]);
+                        const typed = String(urls[i] || '').trim();
+                        return (
+                          <div
+                            key={`${i}-${rowEpoch}`}
+                            className="rounded-xl border border-slate-200 bg-white p-2 shadow-sm"
+                          >
+                            <div className="flex items-center gap-1.5">
+                              <SiteIconPicker
+                                value={iconAt(i)}
+                                title="Choose this link’s icon"
+                                onPick={(name) => setItemIcon(block, index, i, name)}
+                              />
+                              <input
+                                defaultValue={label}
+                                placeholder="Link label — e.g. Where’s My Refund?"
+                                onBlur={(e) => setRowField(block, index, 'items', i, e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') e.currentTarget.blur();
+                                }}
+                                className="min-w-0 flex-1 rounded-md border border-transparent px-1.5 py-1 text-[12px] font-bold text-slate-800 placeholder:font-normal placeholder:text-slate-400 hover:border-slate-200 focus:border-[#EE6330] focus:outline-none"
+                              />
+                              <span className="flex shrink-0 items-center">
+                                <button
+                                  type="button"
+                                  title="Move up"
+                                  disabled={i === 0}
+                                  onClick={() => moveRowAt(block, index, i, -1)}
+                                  className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-30"
+                                >
+                                  <ChevronUp className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Move down"
+                                  disabled={i === labels.length - 1}
+                                  onClick={() => moveRowAt(block, index, i, 1)}
+                                  className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-30"
+                                >
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Remove this link"
+                                  onClick={() => removeRowAt(block, index, i)}
+                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </span>
+                            </div>
+                            <div className="mt-1 grid gap-1 sm:grid-cols-2">
+                              <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
+                                <Link2 className="h-3 w-3 shrink-0 text-slate-400" />
+                                <input
+                                  defaultValue={urls[i] || ''}
+                                  placeholder="https://…  or  /contact  or  irs.gov"
+                                  onBlur={(e) => setRowField(block, index, 'item_texts', i, e.target.value.trim())}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') e.currentTarget.blur();
+                                  }}
+                                  className="min-w-0 flex-1 bg-transparent text-[11px] text-slate-700 placeholder:text-slate-400 focus:outline-none"
+                                />
+                              </div>
+                              <input
+                                defaultValue={noteAt(i)}
+                                placeholder="One-line description (optional)"
+                                onBlur={(e) => setRowField(block, index, 'item_values', i, e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') e.currentTarget.blur();
+                                }}
+                                className="min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] text-slate-700 placeholder:text-slate-400 focus:outline-none"
+                              />
+                            </div>
+                            <div className="mt-1 flex items-center gap-1.5 px-1">
+                              {href ? (
+                                <>
+                                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-700">
+                                    {isExternalHref(href) ? 'Opens in a new tab' : 'Opens inside this site'}
+                                  </span>
+                                  {href !== typed ? (
+                                    <span className="truncate text-[9px] font-semibold text-slate-400">→ {href}</span>
+                                  ) : null}
+                                </>
+                              ) : (
+                                <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">
+                                  No link yet — this row shows as plain text
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <AddRow
+                      label="Add link"
+                      onAdd={() => appendRow(block, index, { item: 'New link' })}
+                      className="mt-2 w-full"
+                    />
+                    <p className="mt-1.5 px-1 text-[9px] font-semibold leading-relaxed text-slate-400">
+                      Tip: type a bare domain (irs.gov) and it becomes https://irs.gov. Use /page for
+                      another page of your own site. Press Enter to save a field.
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+            </BlockShell>
+          );
+        }
+
         if (block.kind === 'download') {
           return (
             <BlockShell key={block.id || index} {...blockProps(index)}>
               <div className="mx-auto flex max-w-2xl flex-col items-start gap-4 rounded-2xl border border-slate-200 bg-white p-6 sm:flex-row sm:items-center">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-white" style={{ backgroundColor: ink }}>
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl" style={{ backgroundColor: band, color: onBand }}>
                   <Download className="h-5 w-5" />
                 </span>
                 <div className="min-w-0 flex-1">
@@ -1784,7 +2206,11 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
                 </div>
                 <div className="relative">
                   {block.image ? (
-                    <img src={resolveMediaUrl(block.image)} alt="" className="w-full rounded-2xl object-cover aspect-[4/3]" />
+                    <AutoPhoto
+                      src={block.image}
+                      ratio="aspect-[4/3]"
+                      className="rounded-2xl border border-slate-100"
+                    />
                   ) : (
                     <div data-edit-ui="1" className="aspect-[4/3] rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 flex items-center justify-center text-[11px] font-semibold text-slate-400">
                       {editMode ? 'Add an image from the Images list in the Fields panel' : ''}
@@ -1809,15 +2235,7 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
       })}
 
       {editMode && (
-        <div className="max-w-7xl mx-auto px-5 sm:px-8 pb-6">
-          <button
-            type="button"
-            onClick={() => emitEditorEvent('add-block', { before: anchor })}
-            className="w-full rounded-2xl border-2 border-dashed border-orange-300 py-5 text-[12px] font-bold text-orange-600 hover:bg-orange-50"
-          >
-            <Plus className="inline w-4 h-4" /> Add a section here (text, image + text, bullets, cards, table, CTA…)
-          </button>
-        </div>
+        <BlockDropStrip before={anchor} at={all.length} />
       )}
     </div>
   );

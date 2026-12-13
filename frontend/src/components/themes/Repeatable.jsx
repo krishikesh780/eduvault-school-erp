@@ -23,15 +23,19 @@ export default function Repeatable({
   children,
 }) {
   if (!coll) return null;
-  const { rows, attrs, tools, addTile } = coll;
+  const { rows, attrs, tools, addTile, isRowHidden } = coll;
   return (
     <Tag {...attrs} className={className}>
-      {rows.map((row, index) => (
-        <div key={index} className={`relative group ${itemClassName}`.trim()}>
-          {children(row, index)}
-          {tools(index)}
-        </div>
-      ))}
+      {rows.map((row, index) =>
+        // A hidden whole row is a removed row written by the old Remove button:
+        // skip it entirely, otherwise a visitor sees an empty card shell.
+        isRowHidden && isRowHidden(index) ? null : (
+          <div key={index} className={`relative group ${itemClassName}`.trim()}>
+            {children(row, index)}
+            {tools(index)}
+          </div>
+        )
+      )}
       {addTile(tileClassName)}
     </Tag>
   );

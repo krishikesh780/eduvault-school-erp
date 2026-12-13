@@ -646,7 +646,7 @@ export default function OrchidsThemeView({
                 {et(controls, 'faq_title', 'Frequently Asked Questions')}
               </h2>
               <div className="border-t" style={{ borderColor: `${pal.s600}40` }}>
-                {faqs.map((item, idx) => {
+                {faqs.map((item, idx) => ({ item, idx })).filter(({ idx }) => !faqsCol.isRowHidden(idx)).map(({ item, idx }) => {
                   const isOpen = openFaq === idx;
                   return (
                     <div key={idx} className="relative group border-b" style={{ borderColor: `${pal.s600}40` }}>

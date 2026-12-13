@@ -45,6 +45,25 @@ export function postToParent(payload) {
   }
 }
 
+/**
+ * Force `?edit=1` onto an internal link so navigating inside the visual editor
+ * (a custom page, a menu link, the footer) never leaves edit mode.
+ * External links, `mailto:` / `tel:` and bare anchors are returned untouched.
+ */
+export function keepEditParam(to) {
+  const raw = String(to || '');
+  if (!raw) return raw;
+  if (/^(https?:|mailto:|tel:|javascript:|data:)/i.test(raw) || raw.startsWith('//')) return raw;
+  if (raw.startsWith('#') || raw.startsWith('?')) return raw;
+  const hashAt = raw.indexOf('#');
+  const hash = hashAt >= 0 ? raw.slice(hashAt) : '';
+  const [pathPart, query = ''] = (hashAt >= 0 ? raw.slice(0, hashAt) : raw).split('?');
+  const params = new URLSearchParams(query);
+  if (params.get('edit') === '1') return raw;
+  params.set('edit', '1');
+  return `${pathPart}?${params.toString()}${hash}`;
+}
+
 /** Immutable `a.b.0.c = value` setter used by both sides of the bridge. */
 export function setPath(obj, path, value) {
   const parts = String(path || '').split('.').filter(Boolean);

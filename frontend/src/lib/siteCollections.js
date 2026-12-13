@@ -170,3 +170,90 @@ export function canRemoveRow(group, rows = []) {
   const meta = collectionMeta(group);
   return (Array.isArray(rows) ? rows.length : 0) > meta.min;
 }
+
+/**
+ * Whole-row hidden paths.
+ *
+ * `theme_controls.hidden_items` uses logical paths (`stats.1`, `hero_title`).
+ * A path like `programs.3` (or `programs.3.title`) points at a whole row, and
+ * because the number is an array INDEX it goes stale the moment a row is added,
+ * removed or moved — which is how removing a blank card used to blank a card
+ * full of content instead. These helpers keep those indexes in step.
+ */
+export function rowPathGroup(path) {
+  const match = /^([a-z_]{2,24})\.(\d{1,3})$/.exec(String(path || '').trim());
+  return match ? { group: match[1], index: Number(match[2]) } : null;
+}
+
+/** True when `path` addresses a whole row rather than a single field. */
+export const isRowPath = (path) => Boolean(rowPathGroup(path));
+
+const shiftIndex = (index, op) => {
+  if (!op) return index;
+  const n = Number(index);
+  if (!Number.isInteger(n)) return index;
+  if (op.type === 'remove') {
+    if (n === op.index) return -1;
+    return n > op.index ? n - 1 : n;
+  }
+  if (op.type === 'insert') return n >= op.index ? n + 1 : n;
+  if (op.type === 'duplicate') return n > op.index ? n + 1 : n;
+  if (op.type === 'move') {
+    if (n === op.from) return op.to;
+    let next = n;
+    if (n > op.from) next -= 1;
+    if (next >= op.to) next += 1;
+    return next;
+  }
+  return n;
+};
+
+/**
+ * The hidden list after one structural change to `group`'s rows.
+ *
+ * Drops the removed row's own path and renumbers the remainder, so a saved
+ * "hide card 3" can never start hiding card 2 after the client deletes a card.
+ */
+export function shiftHiddenPaths(hidden, group, op) {
+  const base = String(group || '').trim();
+  const rows = Array.isArray(hidden) ? hidden : [];
+  if (!base) return [...rows];
+  const out = [];
+  rows.forEach((raw) => {
+    const path = String(raw || '').trim();
+    if (!path) return;
+    if (path !== base && !path.startsWith(`${base}.`)) {
+      out.push(raw);
+      return;
+    }
+    if (path === base) return; // hiding the whole group is not a row path
+    const rest = path.slice(base.length + 1);
+    const head = rest.split('.')[0];
+    if (!/^\d+$/.test(head)) {
+      out.push(raw);
+      return;
+    }
+    const next = shiftIndex(Number(head), op);
+    if (next < 0) return;
+    if (next === Number(head)) {
+      out.push(raw);
+      return;
+    }
+    out.push(`${base}.${next}${rest.slice(head.length)}`);
+  });
+  return out;
+}
+
+/** Indexes of `group` whose whole row is still marked hidden (legacy data). */
+export function hiddenRowIndexes(hidden, group) {
+  const base = String(group || '').trim();
+  const out = new Set();
+  if (!base) return out;
+  (Array.isArray(hidden) ? hidden : []).forEach((raw) => {
+    const path = String(raw || '').trim();
+    if (!path.startsWith(`${base}.`)) return;
+    const head = path.slice(base.length + 1).split('.')[0];
+    if (/^\d+$/.test(head)) out.add(Number(head));
+  });
+  return out;
+}

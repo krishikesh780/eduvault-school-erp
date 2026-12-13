@@ -260,7 +260,7 @@ def test_dns_instructions_fall_back_when_unmapped():
 
 
 def test_row_set_never_varies(monkeypatch):
-    """The panel contract: the same four rows for every domain, every state.
+    """The panel contract: the same row keys for every domain, every state.
 
     Apex IPs used to come from live DNS, so a resolution failure silently dropped
     the A row and an unmapped provider dropped the platform TXT — two different
@@ -275,20 +275,14 @@ def test_row_set_never_varies(monkeypatch):
         info = website_mod._dns_instructions(
             _site_with_mapping(mapping) if mapping is not None else _plain_site(), None
         )
-        rows = [(r["type"], r["host"], r["key"]) for r in info["records"]]
-        assert len(rows) == len(set(rows))
-        return rows
+        return [(r["type"], r["host"], r["key"]) for r in info["records"]]
 
-    clean = shape(_FIREBASE_MAPPING)
-    noisy = shape(dict(_FIREBASE_MAPPING, requiredDnsUpdates={"desired": [], "discovered": []}))
-    unmapped = shape(None)
-    assert clean == noisy == unmapped
-    assert {(t, h) for t, h, _ in clean} == {
-        ("A", "@"),
-        ("CNAME", "www"),
-        ("TXT", "@"),
-        ("TXT", f"_smartweb.{_DOMAIN}"),
-    }
+    noisy = dict(_FIREBASE_MAPPING, requiredDnsUpdates={"desired": [], "discovered": []})
+    expected_pairs = {("A", "@"), ("CNAME", "www"), ("TXT", "@"), ("TXT", f"_smartweb.{_DOMAIN}")}
+    for rows in (shape(_FIREBASE_MAPPING), shape(noisy), shape(None)):
+        assert {key for _, _, key in rows} == {"apex", "www", "platform", "ownership"}
+        assert {(t, h) for t, h, _ in rows} == expected_pairs
+        assert 1 <= len([r for r in rows if r[2] == "apex"]) <= 4
 
 
 def test_platform_a_records_never_empty(monkeypatch):

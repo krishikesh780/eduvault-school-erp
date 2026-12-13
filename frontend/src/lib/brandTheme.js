@@ -1,3 +1,5 @@
+import { bandColor, ensureText } from './colorSafe';
+
 export const PRESET_THEME_HEX = {
   emerald: '#00703c',  // Theme 1 · Classic Campus Green
   crimson: '#9b0c29',  // Theme 2 · Orchids International Crimson
@@ -44,8 +46,7 @@ export const SCHOOL_THEME_PRESETS = [
   },
 ];
 
-export function resolveThemeHex(val) {
-  if (/^#[0-9a-fA-F]{6}$/.test(val || '')) return val.toLowerCase();
+export function resolveThemeHex(val) {  if (/^#[0-9a-fA-F]{6}$/.test(val || '')) return val.toLowerCase();
   return PRESET_THEME_HEX[(val || '').toLowerCase()] || PRESET_THEME_HEX.emerald;
 }
 
@@ -72,14 +73,17 @@ export function buildThemePalette(themeColor) {
   const white = [255, 255, 255];
   const black = [9, 13, 24];
   const toHex = (arr) => `#${arr.map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+  // Brand shades double as text on white pages *and* as fills under white text.
+  // A pale brand (custom hex, pastel AI theme) would be unreadable both ways, so
+  // the two "ink" steps are darkened just enough. Dark brands stay untouched.
   return {
     hex,
     s50: toHex(mixRgb(base, white, 0.93)),
     s100: toHex(mixRgb(base, white, 0.84)),
     s200: toHex(mixRgb(base, white, 0.68)),
-    s500: toHex(mixRgb(base, white, 0.12)),
-    s600: hex,
-    s700: toHex(mixRgb(base, black, 0.16)),
+    s500: ensureText(toHex(mixRgb(base, white, 0.12)), '#ffffff', 4.5),
+    s600: bandColor(hex),
+    s700: bandColor(toHex(mixRgb(base, black, 0.16))),
     s800: toHex(mixRgb(base, black, 0.34)),
     s900: toHex(mixRgb(base, black, 0.56)),
     s950: toHex(mixRgb(base, black, 0.76)),

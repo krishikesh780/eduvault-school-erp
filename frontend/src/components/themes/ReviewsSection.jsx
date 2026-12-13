@@ -50,7 +50,9 @@ export default function ReviewsSection({
     : { rows: list, attrs: {}, tools: () => null, addTile: () => null, canAdd: false };
   const avg = summary?.average || (list.length ? (list.reduce((s, r) => s + (Number(r.rating) || 5), 0) / list.length).toFixed(1) : 0);
   const count = summary?.count ?? list.length;
-  const visible = isSample ? reviewsCol.rows.slice(0, max) : list.slice(0, max);
+  const visible = isSample
+    ? reviewsCol.rows.filter((_row, i) => !reviewsCol.isRowHidden?.(i)).slice(0, max)
+    : list.slice(0, max);
 
   return (
     <section id="reviews" className="px-5 sm:px-10 py-14">

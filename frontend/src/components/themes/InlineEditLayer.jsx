@@ -4,7 +4,7 @@ import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, Blocks, BookOpen, Building2, Check,
   ChevronDown, ChevronRight, ChevronUp, ClipboardList, Copy,
   Eye, EyeOff, FilePlus, GripVertical, HelpCircle, ImagePlus, Images, Info, Italic, Layers, Link2, ListPlus,
-  Loader2, Menu, MousePointerClick, Palette, Pencil, Phone, Plus, Quote, Redo2, RotateCcw, Search,
+  Loader2, Megaphone, Menu, MousePointerClick, PaintBucket, Palette, Pencil, Phone, Plus, Quote, Redo2, RotateCcw, Search,
   SlidersHorizontal, Sparkles, Trash2, Type, Underline, Undo2, Wand2, X,
 } from 'lucide-react';
 import { INLINE_MSG, fieldLabel, isLongField, postToParent } from '../../lib/inlineEditor';
@@ -24,6 +24,8 @@ import {
   duplicateRow,
   moveRow,
   removeRow,
+  rowPathGroup,
+  shiftHiddenPaths,
 } from '../../lib/siteCollections';
 import {
   FONT_CATALOG, FONT_WEIGHTS, SECTION_COLOR_TOKENS, SECTION_FONT_TOKENS,
@@ -55,6 +57,7 @@ const AI_TONES = [
 const SECTION_META = {
   'Navbar & menu': { label: 'Navigation menu', hint: 'Links in the top bar', Icon: Menu },
   Branding: { label: 'Brand & logo', hint: 'Name, tagline and logo', Icon: Building2 },
+  'Notice bar': { label: 'Announcement bar', hint: 'The headline strip under the menu', Icon: Megaphone },
   Hero: { label: 'Hero banner', hint: 'The first thing visitors see', Icon: Sparkles },
   'Buttons & CTAs': { label: 'Buttons', hint: 'Action buttons and calls to action', Icon: MousePointerClick },
   About: { label: 'About section', hint: 'Who you are, in your words', Icon: Info },
@@ -97,6 +100,7 @@ const BLOCK_PLAIN = {
   stats: ['Numbers row', 'Four numbers in a row'],
   banner: ['Notice strip', 'A slim highlighted line'],
   table: ['Table', 'Rows and columns of details'],
+  links: ['Link list', 'Table or list of useful links'],
   heading: ['Heading', 'One big line of text'],
   button: ['Button', 'A single link button'],
   image: ['Image', 'One photo with a caption'],
@@ -151,6 +155,18 @@ function SectionWireframe({ kind }) {
       <span className="flex h-8 items-center gap-1.5">
         {box('img', 'bg-slate-300')}
         <span className="flex flex-1 flex-col gap-1">{[bar('90%', 'a'), bar('75%', 'b'), bar('60%', 'c')]}</span>
+      </span>
+    );
+  }
+  if (kind === 'links') {
+    return (
+      <span className="flex h-8 flex-col justify-center gap-[5px]">
+        {['a', 'b', 'c'].map((k) => (
+          <span key={k} className="flex items-center gap-1">
+            {bar(k === 'a' ? '62%' : k === 'b' ? '48%' : '55%', k)}
+            <span className="ml-auto block h-[5px] w-3 rounded-[1px] bg-slate-400" />
+          </span>
+        ))}
       </span>
     );
   }
@@ -440,6 +456,7 @@ function SectionWireframe({ kind }) {
 
 const SECTION_ORDER = [
   'Navbar & menu',
+  'Notice bar',
   'Branding',
   'Hero',
   'Buttons & CTAs',
@@ -464,6 +481,7 @@ function sectionOf(rawKey) {
   if (/^theme_controls\.blocks\./.test(rawKey)) return 'Added sections';
   if (/^theme_controls\.nav/.test(rawKey)) return 'Navbar & menu';
   if (/^nav_/.test(k)) return 'Navbar & menu';
+  if (/^notice_bar/.test(k)) return 'Notice bar';
   if (/^footer_/.test(k)) return 'Footer';
   if (/^(btn_|topbar_cta)/.test(k)) return 'Buttons & CTAs';
   if (/^(form_|adm_|enquiry)/.test(k)) return 'Forms';
@@ -563,12 +581,19 @@ function collectCollections() {
     } catch {
       items = [];
     }
+    let hidden = [];
+    try {
+      hidden = JSON.parse(el.getAttribute('data-edit-collection-hidden') || '[]');
+    } catch {
+      hidden = [];
+    }
     out.push({
       group,
       path,
       label: el.getAttribute('data-edit-collection-label') || fieldLabel(group),
       kind: el.getAttribute('data-edit-collection-kind') || 'rows',
       items: Array.isArray(items) ? items : [],
+      hidden: Array.isArray(hidden) ? hidden : [],
     });
   });
   return out;
@@ -621,13 +646,19 @@ function collectNavMenus() {
   return out;
 }
 
-/** Current custom sections + the site's business category (both live in the DOM). */
-function readBlocks() {
+/** The DOM node that owns the current page's custom sections (and its path). */
+function blocksHolder() {
   // On a custom page TWO holders exist (page sections + the site's own sections).
   // Always target the page one so "Add section" never pollutes the whole site.
   const holders = [...document.querySelectorAll('[data-edit-blocks]')];
   const holder =
     holders.find((h) => String(h.getAttribute('data-edit-blocks-path') || '').includes('.pages.')) || holders[0];
+  return holder || null;
+}
+
+/** Current custom sections + the site's business category (both live in the DOM). */
+function readBlocks() {
+  const holder = blocksHolder();
   if (!holder) return { rows: [], path: 'theme_controls.blocks' };
   let rows = [];
   try {
@@ -650,6 +681,7 @@ function readSiteStyle() {
   const holder = document.querySelector('[data-site-brand-color]');
   let font = { family: '', scope: 'all', weight: 'regular' };
   let sectionStyle = {};
+  let sections = {};
   try {
     const raw = holder?.getAttribute('data-site-font') || '';
     if (raw) font = { ...font, ...JSON.parse(raw) };
@@ -658,7 +690,70 @@ function readSiteStyle() {
     const raw = holder?.getAttribute('data-site-section-style') || '';
     if (raw) sectionStyle = JSON.parse(raw) || {};
   } catch {}
-  return { brandColor: holder?.getAttribute('data-site-brand-color') || '', font, sectionStyle };
+  try {
+    const raw = holder?.getAttribute('data-site-sections') || '';
+    if (raw) sections = JSON.parse(raw) || {};
+  } catch {}
+  return { brandColor: holder?.getAttribute('data-site-brand-color') || '', font, sectionStyle, sections };
+}
+
+/**
+ * Colour picker that saves ONCE per drag.
+ *
+ * A native `<input type="color">` fires `input` on every pixel while the client
+ * drags in the OS palette. Each event used to travel straight to the server, so
+ * one drag produced dozens of PUTs and a stack of "Saved — live on the site"
+ * toasts. This keeps a local draft, commits on idle (or the moment the palette
+ * closes) and never re-sends a value the server already has.
+ */
+function ColorInput({ value = '#ffffff', onCommit, className = '', title = '', delay = 450 }) {
+  const [draft, setDraft] = useState(value);
+  const draftRef = useRef(value);
+  const committedRef = useRef(value);
+  const timerRef = useRef(0);
+
+  // Re-seed when something else changes the colour (reset, reload, another tab),
+  // but never while a drag is still settling.
+  useEffect(() => {
+    if (timerRef.current) return;
+    setDraft(value);
+    draftRef.current = value;
+    committedRef.current = value;
+  }, [value]);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(timerRef.current);
+    },
+    []
+  );
+
+  const commit = (hex) => {
+    window.clearTimeout(timerRef.current);
+    timerRef.current = 0;
+    const next = String(hex || '');
+    if (next === committedRef.current) return;
+    committedRef.current = next;
+    onCommit?.(next);
+  };
+
+  return (
+    <input
+      type="color"
+      value={draft || '#ffffff'}
+      title={title}
+      className={className}
+      onChange={(e) => {
+        const hex = e.target.value;
+        setDraft(hex);
+        draftRef.current = hex;
+        window.clearTimeout(timerRef.current);
+        timerRef.current = window.setTimeout(() => commit(hex), delay);
+      }}
+      // Closing the palette lands as blur — flush immediately, no waiting.
+      onBlur={() => commit(draftRef.current)}
+    />
+  );
 }
 
 function ListItemAdder({ onAdd, placeholder = 'New item' }) {
@@ -748,6 +843,10 @@ export default function InlineEditLayer({ enabled }) {
   const [dirty, setDirty] = useState(false);
   // WordPress-style undo / redo depth, published by the host page.
   const [history, setHistory] = useState({ undo: 0, redo: 0 });
+  // Paint-bucket fill (PowerPoint style) opened from the text toolbar.
+  const [fillOpen, setFillOpen] = useState(false);
+  const [fillIndex, setFillIndex] = useState(0);
+  const [fillAnchor, setFillAnchor] = useState({ left: 0, width: 212 });
   // Rich-text overrides for the field currently being edited (bold, size…).
   const [fieldStyleEdit, setFieldStyleEdit] = useState(null);
   const closeOnSaveRef = useRef(false);
@@ -777,6 +876,12 @@ export default function InlineEditLayer({ enabled }) {
   const [pageAiBusy, setPageAiBusy] = useState(false);
   // One drag state for every sortable list (pages, sections, list items).
   const [drag, setDrag] = useState(null);
+  // Palette element being dragged from the Add panel, and where it would land.
+  // The payload is kept in a ref because some iframes answer `getData` late.
+  const dragKindRef = useRef('');
+  const droppedRef = useRef(false);
+  const dragMovedRef = useRef(false);
+  const [dropLine, setDropLine] = useState(null);
   // Index the navbar row being dragged — dataTransfer is unreliable in iframes.
   const navDragRef = useRef(null);
   const [newLink, setNewLink] = useState({ label: '', href: '' });
@@ -803,6 +908,7 @@ export default function InlineEditLayer({ enabled }) {
     return `${label} ${hint} ${b.kind}`.toLowerCase().includes(q);
   });
   const boxRef = useRef(null);
+  const fillBtnRef = useRef(null);
   // ---- AI state (Write with AI per field + Fill with AI per section) ----
   const [aiBusy, setAiBusy] = useState('');
   const [aiTone, setAiTone] = useState('professional');
@@ -909,7 +1015,8 @@ export default function InlineEditLayer({ enabled }) {
         const kind = String(detail?.kind || '');
         // Dragging a palette tile onto the page adds it right there.
         if (kind) {
-          addBlock(kind, String(detail?.before || ''));
+          const at = Number.isInteger(detail?.at) ? Number(detail.at) : undefined;
+          addBlock(kind, String(detail?.before || ''), at);
           refresh();
           return;
         }
@@ -930,7 +1037,7 @@ export default function InlineEditLayer({ enabled }) {
     window.addEventListener('scroll', onReposition, true);
     window.addEventListener('resize', onReposition);
     const onClick = (event) => {
-      if (event.target?.closest?.('[data-edit-panel]')) return;
+      if (event.target?.closest?.('[data-edit-panel],[data-edit-ui]')) return;
       const el = event.target?.closest?.('[data-edit-key]');
       if (!el) return;
       event.preventDefault();
@@ -939,6 +1046,9 @@ export default function InlineEditLayer({ enabled }) {
       const kind = el.getAttribute('data-edit-kind') || 'text';
       const rect = el.getBoundingClientRect();
       setTarget({ key, kind, rect, node: el });
+      // A new element starts with the bucket closed on the default level.
+      setFillOpen(false);
+      setFillIndex(0);
       const value = el.getAttribute('data-edit-value') || '';
       setDraft(value);
       setFieldStyleEdit(null);
@@ -1041,6 +1151,70 @@ export default function InlineEditLayer({ enabled }) {
         setHint(msg.message || 'AI request failed');
       }
     };
+    // ---- Palette element drag: one page-level pipeline ---------------------
+    // A palette tile can be released anywhere over the page. The old design only
+    // accepted the drop on an already-added section (so an empty page refused
+    // everything) and the cancelled drag then fired the tile's click, adding the
+    // section at the panel dropdown instead of where the client dropped it.
+    const targetAt = (clientY) => {
+      const { rows } = readBlocks();
+      const holder = blocksHolder();
+      if (!holder) return { at: rows.length, before: '', y: 72, rect: null };
+      const els = [...holder.querySelectorAll('[data-edit-block]')]
+        .map((el) => ({ i: Number(el.getAttribute('data-edit-block')), r: el.getBoundingClientRect() }))
+        .filter((x) => Number.isFinite(x.i) && x.r.height > 0)
+        .sort((a, b) => a.r.top - b.r.top);
+      if (!els.length) {
+        const r = holder.getBoundingClientRect();
+        return { at: rows.length, before: '', y: Math.max(72, r.top + 48), rect: r };
+      }
+      // Top half → insert above that section; bottom half or past it → below.
+      const hit = els.find((x) => clientY < x.r.top + x.r.height / 2);
+      if (hit) return { at: hit.i, before: String(rows[hit.i]?.before || ''), y: hit.r.top, rect: hit.r };
+      const last = els[els.length - 1];
+      return { at: last.i + 1, before: String(rows[last.i]?.before || ''), y: last.r.bottom, rect: last.r };
+    };
+    const onPaletteOver = (e) => {
+      if (!dragKindRef.current) return; // section/menu reorder keeps its own path
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      const t = targetAt(e.clientY);
+      setDropLine((prev) =>
+        prev && prev.top === t.y && prev.left === t.rect?.left && prev.width === t.rect?.width && prev.at === t.at
+          ? prev
+          : { top: t.y, left: t.rect?.left ?? 12, width: t.rect?.width ?? window.innerWidth - 24, at: t.at, before: t.before }
+      );
+    };
+    const onPaletteDrop = (e) => {
+      const kind = dragKindRef.current;
+      if (!kind) return;
+      e.preventDefault();
+      droppedRef.current = true;
+      const t = targetAt(e.clientY);
+      setDropLine(null);
+      dragKindRef.current = '';
+      addBlock(kind, t.before, t.at);
+      // The click that follows the release must not add the section a second time.
+      setTimeout(() => {
+        dragMovedRef.current = false;
+      }, 300);
+    };
+    // Some webviews cancel a drag without ever firing `drop`; use the release
+    // point instead of falling back to the panel's "Where should it go?" value.
+    const onPaletteEnd = (e) => {
+      const kind = dragKindRef.current;
+      setDropLine(null);
+      dragKindRef.current = '';
+      if (kind && !droppedRef.current && Number(e.clientY) > 0) {
+        // Esc / cancelled drag has no pointer, so nothing is added there.
+        const t = targetAt(e.clientY);
+        addBlock(kind, t.before, t.at);
+      }
+      setTimeout(() => {
+        dragMovedRef.current = false;
+      }, 300);
+    };
+
     // Re-scan the editable fields when the page inside the iframe changes.
     const mo = new MutationObserver(() => refresh());
     mo.observe(document.body, { childList: true, subtree: true });
@@ -1048,6 +1222,9 @@ export default function InlineEditLayer({ enabled }) {
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKey);
     window.addEventListener('message', onMessage);
+    window.addEventListener('dragover', onPaletteOver, true);
+    window.addEventListener('drop', onPaletteDrop, true);
+    window.addEventListener('dragend', onPaletteEnd, true);
     return () => {
       mo.disconnect();
       clearTimeout(aiTimerRef.current);
@@ -1056,6 +1233,9 @@ export default function InlineEditLayer({ enabled }) {
       window.removeEventListener('scroll', onReposition, true);
       window.removeEventListener('resize', onReposition);
       window.removeEventListener('site:page-changed', onSitePage);
+      window.removeEventListener('dragover', onPaletteOver, true);
+      window.removeEventListener('drop', onPaletteDrop, true);
+      window.removeEventListener('dragend', onPaletteEnd, true);
       document.removeEventListener('click', onClick, true);
       document.removeEventListener('keydown', onKey);
       window.removeEventListener('message', onMessage);
@@ -1128,8 +1308,36 @@ export default function InlineEditLayer({ enabled }) {
     return list ? { list, index: Number(m[2]) } : null;
   }, [key, lists]);
   const width = 360;
-  const left = rect ? Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)) : 12;
-  const top = rect ? Math.min(rect.bottom + 8, window.innerHeight - 240) : 120;
+  // Open under the element, but never so low that the Save row goes off-screen.
+  const autoLeft = rect ? Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)) : 12;
+  const autoTop = rect ? Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 250)) : 120;
+  // Drag the panel anywhere (grab its title bar). Any spot is clamped to the window.
+  const [boxPos, setBoxPos] = useState(null);
+  const dragRef = useRef(null);
+  const left = boxPos ? boxPos.left : autoLeft;
+  const top = boxPos ? boxPos.top : autoTop;
+  const startDrag = (e) => {
+    if (e.button !== 0 || e.target.closest('button, input, select')) return;
+    dragRef.current = { x: e.clientX, y: e.clientY, left, top };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const moveDrag = (e) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const h = boxRef.current?.offsetHeight || 240;
+    setBoxPos({
+      left: Math.max(4, Math.min(d.left + e.clientX - d.x, window.innerWidth - width - 4)),
+      top: Math.max(4, Math.min(d.top + e.clientY - d.y, Math.max(4, window.innerHeight - h - 4))),
+    });
+  };
+  const endDrag = () => {
+    dragRef.current = null;
+  };
+  const wordsIn = (s) => String(s || '').trim().split(/\s+/).filter(Boolean).length;
+  useEffect(() => {
+    setBoxPos(null);
+    setFillOpen(false);
+  }, [target]);
 
   // ---- Rich text toolbar: bold / italic / size / colour / align + undo-redo ----
   // Saved on `theme_controls.field_styles.<key>`, so any theme renders it.
@@ -1142,6 +1350,12 @@ export default function InlineEditLayer({ enabled }) {
     }
   }, [target]);
   const fieldStyle = fieldStyleEdit || savedFieldStyle;
+  // Default 20 words unless the field says otherwise; `maxw: 'off'` = no limit.
+  const maxwRaw = fieldStyle.maxw;
+  const wordLimit = maxwRaw === 'off' ? 0 : (Number(maxwRaw) || 20);
+  const wordLimitValue = maxwRaw === 'off' ? '' : wordLimit;
+  const draftWords = wordsIn(draft);
+  const overLimit = wordLimit > 0 && draftWords > wordLimit;
   // Selection-level (Word style) formatting lives in the same record as `html`.
   // The editor DOM is uncontrolled; its latest markup is mirrored in a ref so
   // typing never fights React over caret position.
@@ -1312,8 +1526,16 @@ export default function InlineEditLayer({ enabled }) {
   };
 
   const commitRich = () => {
-    const html = sanitizeRichHtml(richHtmlRef.current);
-    const text = htmlToText(html || richHtmlRef.current);
+    let html = sanitizeRichHtml(richHtmlRef.current);
+    let text = htmlToText(html || richHtmlRef.current);
+    const limit = maxwRaw === 'off' ? 0 : (Number(maxwRaw) || 20);
+    if (limit > 0 && wordsIn(text) > limit) {
+      text = String(text || '').trim().split(/\s+/).filter(Boolean).slice(0, limit).join(' ');
+      html = escapeHtml(text);
+      if (richRef.current) richRef.current.innerHTML = html;
+      richHtmlRef.current = html;
+      setHint(`Trimmed to ${limit} words.`);
+    }
     const next = { ...fieldStyle };
     if (html) next.html = html;
     else delete next.html;
@@ -1397,6 +1619,32 @@ export default function InlineEditLayer({ enabled }) {
     }
   };
 
+  /**
+   * Open one of the client's own pages (Add → Page) for editing. The site routes
+   * itself on `site:open-page` — the same event the page chips use — so the
+   * iframe is never reloaded and unsaved work survives. If nothing moved, fall
+   * back to asking the host, which owns the frame's src.
+   */
+  const openPageRow = (page) => {
+    const slug = String(page?.slug || '').trim();
+    const id = String(page?.id || '').trim();
+    const wanted = slug || id;
+    if (!wanted) return;
+    if (target) setTarget(null);
+    const stamp = () =>
+      `${document.body?.dataset?.sitePage || ''}|${window.location.pathname}${window.location.search}`;
+    const before = stamp();
+    try {
+      window.dispatchEvent(new CustomEvent('site:open-page', { detail: { page: wanted } }));
+    } catch {
+      /* no window (SSR) */
+    }
+    window.setTimeout(() => {
+      if (stamp() !== before) return;
+      postToParent({ action: 'open-page', id, slug });
+    }, 350);
+  };
+
   // Logical path of the element being edited (`stats.1` for a stats card, else
   // the field key). `data-edit-path` is set by useSiteInlineEdit for theme copy,
   // so Remove can hide a whole row instead of one word.
@@ -1417,33 +1665,98 @@ export default function InlineEditLayer({ enabled }) {
   // ---------- Repeatable groups (cards, stats, highlights, FAQs, reviews) ----------
   // The panel edits the same array the page published in `data-edit-collection-items`,
   // so a row added here behaves exactly like one added with the on-page + tile.
+  // Structural change + the renumbered hidden paths in one PUT. `col.hidden` is
+  // published by the page (`data-edit-collection-hidden`), so a "hide card 3"
+  // entry can never end up hiding card 2 after a card is deleted.
+  const commitCollection = (col, rows, removal, op) => {
+    const nextHidden =
+      Array.isArray(col.hidden) && col.hidden.length ? shiftHiddenPaths(col.hidden, col.path, op) : null;
+    markEdit();
+    postToParent({
+      action: 'update',
+      key: col.path,
+      value: rows,
+      hidden:
+        nextHidden && JSON.stringify(nextHidden) !== JSON.stringify(col.hidden) ? nextHidden : undefined,
+      removal: removal || null,
+    });
+  };
   const addCollectionRow = (col) => {
     if (!canAddRow(col.group, col.items)) return;
-    saveKey(col.path, addRow(col.group, col.items));
+    commitCollection(col, addRow(col.group, col.items), null, { type: 'insert', index: col.items.length });
   };
   const removeCollectionRow = (col, index) => {
     if (!canRemoveRow(col.group, col.items)) return;
     const meta = collectionMeta(col.group);
-    saveKey(col.path, removeRow(col.items, index), {
-      kind: 'row',
-      label: collectionLabel(col.group, col.items[index], index),
-      section: meta.label,
-      path: col.path,
-      index,
-      payload: col.items[index] ?? null,
-      page: sitePage,
-    });
+    commitCollection(
+      col,
+      removeRow(col.items, index),
+      {
+        kind: 'row',
+        label: collectionLabel(col.group, col.items[index], index),
+        section: meta.label,
+        path: col.path,
+        index,
+        payload: col.items[index] ?? null,
+        page: sitePage,
+      },
+      { type: 'remove', index }
+    );
   };
   const duplicateCollectionRow = (col, index) => {
     if (!canAddRow(col.group, col.items)) return;
-    saveKey(col.path, duplicateRow(col.group, col.items, index));
+    commitCollection(col, duplicateRow(col.group, col.items, index), null, { type: 'duplicate', index });
   };
   const moveCollectionRow = (col, index, delta) => {
-    saveKey(col.path, moveRow(col.items, index, index + delta));
+    commitCollection(col, moveRow(col.items, index, index + delta), null, {
+      type: 'move',
+      from: index,
+      to: index + delta,
+    });
   };
   const scrollToCollectionItem = (col) => {
     const el = document.querySelector(`[data-edit-collection="${col.group}"]`);
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  /**
+   * The repeatable row a whole-row path points at (`programs.3` → card 3).
+   *
+   * Hiding a whole row is wrong twice over: the index goes stale as soon as a
+   * card is added or removed (so the wrong card gets blanked), and the hidden
+   * row still renders as an empty shell. A whole-row Remove therefore deletes
+   * the row, exactly like the hover trash on the card itself.
+   */
+  const rowTargetFor = (path) => {
+    const row = rowPathGroup(path);
+    if (!row) return null;
+    // The page publishes the store path (`theme_controls.collections.stats`) while
+    // the field path only carries the group (`stats.3`), so match on the suffix too.
+    const holder = [...document.querySelectorAll('[data-edit-collection]')].find((el) => {
+      const held = String(el.getAttribute('data-edit-collection-path') || '');
+      return held === row.group || held.endsWith(`.${row.group}`);
+    });
+    if (!holder) return null;
+    let items = [];
+    try {
+      items = JSON.parse(holder.getAttribute('data-edit-collection-items') || '[]');
+    } catch {
+      items = [];
+    }
+    if (!Array.isArray(items) || !(row.index < items.length)) return null;
+    let hidden = [];
+    try {
+      hidden = JSON.parse(holder.getAttribute('data-edit-collection-hidden') || '[]');
+    } catch {
+      hidden = [];
+    }
+    return {
+      group: holder.getAttribute('data-edit-collection') || row.group,
+      path: row.group,
+      index: row.index,
+      items,
+      hidden: Array.isArray(hidden) ? hidden : [],
+    };
   };
 
   const removeListItem = (list, index) => {    const item = list.items[index];
@@ -1622,20 +1935,22 @@ export default function InlineEditLayer({ enabled }) {
   const toggleNavVisible = (id, visible) =>
     saveNav(menuRows.map((row) => (row.id === id ? { ...row, visible } : row)));
 
-  const addBlock = (kind, beforeOverride) => {
+  const addBlock = (kind, beforeOverride, at) => {
     const anchor = beforeOverride === undefined ? addBefore || '' : String(beforeOverride || '');
     const { rows, path } = readBlocks();
     const block = { ...makeBlock(kind, readCategory()), before: anchor };
-    saveKey(path, [...rows, block]);
+    // A palette element dropped on a section is inserted WHERE it was dropped,
+    // not blindly at the end (the drop reports `at` = hovered index + 1).
+    const pos = Number.isInteger(at) && at >= 0 && at <= rows.length ? at : rows.length;
+    const next = [...rows.slice(0, pos), block, ...rows.slice(pos)];
+    saveKey(path, next);
     // Keep the panel open so several sections can be added in one go.
-    const next = [...rows, block];
     setAdded(next);
     const where = anchor ? `above ${placementLabel(anchor)}` : 'at the end';
     setHint(`“${blockPlain(kind)[0]}” added ${where}.`);
     // Jump the canvas to the new section so the client sees where it landed.
     window.setTimeout(() => {
-      const at = next.length - 1;
-      const el = document.querySelector(`[data-edit-block="${at}"]`);
+      const el = document.querySelector(`[data-edit-block="${pos}"]`);
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 500);
   };
@@ -1675,16 +1990,34 @@ export default function InlineEditLayer({ enabled }) {
       setHint('Save did not confirm — check the connection and try again.');
     }, 15000);
   };
-  // Per-section look: one curated tone + one font token per rendered section.
+  // Per-section look: one curated tone + one font token + optional custom
+  // background / text hex per rendered section.
   const saveSectionSkin = (id, patch) => {
     const current = siteStyle.sectionStyle || {};
+    // Partial rows are the point: a client may set ONLY a background colour and
+    // keep the theme's tone/font, so the row survives unless everything is blank.
     const row = { tone: 'inherit', font: 'inherit', ...(current[id] || {}), ...patch };
+    const filled =
+      row.tone !== 'inherit' ||
+      row.font !== 'inherit' ||
+      Boolean(row.bg) ||
+      Boolean(row.ink);
     const next = { ...current };
-    if (row.tone === 'inherit' && row.font === 'inherit') delete next[id];
+    if (!filled) delete next[id];
     else next[id] = row;
     setSiteStyle((v) => ({ ...v, sectionStyle: next }));
     saveKey('theme_controls.section_style', next);
     setHint('Section style updated.');
+  };
+  // Show / hide one built-in section (the two shared bars today). Same key the
+  // renderer reads (`theme_controls.sections[id]`), so no extra renderer branch.
+  const saveSectionShown = (id, shown) => {
+    const next = { ...(siteStyle.sections || {}) };
+    if (shown) delete next[id];
+    else next[id] = false;
+    setSiteStyle((v) => ({ ...v, sections: next }));
+    saveKey('theme_controls.sections', next);
+    setHint(shown ? 'Bar shown again.' : 'Bar hidden — Restore it any time from Removed.');
   };
   // Per-section styling: one curated font token + one colour token.
   const saveBlockStyle = (index, patch) => {
@@ -1705,6 +2038,127 @@ export default function InlineEditLayer({ enabled }) {
       payload: row,
       page: sitePage,
     });
+  };
+
+  // ---------- Paint bucket: fill a background from the text toolbar ----------
+  // PowerPoint-style: the bucket sits in the text toolbar beside Bold / Italic /
+  // size / text colour, and offers two levels — the text itself and the whole
+  // section band. Both write the same keys the Theme tab writes, so a fill is
+  // never a one-off DOM patch:
+  //   text/element → theme_controls.field_styles.<key>.bg
+  //   added block  → blocks[i].bg
+  //   whole band   → theme_controls.section_style.<id>.bg
+  const FILL_SWATCHES = [
+    '#ffffff', '#f8fafc', '#0f172a', '#1e3a8a',
+    '#0f766e', '#166534', '#b91c1c', '#7c2d12',
+    '#f59e0b', '#fde68a', '#dbeafe', '#dcfce7',
+    '#fee2e2', '#ede9fe', '#f1f5f9', '#475569',
+  ];
+  const fillCandidatesFor = (el) => {
+    const out = [];
+    const field = el?.closest?.('[data-edit-key]');
+    if (field) {
+      out.push({ kind: 'field', key: field.getAttribute('data-edit-key'), label: 'This text', node: field });
+    }
+    // The outermost band wins: a theme section, else a client-added block.
+    const skin = el?.closest?.('[data-skin]');
+    if (skin) {
+      out.push({ kind: 'section', key: skin.getAttribute('data-skin'), label: 'Whole section', node: skin });
+    } else {
+      const block = el?.closest?.('[data-edit-block]');
+      if (block) {
+        out.push({
+          kind: 'block',
+          key: Number(block.getAttribute('data-edit-block')),
+          label: 'Whole section',
+          node: block,
+        });
+      }
+    }
+    return out;
+  };
+  const currentFill = (cand) => {
+    if (!cand) return '';
+    try {
+      if (cand.kind === 'field') {
+        const raw = JSON.parse(cand.node.getAttribute('data-edit-style') || '{}') || {};
+        return String(raw.bg || '');
+      }
+      if (cand.kind === 'block') {
+        const { rows } = readBlocks();
+        return String(rows[cand.key]?.bg || '');
+      }
+      return String((siteStyle.sectionStyle || {})[cand.key]?.bg || '');
+    } catch {
+      return '';
+    }
+  };
+  // `hex` empty = remove the fill and go back to the theme's own colour.
+  const applyFill = (cand, hex) => {
+    if (!cand) return;
+    const clean = /^#[0-9a-f]{6}$/i.test(String(hex || '')) ? String(hex).toLowerCase() : '';
+    if (cand.kind === 'field') {
+      let raw = {};
+      try {
+        raw = JSON.parse(cand.node.getAttribute('data-edit-style') || '{}') || {};
+      } catch {
+        raw = {};
+      }
+      const next = { ...raw };
+      if (clean) next.bg = clean;
+      else delete next.bg;
+      Object.keys(next).forEach((k) => {
+        if (next[k] === '' || next[k] == null) delete next[k];
+      });
+      saveKey(`theme_controls.field_styles.${String(cand.key).replace(/\./g, '__')}`, next);
+    } else if (cand.kind === 'block') {
+      const { rows, path } = readBlocks();
+      saveKey(
+        path,
+        rows.map((row, i) => {
+          if (i !== cand.key) return row;
+          const next = { ...row };
+          if (clean) next.bg = clean;
+          else delete next.bg;
+          return next;
+        })
+      );
+    } else {
+      const currentMap = siteStyle.sectionStyle || {};
+      const row = { ...(currentMap[cand.key] || {}) };
+      if (clean) row.bg = clean;
+      else delete row.bg;
+      const next = { ...currentMap };
+      const stillUsed = Object.keys(row).some((k) => row[k] && row[k] !== 'inherit');
+      if (stillUsed) next[cand.key] = row;
+      else delete next[cand.key];
+      setSiteStyle((v) => ({ ...v, sectionStyle: next }));
+      saveKey('theme_controls.section_style', next);
+    }
+    setHint(clean ? 'Colour filled — it saves with your changes.' : 'Colour reset to the theme default.');
+  };
+  // Levels offered for the element currently open in the editor.
+  const fillCandidates = fillCandidatesFor(target?.node);
+
+  // The fill popover is absolutely positioned inside the editor panel, so an
+  // open near the right edge used to spill out and add a horizontal scrollbar.
+  // Measure once on open and clamp the popover inside the panel's padding box.
+  const toggleFill = () => {
+    if (fillOpen) {
+      setFillOpen(false);
+      return;
+    }
+    const btn = fillBtnRef.current?.getBoundingClientRect();
+    const panel = boxRef.current?.getBoundingClientRect();
+    if (btn && panel) {
+      const gap = 8;
+      const popW = Math.min(212, Math.max(168, panel.width - gap * 2));
+      // The wrapper is `relative`, so the offset is measured from the button.
+      const minLeft = panel.left + gap - btn.left;
+      const maxLeft = panel.right - gap - popW - btn.left;
+      setFillAnchor({ left: Math.max(minLeft, Math.min(0, maxLeft)), width: popW });
+    }
+    setFillOpen(true);
   };
 
   // ---------- Pages: Add / Remove / Reorder (WordPress-style, id-addressed) ----------
@@ -1801,7 +2255,7 @@ export default function InlineEditLayer({ enabled }) {
       mode,
       section: sectionOf(key),
       tone: aiTone,
-      instruction: aiNote,
+      instruction: [aiNote, wordLimit > 0 ? `Keep it under ${wordLimit} words.` : ''].filter(Boolean).join(' '),
       fields: [{ key, label: fieldLabel(key), kind, current: draft }],
     });
   };
@@ -1851,6 +2305,21 @@ export default function InlineEditLayer({ enabled }) {
         .site-edit-icon:hover{outline:2px solid #EE6330;background:rgba(238,99,48,.09)}
         .site-edit-flash{outline:3px solid #EE6330 !important;outline-offset:-3px;transition:outline-color .2s}
       `}</style>
+
+      {/* Where the palette element will land. Follows the cursor over ANY part
+          of the page, so an empty page accepts a drop too. */}
+      {dropLine ? (
+        <div
+          data-edit-ui="1"
+          className="fixed pointer-events-none z-[10000]"
+          style={{ top: Math.max(0, dropLine.top - 2), left: Math.max(0, dropLine.left), width: Math.max(80, dropLine.width) }}
+        >
+          <div className="h-1 rounded-full bg-[#EE6330] shadow-[0_0_0_2px_rgba(238,99,48,.25)]" />
+          <div className="absolute -top-5 left-0 rounded bg-[#EE6330] px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-white shadow">
+            Drop here
+          </div>
+        </div>
+      ) : null}
 
       {/* One compact toggle — the panel itself holds Elements / Add / AI tone.
           When the theme is opened as its own page, ThemePreviewPage renders the
@@ -2190,7 +2659,7 @@ export default function InlineEditLayer({ enabled }) {
                           {page.label}
                           <span className="ml-1 text-slate-400">/{page.slug}</span>
                         </span>
-                        <button type="button" title="Open this page" onClick={() => postToParent({ action: 'open-page', id: page.id, slug: page.slug })} className="px-0.5 text-slate-400 hover:text-[#c2461c]">
+                        <button type="button" title="Open this page" onClick={() => openPageRow(page)} className="px-0.5 text-slate-400 hover:text-[#c2461c]">
                           <Link2 className="w-3 h-3" />
                         </button>
                         <button type="button" title="Duplicate" onClick={() => duplicatePage(page)} className="px-0.5 text-slate-400 hover:text-slate-700">
@@ -2272,8 +2741,25 @@ export default function InlineEditLayer({ enabled }) {
                         onDragStart={(e) => {
                           e.dataTransfer.effectAllowed = 'copy';
                           e.dataTransfer.setData('text/plain', `element:${b.kind}`);
+                          // The in-frame payload is unreliable, so the pipeline
+                          // reads the element kind from this ref instead.
+                          dragKindRef.current = b.kind;
+                          droppedRef.current = false;
+                          dragMovedRef.current = true;
                         }}
-                        onClick={() => addBlock(b.kind)}
+                        onDragEnd={() => {
+                          // Cleanup belongs to the window-level dragend handler,
+                          // which also clears the click guard a moment later.
+                        }}
+                        onClick={() => {
+                          // A cancelled drag used to land here and insert the
+                          // section at the panel dropdown. Only a real click adds.
+                          if (dragMovedRef.current) {
+                            dragMovedRef.current = false;
+                            return;
+                          }
+                          addBlock(b.kind);
+                        }}
                         title={`Add ${blockPlain(b.kind)[0]} — or drag it onto the page`}
                         className="cursor-grab rounded-lg border border-slate-200 px-1.5 py-1.5 text-left transition hover:border-[#EE6330] hover:bg-orange-50 active:cursor-grabbing"
                       >
@@ -2505,10 +2991,10 @@ export default function InlineEditLayer({ enabled }) {
                     })}
                   </div>
                   <label className="mt-1.5 flex items-center gap-1.5 rounded-lg border border-dashed border-slate-300 px-1.5 py-1">
-                    <input
-                      type="color"
+                    <ColorInput
                       value={siteStyle.brandColor || '#0f5132'}
-                      onChange={(e) => saveBrand(e.target.value)}
+                      onCommit={saveBrand}
+                      title="Brand colour"
                       className="h-5 w-6 cursor-pointer rounded border border-slate-200 bg-white p-0"
                     />
                     <span className="text-[9px] font-bold text-slate-600">
@@ -2570,7 +3056,8 @@ export default function InlineEditLayer({ enabled }) {
                   )}
                   {placements.map((p) => {
                     const skin = (siteStyle.sectionStyle || {})[p.id] || { tone: 'inherit', font: 'inherit' };
-                    const custom = skin.tone !== 'inherit' || skin.font !== 'inherit';
+                    const custom =
+                      skin.tone !== 'inherit' || skin.font !== 'inherit' || Boolean(skin.bg) || Boolean(skin.ink);
                     return (
                       <div key={p.id} className={`rounded-md border px-1.5 py-1 ${custom ? 'border-slate-300 bg-slate-50' : 'border-slate-200'}`}>
                         <div className="flex items-center gap-1">
@@ -2579,7 +3066,7 @@ export default function InlineEditLayer({ enabled }) {
                             <button
                               type="button"
                               title="Reset this section"
-                              onClick={() => saveSectionSkin(p.id, { tone: 'inherit', font: 'inherit' })}
+                              onClick={() => saveSectionSkin(p.id, { tone: 'inherit', font: 'inherit', bg: '', ink: '' })}
                               className="text-slate-400 hover:text-slate-700"
                             >
                               <RotateCcw className="w-3 h-3" />
@@ -2608,6 +3095,95 @@ export default function InlineEditLayer({ enabled }) {
                             <option value="serif">Serif</option>
                             <option value="mono">Mono</option>
                           </select>
+                        </div>
+                        {/* Custom hexes: this section's own background + text colour. */}
+                        <div className="mt-1 grid grid-cols-2 gap-1">
+                          <label
+                            title="Section background colour"
+                            className="flex min-w-0 items-center gap-1 rounded border border-slate-200 px-1 py-0.5"
+                          >
+                            <ColorInput
+                              value={skin.bg || '#ffffff'}
+                              onCommit={(hex) => saveSectionSkin(p.id, { bg: hex })}
+                              title="Section background colour"
+                              className="h-4 w-4 shrink-0 cursor-pointer rounded border border-slate-200 bg-white p-0"
+                            />
+                            <span className="min-w-0 truncate text-[9px] text-slate-500">Background</span>
+                          </label>
+                          <label
+                            title="Section text colour"
+                            className="flex min-w-0 items-center gap-1 rounded border border-slate-200 px-1 py-0.5"
+                          >
+                            <ColorInput
+                              value={skin.ink || '#0f172a'}
+                              onCommit={(hex) => saveSectionSkin(p.id, { ink: hex })}
+                              title="Section text colour"
+                              className="h-4 w-4 shrink-0 cursor-pointer rounded border border-slate-200 bg-white p-0"
+                            />
+                            <span className="min-w-0 truncate text-[9px] text-slate-500">Text</span>
+                          </label>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* 3b. BARS — the two shared strips every category theme renders. */}
+              <section className="overflow-hidden rounded-xl border border-slate-200">
+                <div className="border-b border-slate-100 bg-slate-50 px-2.5 py-1.5">
+                  <p className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-slate-500">
+                    <Layers className="w-3 h-3" /> Bars
+                  </p>
+                </div>
+                <div className="space-y-1.5 p-2">
+                  {[
+                    { id: 'top_bar', section: 'header_bar', label: 'Top utility bar', hint: 'Phone + email strip above the menu' },
+                    { id: 'notice_bar', section: 'notice_bar', label: 'Announcement bar', hint: 'The headline strip below it' },
+                  ].map((row) => {
+                    const skin = (siteStyle.sectionStyle || {})[row.id] || {};
+                    const shown = (siteStyle.sections || {})[row.section] !== false;
+                    return (
+                      <div key={row.id} className="rounded-md border border-slate-200 px-1.5 py-1">
+                        <div className="flex items-center gap-1">
+                          <span className="min-w-0 flex-1 truncate text-[10px] font-bold text-slate-700">{row.label}</span>
+                          <button
+                            type="button"
+                            title={shown ? 'Hide this bar' : 'Show this bar'}
+                            onClick={() => saveSectionShown(row.section, !shown)}
+                            className={`rounded px-1 py-0.5 text-[9px] font-bold ${
+                              shown ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'
+                            }`}
+                          >
+                            {shown ? 'Shown' : 'Hidden'}
+                          </button>
+                        </div>
+                        <p className="truncate text-[9px] text-slate-400">{row.hint}</p>
+                        <div className="mt-1 grid grid-cols-2 gap-1">
+                          <label
+                            title={`${row.label} background colour`}
+                            className="flex min-w-0 items-center gap-1 rounded border border-slate-200 px-1 py-0.5"
+                          >
+                            <ColorInput
+                              value={skin.bg || (row.id === 'top_bar' ? '#1e3a8a' : '#f59e0b')}
+                              onCommit={(hex) => saveSectionSkin(row.id, { bg: hex })}
+                              title={`${row.label} background colour`}
+                              className="h-4 w-4 shrink-0 cursor-pointer rounded border border-slate-200 bg-white p-0"
+                            />
+                            <span className="min-w-0 truncate text-[9px] text-slate-500">Background</span>
+                          </label>
+                          <label
+                            title={`${row.label} text colour`}
+                            className="flex min-w-0 items-center gap-1 rounded border border-slate-200 px-1 py-0.5"
+                          >
+                            <ColorInput
+                              value={skin.ink || (row.id === 'top_bar' ? '#ffffff' : '#111111')}
+                              onCommit={(hex) => saveSectionSkin(row.id, { ink: hex })}
+                              title={`${row.label} text colour`}
+                              className="h-4 w-4 shrink-0 cursor-pointer rounded border border-slate-200 bg-white p-0"
+                            />
+                            <span className="min-w-0 truncate text-[9px] text-slate-500">Text</span>
+                          </label>
                         </div>
                       </div>
                     );
@@ -3079,11 +3655,19 @@ export default function InlineEditLayer({ enabled }) {
         <div
           data-edit-panel="1"
           ref={boxRef}
-          className="fixed z-[10001] rounded-xl border border-orange-200 bg-white shadow-2xl p-2.5"
-          style={{ left, top, width, fontFamily: 'Inter, system-ui, sans-serif' }}
+          className="fixed z-[10001] rounded-xl border border-orange-200 bg-white shadow-2xl p-2.5 overflow-y-auto overscroll-contain"
+          style={{ left, top, width, maxHeight: Math.max(200, window.innerHeight - top - 8), fontFamily: 'Inter, system-ui, sans-serif' }}
         >
-          <div className="flex items-center justify-between gap-2 mb-1.5">
+          <div
+            onPointerDown={startDrag}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            title="Drag to move this panel"
+            className="flex cursor-move select-none touch-none items-center justify-between gap-2 mb-1.5"
+          >
             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#1D2B4F] truncate">
+              <GripVertical className="w-3 h-3 shrink-0 text-slate-300" />
               <Pencil className="w-3 h-3 text-[#EE6330]" /> {fieldLabel(key)}
             </span>
             <button type="button" onClick={() => setTarget(null)} className="text-gray-400 hover:text-gray-700">
@@ -3207,6 +3791,17 @@ export default function InlineEditLayer({ enabled }) {
                     <option key={s} value={s}>{s}</option>
                   ))}
                 </select>
+                <select
+                  value={wordLimitValue}
+                  onChange={(e) => applyFieldStyle({ maxw: e.target.value ? Number(e.target.value) : 'off' })}
+                  title="Text limit — maximum words for this field (default 20)"
+                  className={`h-5 rounded border px-0.5 text-[9px] font-semibold ${overLimit ? 'border-red-300 bg-red-50 text-red-600' : 'border-slate-200 bg-white text-slate-600'}`}
+                >
+                  <option value="">No limit</option>
+                  {[10, 20, 30, 50, 80].map((n) => (
+                    <option key={n} value={n}>{n} words</option>
+                  ))}
+                </select>
                 <label
                   title="Text colour"
                   className="relative h-5 w-5 rounded inline-flex items-center justify-center cursor-pointer hover:bg-white"
@@ -3214,13 +3809,96 @@ export default function InlineEditLayer({ enabled }) {
                 >
                   <span className="text-[11px] font-black leading-none">A</span>
                   <span className="absolute bottom-0.5 left-1 right-1 h-[3px] rounded" style={{ backgroundColor: fieldStyle.color || '#1d2b4f' }} />
-                  <input
-                    type="color"
+                  <ColorInput
                     value={fieldStyle.color || '#1d2b4f'}
-                    onChange={(e) => applyColor(e.target.value)}
+                    onCommit={applyColor}
+                    title="Text colour"
                     className="absolute inset-0 opacity-0 cursor-pointer"
                   />
                 </label>
+                {/* Paint bucket — PowerPoint's fill, right here in the toolbar. */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    ref={fillBtnRef}
+                    onClick={toggleFill}
+                    title="Fill colour — this text or the whole section"
+                    className={`relative h-5 w-5 rounded inline-flex items-center justify-center hover:bg-white ${
+                      fillOpen ? 'bg-[#1D2B4F] text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    <PaintBucket className="w-3.5 h-3.5" />
+                    <span
+                      className="absolute bottom-0.5 left-1 right-1 h-[3px] rounded"
+                      style={{ backgroundColor: currentFill(fillCandidates[Math.min(fillIndex, Math.max(fillCandidates.length - 1, 0))]) || 'transparent' }}
+                    />
+                  </button>
+                  {fillOpen && (
+                    <div
+                      className="absolute top-7 z-30 rounded-xl border border-orange-200 bg-white p-2 shadow-2xl"
+                      style={{ left: fillAnchor.left, width: fillAnchor.width }}
+                    >
+                      <div className="mb-1.5 flex items-center justify-between gap-1">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#1D2B4F]">
+                          <PaintBucket className="h-3 w-3 text-[#EE6330]" /> Fill
+                        </span>
+                        <button type="button" onClick={() => setFillOpen(false)} className="text-slate-400 hover:text-slate-700">
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      {/* Two levels, PowerPoint style: the text, or its whole band. */}
+                      <div className="mb-1.5 flex flex-wrap gap-1">
+                        {fillCandidates.length === 0 && (
+                          <span className="text-[9px] text-slate-400">Nothing fillable here.</span>
+                        )}
+                        {fillCandidates.map((c, i) => (
+                          <button
+                            key={`${c.kind}-${c.key}`}
+                            type="button"
+                            onClick={() => setFillIndex(i)}
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                              Math.min(fillIndex, fillCandidates.length - 1) === i
+                                ? 'bg-[#1D2B4F] text-white'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            {c.label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="grid grid-cols-8 gap-1">
+                        {FILL_SWATCHES.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            title={hex}
+                            onClick={() => applyFill(fillCandidates[Math.min(fillIndex, fillCandidates.length - 1)], hex)}
+                            className="aspect-square w-full rounded border border-slate-200 transition hover:scale-110"
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                      <div className="mt-1.5 flex items-center gap-1">
+                        <label className="flex min-w-0 flex-1 items-center gap-1 rounded border border-slate-200 px-1 py-0.5">
+                          <ColorInput
+                            value={currentFill(fillCandidates[Math.min(fillIndex, Math.max(fillCandidates.length - 1, 0))]) || '#ffffff'}
+                            onCommit={(hex) => applyFill(fillCandidates[Math.min(fillIndex, fillCandidates.length - 1)], hex)}
+                            title="Any fill colour"
+                            className="h-5 w-5 shrink-0 cursor-pointer rounded border border-slate-200 bg-white p-0"
+                          />
+                          <span className="min-w-0 truncate text-[9px] text-slate-500">Any colour</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => applyFill(fillCandidates[Math.min(fillIndex, fillCandidates.length - 1)], '')}
+                          className="rounded border border-slate-200 px-1.5 py-1 text-[9px] font-bold text-slate-600 hover:bg-slate-50"
+                        >
+                          Reset
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
                 <span className="mx-0.5 h-4 w-px bg-slate-200" />
                 {[['left', AlignLeft], ['center', AlignCenter], ['right', AlignRight]].map(([id, Icon]) => (
                   <button
@@ -3326,9 +4004,16 @@ export default function InlineEditLayer({ enabled }) {
                 className="w-full whitespace-pre-wrap break-words rounded-md border border-gray-200 bg-white px-2 py-1.5 text-[11px] leading-relaxed text-[#1D2B4F] focus:outline-none focus:border-[#EE6330] focus:ring-2 focus:ring-orange-100"
                 style={{ minHeight: isLongField(key, kind) ? 76 : 34, maxHeight: 190, overflowY: 'auto' }}
               />
-              <p className="text-[9px] leading-tight text-slate-400">
-                Select text to bold / italic / resize just that part — like Word. Nothing is final until Save.
-              </p>
+              <div className="flex items-center justify-between gap-1">
+                <p className="text-[9px] leading-tight text-slate-400">
+                  Drag this panel by its title bar · select text to bold / italic / resize. Nothing is final until Save.
+                </p>
+                {wordLimit > 0 && (
+                  <span className={`shrink-0 text-[9px] font-bold ${overLimit ? 'text-red-600' : 'text-slate-400'}`}>
+                    {draftWords}/{wordLimit} words
+                  </span>
+                )}
+              </div>
             {listTarget && (
               <div className="rounded-md bg-slate-50 border border-slate-200 px-1.5 py-1 space-y-1">
                 <div className="flex items-center gap-1">
@@ -3375,17 +4060,71 @@ export default function InlineEditLayer({ enabled }) {
                 />
               </div>
             )}
-            <div className="flex items-center justify-end gap-1.5">
+            <div className="sticky bottom-0 -mx-2.5 -mb-2.5 mt-1.5 flex items-center justify-end gap-1.5 border-t border-slate-100 bg-white px-2.5 py-1.5">
               {hint && <span className="mr-auto text-[9px] text-[#c2461c]">{hint}</span>}
               <button
                 type="button"
                 onClick={() => {
                   // Remove the whole element (a stats card, a highlight…) or the
-                  // single field. Restore from the toggle brings it back, so this
-                  // never destroys the theme itself.
+                  // single field. A whole ROW is deleted outright (with an undo
+                  // entry) — hiding its index used to blank a different card as
+                  // soon as any card was added or removed.
                   const path = targetPath();
                   if (!path) return;
+                  const rowTarget = rowTargetFor(path);
                   setTarget(null);
+                  // The announcement bar is a real section, not a field: removing
+                  // its text switches the whole strip off (restorable as a section).
+                  const barId = path === 'theme_controls.texts.notice_bar_text' ? 'notice_bar' : '';
+                  if (barId) {
+                    markEdit();
+                    postToParent({
+                      action: 'update',
+                      key: 'theme_controls.sections',
+                      value: { ...(siteStyle.sections || {}), [barId]: false },
+                      removal: {
+                        kind: 'section',
+                        label: 'Announcement bar',
+                        section: 'Bars',
+                        path: barId,
+                        index: 0,
+                        page: sitePage,
+                      },
+                    });
+                    setHint('Bar hidden — bring it back from Removed any time.');
+                    return;
+                  }
+                  if (rowTarget) {
+                    const meta = collectionMeta(rowTarget.group);
+                    if (!canRemoveRow(rowTarget.group, rowTarget.items)) return;
+                    const dropped = rowTarget.items[rowTarget.index];
+                    const next = rowTarget.items.filter((_v, i) => i !== rowTarget.index);
+                    const nextHidden = shiftHiddenPaths(rowTarget.hidden, rowTarget.path, {
+                      type: 'remove',
+                      index: rowTarget.index,
+                    });
+                    markEdit();
+                    postToParent({
+                      action: 'update',
+                      key: rowTarget.path,
+                      value: next,
+                      // One PUT: the row, its undo entry and the renumbered
+                      // hidden paths travel together.
+                      hidden:
+                        JSON.stringify(nextHidden) !== JSON.stringify(rowTarget.hidden) ? nextHidden : undefined,
+                      removal: {
+                        kind: 'row',
+                        label: collectionLabel(rowTarget.group, dropped, rowTarget.index),
+                        section: meta.label,
+                        path: rowTarget.path,
+                        index: rowTarget.index,
+                        payload: dropped ?? null,
+                        page: sitePage,
+                      },
+                    });
+                    setHint(`${meta.one} removed — Restore to bring it back.`);
+                    return;
+                  }
                   postToParent({
                     action: 'hide-item',
                     path: groupPathFor(path),

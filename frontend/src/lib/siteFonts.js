@@ -3,6 +3,8 @@
 //   { family: 'inter', scope: 'all' | 'heading' | 'body', weight: 'regular' | 'medium' | 'semibold' | 'bold' }
 // An empty / "default" family means "use the theme's own font" (reset to default).
 
+import { ensureText } from './colorSafe';
+
 export const FONT_CATALOG = [
   { id: 'default', label: 'Theme default (recommended)', stack: '' },
   { id: 'inter', label: 'Inter — modern UI', stack: "'Inter', system-ui, -apple-system, sans-serif" },
@@ -148,7 +150,7 @@ const SECTION_FONT_STACKS = {
  * ({ s600, s700, hex }), `headingStack` the theme's own heading font.
  * Returns undefined when the section keeps the theme look.
  */
-export function sectionStyle(block, pal = {}, headingStack = '') {
+export function sectionStyle(block, pal = {}, headingStack = '', paper = '#ffffff') {
   const scope = String(block?.font || 'inherit').toLowerCase();
   const token = String(block?.color || 'inherit').toLowerCase();
   const style = {};
@@ -167,7 +169,9 @@ export function sectionStyle(block, pal = {}, headingStack = '') {
           : token === 'light'
             ? '#ffffff'
             : '';
-  if (hex) style['--sec-color'] = hex;
+  // A text token must read on the section's own paper: a pale brand used as the
+  // accent colour, or "light" text on a white block, would otherwise vanish.
+  if (hex) style['--sec-color'] = ensureText(hex, paper, 3.2);
   Object.keys(style).forEach((k) => style[k] === undefined && delete style[k]);
   return Object.keys(style).length ? style : undefined;
 }

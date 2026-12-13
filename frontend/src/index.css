@@ -32,6 +32,14 @@ body {
   color: #1d2b4f;
 }
 
+/* In the site editor the top-right corner holds the toolbar and the Elements /
+   Add / Theme panel. A global top-right toast would cover those controls, so
+   while the editor is mounted the stack moves to the bottom edge (X stays). */
+body[data-site-editor='1'] [data-sonner-toaster][data-y-position='top'] {
+  top: auto !important;
+  bottom: var(--offset-bottom, 1rem) !important;
+}
+
 /* Public school sites use a fixed navbar — keep hash targets clear of it. */
 [id] {
   scroll-margin-top: 5.5rem;

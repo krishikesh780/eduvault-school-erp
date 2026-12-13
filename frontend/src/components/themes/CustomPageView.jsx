@@ -1,8 +1,7 @@
 import React from 'react';
 import { Check, Plus, Trash2 } from 'lucide-react';
-import { resolveMediaUrl } from '../../api/client';
 import { postToParent } from '../../lib/inlineEditor';
-import CustomBlocks from './CustomBlocks';
+import CustomBlocks, { AutoPhoto } from './CustomBlocks';
 import useSiteInlineEdit from './useSiteInlineEdit';
 
 // One client-added page (Add → Page). Rendered by every theme family, so a page
@@ -49,17 +48,19 @@ export default function CustomPageView({ page, controls = {}, pal = {}, index = 
 
       <div className="max-w-4xl mx-auto px-5 sm:px-8 py-12 sm:py-16 space-y-6">
         {page?.image ? (
-          <img
-            src={resolveMediaUrl(page.image)}
-            {...edImg(`${path}.image`)}
+          <AutoPhoto
+            src={page.image}
             alt={title}
-            className="w-full max-h-[420px] object-cover rounded-2xl border border-slate-100"
+            ratio="aspect-[16/9]"
+            maxH="max-h-[380px]"
+            className="rounded-2xl border border-slate-100"
+            editAttrs={edImg(`${path}.image`)}
           />
         ) : (
           editMode && (
             <div
               {...edImg(`${path}.image`)}
-              className="w-full h-28 rounded-2xl border-2 border-dashed border-slate-200 flex items-center justify-center text-[11px] font-semibold text-slate-400"
+              className="flex aspect-[16/9] w-full max-h-[380px] items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 text-[11px] font-semibold text-slate-400"
             >
               Click to add a page image
             </div>

@@ -123,6 +123,10 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
   // Live website meta (photo limits etc.) for handlers mounted once.
   const websiteRef = useRef(null);
   websiteRef.current = website;
+  // Save guards: the JSON the server last confirmed, plus a single in-flight PUT.
+  const lastSentRef = useRef('');
+  const inflightRef = useRef(false);
+  const queuedRef = useRef(null);
   // Whole-document undo / redo history, same model as the theme preview page.
   const undoRef = useRef([]);
   const redoRef = useRef([]);
@@ -144,6 +148,17 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
+
+  // While the visual editor is mounted, the top-right corner is taken by the
+  // toolbar and the 300px panel — a global top-right toast lands straight on
+  // top of them. This flag lets index.css move toasts to the bottom edge.
+  useEffect(() => {
+    const root = document.body;
+    root.dataset.siteEditor = '1';
+    return () => {
+      delete root.dataset.siteEditor;
+    };
+  }, []);
 
   // Pages mirror the theme: same labels/order as the client's live navbar.
   const tabs = useMemo(() => {
@@ -326,14 +341,33 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
 
   // Save a patch from the live page, then refresh the frame so the client sees
   // exactly what the world sees (server-normalised values included).
+  //
+  // A colour drag used to fire one PUT per pixel ("Saved saved saved"). Three
+  // guards keep the write count honest: an unchanged payload is skipped, only one
+  // request is in flight at a time, and a burst collapses to its newest state
+  // instead of queueing every intermediate one.
   async function persist(next, okMsg) {
     if (!next) return;
     pushHistory(dataRef.current);
     dataRef.current = next;
     setData(next);
+    if (inflightRef.current) {
+      // Coalesce: the newest state wins, intermediate frames are dropped.
+      queuedRef.current = { next, okMsg };
+      return;
+    }
+    await send(next, okMsg);
+  }
+
+  async function send(next, okMsg) {
+    const payload = JSON.stringify(next);
+    if (payload === lastSentRef.current) return;
+    inflightRef.current = true;
     try {
       const res = await apiFetch(`${base}/site-content`, { method: 'PUT', body: JSON.stringify(next) });
-      toast.success(okMsg || 'Saved — live on the site');
+      lastSentRef.current = payload;
+      // One toast for the whole burst — a stacked "Saved" wall reads as a bug.
+      toast.success(okMsg || 'Saved — live on the site', { id: 'site-save' });
       if (res.website) onSaved?.(res.website);
       // Push the stored copy straight into the frame so it re-renders in place.
       // A full reload used to reset the editor panel, which made every nav
@@ -347,6 +381,11 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
     } catch (err) {
       toast.error(err.message || 'Save failed');
       reloadFrame();
+    } finally {
+      inflightRef.current = false;
+      const queued = queuedRef.current;
+      queuedRef.current = null;
+      if (queued) await send(queued.next, queued.okMsg);
     }
   }
 
@@ -360,7 +399,12 @@ export default function AdminSitePagesEditor({ schoolId, website, onSaved, scope
         // deletion (a photo, list item, section or menu link), so the site JSON
         // and its recovery ledger are stored in the same PUT.
         const patched = setPath(dataRef.current || {}, msg.key, msg.value);
-        persist(msg.removal ? withRemoval(patched, makeRemoval(msg.removal)) : patched);
+        // `hidden` carries the renumbered whole-row paths for the same change,
+        // so one PUT stores the array, the ledger and the hidden list together.
+        const next = Array.isArray(msg.hidden)
+          ? setPath(patched, 'theme_controls.hidden_items', msg.hidden)
+          : patched;
+        persist(msg.removal ? withRemoval(next, makeRemoval(msg.removal)) : next);
       } else if (msg.action === 'page-state') {
         // The site tells us which page is open and which pages exist, because
         // only it knows the theme's real navbar. The switcher below mirrors it.

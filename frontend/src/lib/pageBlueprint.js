@@ -12,6 +12,7 @@ export const PAGE_SECTIONS = [
   { kind: 'cards', label: 'Cards', hint: 'Three boxes side by side' },
   { kind: 'stats', label: 'Numbers', hint: 'Four numbers in a row' },
   { kind: 'table', label: 'Table', hint: 'Rows & columns of details' },
+  { kind: 'links', label: 'Useful links', hint: 'Table or list of links' },
   { kind: 'gallery', label: 'Photo grid', hint: 'A block of photos' },
   { kind: 'icons', label: 'Icon row', hint: 'Icons with labels' },
   { kind: 'cta', label: 'Closing CTA', hint: 'Headline with a button' },
@@ -30,8 +31,9 @@ export function suggestSections(label) {
   if (/about|story|vision|mission|history/.test(t)) return pick(['split', 'cards', 'stats', 'cta']);
   if (/contact|reach|visit|location/.test(t)) return pick(['text', 'cards', 'cta']);
   if (/rule|policy|discipline|uniform|term/.test(t)) return pick(['text', 'list', 'table']);
+  if (/link|refund|payment|portal|resource|download|tool|form/.test(t)) return pick(['text', 'links', 'list', 'cta']);
   if (/transport|facilit|infra|lab|library|sport/.test(t)) return pick(['text', 'list', 'gallery', 'cta']);
-  if (/faq|question|help|support/.test(t)) return pick(['text', 'list', 'cta']);
+  if (/faq|question|help|support/.test(t)) return pick(['text', 'list', 'links', 'cta']);
   if (/faculty|teacher|staff|team|mentor/.test(t)) return pick(['split', 'cards', 'cta']);
   if (/academic|curricul|syllab|subject|program/.test(t)) return pick(['text', 'list', 'table', 'cta']);
   return pick(['text', 'cards', 'cta']);
