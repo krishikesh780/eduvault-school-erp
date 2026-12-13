@@ -2,6 +2,7 @@ import { LayoutDashboard, LogIn } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { homePathFor } from '../../lib/homePath';
+import { appHref } from '../../lib/tenantHost';
 import useSiteInlineEdit from './useSiteInlineEdit';
 
 /**
@@ -25,7 +26,9 @@ export default function NavLoginButton({
   // cached session instantly), so a signed-in admin never sees "Login".
   const authed = Boolean(school);
   const compact = size === 'sm';
-  const href = authed ? homePathFor(school) : to;
+  // On a client domain `/dashboard` falls into the catch-all route and reopens
+  // the public site, so a signed-in admin needs the absolute app URL.
+  const href = authed ? appHref(homePathFor(school)) : to;
   const fallback = authed ? 'Dashboard' : 'Login';
   const { et } = useSiteInlineEdit({ theme_controls: controls });
   const label = et(controls, authed ? 'btn_dashboard' : 'btn_login', fallback);

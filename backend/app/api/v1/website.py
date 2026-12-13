@@ -13299,10 +13299,25 @@ def public_hosting_settings():
 
 @router.get("/public/resolve-host")
 def public_resolve_host(request: Request, host: Optional[str] = Query(None), db: Session = Depends(get_db)):
-    """Map a request host (subdomain or custom domain) to a published school slug."""
+    """Map a request host (subdomain or custom domain) to a published school slug.
+
+    `app_base_url` is the origin the SPA must send sign-in traffic to. A client
+    domain cannot host the app's login page (only the public site is served
+    there), and the apex is the marketing site, so the client's browser has no way
+    to guess the real app host — it has to be told.
+    """
     raw_host = _request_public_host(request, host)
     if not raw_host:
         raise HTTPException(status_code=400, detail="Host is required.")
+
+    def _out(matched: bool, slug: str, kind: str) -> dict:
+        return {
+            "matched": matched,
+            "slug": slug,
+            "kind": kind,
+            "root_domain": _root_domain(),
+            "app_base_url": _hosting_base_url(),
+        }
 
     bare = _clean_domain(raw_host)
 
@@ -13311,8 +13326,8 @@ def public_resolve_host(request: Request, host: Optional[str] = Query(None), db:
     if label:
         site = db.query(SchoolWebsite).filter(SchoolWebsite.slug == label).first()
         if site and site.is_published:
-            return {"matched": True, "slug": site.slug, "kind": "subdomain", "root_domain": _root_domain()}
-        return {"matched": False, "slug": "", "kind": "subdomain", "root_domain": _root_domain()}
+            return _out(True, site.slug, "subdomain")
+        return _out(False, "", "subdomain")
 
     # 2) Verified custom domain (with or without www)
     bare = _clean_domain(raw_host)
@@ -13327,9 +13342,9 @@ def public_resolve_host(request: Request, host: Optional[str] = Query(None), db:
         .first()
     )
     if site:
-        return {"matched": True, "slug": site.slug, "kind": "custom_domain", "root_domain": _root_domain()}
+        return _out(True, site.slug, "custom_domain")
 
-    return {"matched": False, "slug": "", "kind": "none", "root_domain": _root_domain()}
+    return _out(False, "", "none")
 
 
 @router.get("/public/school-by-host")

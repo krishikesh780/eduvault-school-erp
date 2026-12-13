@@ -84,9 +84,8 @@ def test_feature_gated_module_is_dropped_without_its_flag():
     ["dpia@eduvault.in", "xaviers@eduvault.in", "greenwood@eduvault.in"],
 )
 def test_tenant_sidebar_only_lists_testable_modules(email):
-    from fastapi.testclient import TestClient
-
     from app.main import app
+    from fastapi.testclient import TestClient
 
     with TestClient(app) as client:
         login = client.post("/api/v1/auth/login", json={"email": email, "password": "demo123"})

@@ -1376,6 +1376,37 @@ def test_hostinger_replaces_a_conflicting_cname_at_apex(monkeypatch):
 
 
 # ── one host, one tenant (API level) ───────────────────────────────────────
+def test_resolve_host_reports_the_real_app_origin(monkeypatch):
+    """A client domain cannot guess the app origin — the server has to report it.
+
+    `livicafe.in/login` used to redirect to the apex (`selectionaim.com`), which
+    is the marketing site, so the app login was never reached.
+    """
+    from app.api.v1 import website as website_mod
+
+    monkeypatch.setattr(website_mod, "_hosting_base_url", lambda: "https://smartweb.selectionaim.com")
+
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        admin = _admin(client)
+        domain = f"appurl-{uuid.uuid4().hex[:8]}.in"
+        saved = client.put(
+            f"/api/v1/website/admin/clients/{sid}/dns",
+            json={"custom_domain": domain},
+            headers=admin,
+        )
+        assert saved.status_code == 200, saved.text
+
+        custom = client.get("/api/v1/public/resolve-host", params={"host": domain})
+        assert custom.status_code == 200, custom.text
+        assert custom.json()["app_base_url"] == "https://smartweb.selectionaim.com"
+
+        sub = client.get("/api/v1/public/resolve-host", params={"host": "gd-school.selectionaim.com"})
+        assert sub.status_code == 200, sub.text
+        assert sub.json()["app_base_url"] == "https://smartweb.selectionaim.com"
+        assert sub.json()["kind"] == "subdomain"
+
+
 def test_save_rejects_a_domain_owned_by_another_client():
     with TestClient(app) as client:
         _, first, _ = _register(client)
