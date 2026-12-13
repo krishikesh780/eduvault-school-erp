@@ -164,7 +164,6 @@ export default function App() {
   // live website for every path (no admin/login routes are exposed there).
   const tenant = tenantSlug();
   const customHost = !tenant && isCustomHost();
-  const brandName = useBrandName();
 
   // Client *custom* domain hosting: livicafe.in (any host that is not ours) is
   // resolved server-side to a school slug, then rendered like a tenant subdomain.
@@ -194,10 +193,12 @@ export default function App() {
 
   const hostedTenant = tenant || customTenant;
 
-  // Never paint the platform landing/login on a client host: until the host is
-  // resolved the visitor would see the marketing site at their own domain.
+  // Never paint the platform landing/login on a client host. The skeleton is the
+  // same one the client's site paints while it loads: a SmartWeb splash here
+  // read as "SmartWeb first, then the client", and the tab title/favicon are now
+  // the client's from the first byte (backend shell meta).
   if ((customHost || tenant) && !resolved) {
-    return <PageSkeleton variant="splash" label={brandName} />;
+    return <PageSkeleton variant="site" />;
   }
 
   if (!hostedTenant && customHost) {

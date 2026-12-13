@@ -13297,6 +13297,32 @@ def public_hosting_settings():
     }
 
 
+def _public_site_for_host(db: Session, raw_host: str) -> Tuple[Optional[SchoolWebsite], str]:
+    """The published site served on `raw_host`, plus how the host matched.
+
+    Subdomain label first, then a client's own domain with or without `www`.
+    An unpublished site never matches, so a draft stays unreachable from the
+    internet. Callers that need to distinguish "no site here" from "draft here"
+    still get the `kind`, so the panel copy can stay specific.
+    """
+    bare = _clean_domain(raw_host)
+    if not bare:
+        return None, "none"
+    label = _subdomain_from_host(bare)
+    if label:
+        site = db.query(SchoolWebsite).filter(SchoolWebsite.slug == label).first()
+        if site and site.is_published:
+            return site, "subdomain"
+        return None, "subdomain"
+    candidates = {bare, bare[4:] if bare.startswith("www.") else f"www.{bare}"}
+    site = (
+        db.query(SchoolWebsite)
+        .filter(func.lower(SchoolWebsite.custom_domain).in_(list(candidates)), SchoolWebsite.is_published.is_(True))
+        .first()
+    )
+    return (site, "custom_domain") if site else (None, "none")
+
+
 @router.get("/public/resolve-host")
 def public_resolve_host(request: Request, host: Optional[str] = Query(None), db: Session = Depends(get_db)):
     """Map a request host (subdomain or custom domain) to a published school slug.
@@ -13319,32 +13345,103 @@ def public_resolve_host(request: Request, host: Optional[str] = Query(None), db:
             "app_base_url": _hosting_base_url(),
         }
 
-    bare = _clean_domain(raw_host)
-
-    # 1) Subdomain of the SaaS root domain  →  <slug>.<root>
-    label = _subdomain_from_host(bare)
-    if label:
-        site = db.query(SchoolWebsite).filter(SchoolWebsite.slug == label).first()
-        if site and site.is_published:
-            return _out(True, site.slug, "subdomain")
-        return _out(False, "", "subdomain")
-
-    # 2) Verified custom domain (with or without www)
-    bare = _clean_domain(raw_host)
-    candidates = {bare}
-    if bare.startswith("www."):
-        candidates.add(bare[4:])
-    else:
-        candidates.add(f"www.{bare}")
-    site = (
-        db.query(SchoolWebsite)
-        .filter(func.lower(SchoolWebsite.custom_domain).in_(list(candidates)), SchoolWebsite.is_published.is_(True))
-        .first()
-    )
+    site, kind = _public_site_for_host(db, raw_host)
     if site:
-        return _out(True, site.slug, "custom_domain")
+        return _out(True, site.slug, kind)
+    return _out(False, "", kind)
 
-    return _out(False, "", "none")
+
+# ---- HTML shell meta for client hosts ------------------------------------
+# Social crawlers (WhatsApp, Facebook, Instagram, X, LinkedIn) do not run JS, so
+# a client link preview is decided by the first HTML response — the SPA's own
+# document.title/og tags are invisible to them. The shell is rendered per
+# request, so the client's brand and share card are injected there instead.
+_SHELL_DESCRIPTION_LIMIT = 200
+
+
+def _abs_media_url(value: str, host: str, scheme: str) -> str:
+    """Make a stored media path absolute; crawlers reject relative og:image URLs."""
+    url = str(value or "").strip()
+    if not url:
+        return ""
+    if url.startswith("//"):
+        return f"{scheme}:{url}"
+    if re.match(r"^https?://", url, re.I):
+        return url
+    if url.startswith("/"):
+        return f"{scheme}://{host}{url}"
+    return url
+
+
+def _first_media_url(values) -> str:
+    """First usable image URL from a mix of strings and media dicts."""
+    for value in values:
+        if isinstance(value, dict):
+            value = value.get("url") or value.get("image_url") or value.get("photo_url") or ""
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
+
+
+def _shell_description(*candidates: str) -> str:
+    for raw in candidates:
+        text = re.sub(r"\s+", " ", str(raw or "")).strip()
+        if not text:
+            continue
+        if len(text) <= _SHELL_DESCRIPTION_LIMIT:
+            return text
+        return text[: _SHELL_DESCRIPTION_LIMIT].rstrip() + "…"
+    return ""
+
+
+def _shell_image(site: SchoolWebsite) -> str:
+    """The client's own picture for the share card: hero, photo, gallery, logo."""
+    hero = _parse_theme_images(getattr(site, "theme_images_json", "")).get("hero_campus", "")
+    photos = _first_media_url(_list_from_json(getattr(site, "photos_json", "")))
+    gallery = ""
+    raw_gallery = getattr(site, "gallery_json", "")
+    if raw_gallery and not _is_empty_json_list(raw_gallery):
+        gallery = _first_media_url(
+            row.get("photo_url") for row in _parse_gallery(raw_gallery) if isinstance(row, dict)
+        )
+    return _first_media_url([hero, photos, gallery, getattr(site, "logo_url", "")])
+
+
+def public_shell_meta(request: Request, db: Session) -> Optional[Dict[str, Any]]:
+    """Own title, description, share card and canonical for a client host.
+
+    Returns `None` on the platform's own hosts so SmartWeb keeps its own tags.
+    """
+    host = _clean_domain(_request_public_host(request))
+    if not host:
+        return None
+    site, _kind = _public_site_for_host(db, host)
+    if not site:
+        return None
+
+    school = db.query(School).filter(School.id == site.school_id).first()
+    category = (getattr(school, "business_category", "") or "") if school else ""
+    scheme = _public_scheme()
+    # A client's own domain is already their home: `www.` and the apex must not
+    # become two different canonical URLs.
+    site_host = host[4:] if host.startswith("www.") else host
+    brand = (site.brand_name or "").strip() or (school.school_name if school else "") or site.slug
+    tagline = (site.tagline or "").strip()
+    title = f"{brand} | {tagline}" if tagline else brand
+    theme = _theme_by_key(db, site.theme_color) if db is not None else None
+    icon = _abs_media_url(site.logo_url or "", site_host, scheme) or f"{_hosting_base_url()}/favicon.svg"
+    return {
+        "host": site_host,
+        "title": title,
+        "description": _shell_description(site.hero_subtitle, site.about_description, tagline),
+        "site_name": brand,
+        "image": _abs_media_url(_shell_image(site), site_host, scheme)
+        or f"{_hosting_base_url()}/og/smartweb-share.png",
+        "canonical": f"{scheme}://{site_host}{_public_site_path(category, site.slug)}",
+        "icon": icon,
+        "theme_color": (theme.accent if theme and theme.accent else ""),
+    }
 
 
 @router.get("/public/school-by-host")

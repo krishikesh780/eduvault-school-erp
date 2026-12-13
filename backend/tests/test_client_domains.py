@@ -1430,5 +1430,183 @@ def test_save_rejects_a_domain_owned_by_another_client():
         assert domain in res.text
 
 
+# ── client shell meta: tab title + share preview ───────────────────────────
+def _publish_site(sid: int, **fields):
+    """Publish a tenant's site with the branding a share card needs."""
+    from app.api.v1.website import build_website_for_school
+    from app.db.database import SessionLocal
+    from app.models.models import School, SchoolWebsite
+
+    db = SessionLocal()
+    try:
+        site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == sid).first()
+        if site is None:
+            school = db.query(School).filter(School.id == sid).first()
+            site = build_website_for_school(db, school)
+        site.is_published = True
+        for key, value in fields.items():
+            setattr(site, key, value)
+        db.commit()
+        return site.slug
+    finally:
+        db.close()
+
+
+def _shell_request(host: str):
+    from starlette.requests import Request
+
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "query_string": b"",
+            "headers": [(b"host", b"eduvault-api-abc.run.app"), (b"x-forwarded-host", host.encode())],
+        }
+    )
+
+
+def test_shell_meta_is_the_clients_own_brand_and_share_card():
+    """A shared client link must preview the client, not SmartWeb."""
+    from app.api.v1.website import public_shell_meta
+    from app.db.database import SessionLocal
+
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        domain = f"share-{uuid.uuid4().hex[:8]}.in"
+        slug = _publish_site(
+            sid,
+            custom_domain=domain,
+            brand_name="Kumar & Sons",
+            tagline="Tax and compliance",
+            hero_subtitle="GST, ITR and audit support for growing businesses.",
+            logo_url="/uploads/brand/kumar.png",
+            theme_images_json=json.dumps({"hero_campus": "/uploads/brand/hero.jpg"}),
+            photos_json="[]",
+            gallery_json="[]",
+        )
+
+        db = SessionLocal()
+        try:
+            meta = public_shell_meta(_shell_request(f"www.{domain}"), db)
+        finally:
+            db.close()
+
+    assert meta is not None
+    assert meta["title"] == "Kumar & Sons | Tax and compliance"
+    assert meta["site_name"] == "Kumar & Sons"
+    assert meta["description"].startswith("GST, ITR")
+    # Hero beats logo, and crawlers reject relative URLs.
+    assert meta["image"] == f"https://{domain}/uploads/brand/hero.jpg"
+    # `www.` and the apex are one site, so the canonical never carries www.
+    assert meta["canonical"] == f"https://{domain}/tax/{slug}"
+    assert meta["icon"] == f"https://{domain}/uploads/brand/kumar.png"
+
+
+def test_shell_meta_falls_back_to_uploads_photo_then_platform_card():
+    from app.api.v1.website import public_shell_meta
+    from app.db.database import SessionLocal
+
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        domain = f"share2-{uuid.uuid4().hex[:8]}.in"
+        _publish_site(
+            sid,
+            custom_domain=domain,
+            brand_name="Bare Site",
+            theme_images_json="{}",
+            photos_json=json.dumps([{"url": "/uploads/site/photo.jpg"}]),
+            gallery_json="[]",
+            logo_url="",
+        )
+        db = SessionLocal()
+        try:
+            meta = public_shell_meta(_shell_request(domain), db)
+        finally:
+            db.close()
+    assert meta["image"] == f"https://{domain}/uploads/site/photo.jpg"
+
+
+def test_shell_meta_ignores_apex_and_unpublished_sites():
+    from app.api.v1.website import public_shell_meta
+    from app.db.database import SessionLocal
+
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        domain = f"share3-{uuid.uuid4().hex[:8]}.in"
+        _publish_site(sid, custom_domain=domain, brand_name="Draft Only")
+        db = SessionLocal()
+        try:
+            assert public_shell_meta(_shell_request("selectionaim.com"), db) is None
+            from app.models.models import SchoolWebsite
+
+            site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == sid).first()
+            site.is_published = False
+            db.commit()
+            assert public_shell_meta(_shell_request(domain), db) is None
+        finally:
+            db.close()
+
+
+def test_shell_meta_resolves_a_tenant_subdomain():
+    from app.api.v1.website import public_shell_meta
+    from app.db.database import SessionLocal
+
+    with TestClient(app) as client:
+        _, sid, _ = _register(client)
+        slug = _publish_site(sid, brand_name="Subdomain Site", theme_images_json="{}", photos_json="[]")
+        db = SessionLocal()
+        try:
+            meta = public_shell_meta(_shell_request(f"{slug}.selectionaim.com"), db)
+        finally:
+            db.close()
+    assert meta is not None and meta["site_name"] == "Subdomain Site"
+    assert meta["canonical"].endswith(f"/tax/{slug}")
+
+
+def test_shell_renderer_swaps_the_block_and_escapes_the_brand(monkeypatch):
+    """Brand text is data: `&` / `<` must never reach the head unescaped."""
+    from app.main import _apply_client_shell_meta
+
+    shell = (
+        "<head>\n<!-- shell:meta:start -->\n<title>SmartWeb</title>\n"
+        "<!-- shell:meta:end -->\n</head>"
+    )
+    monkeypatch.setattr(
+        "app.api.v1.website.public_shell_meta",
+        lambda request, db: {
+            "title": "A & B <Tax>",
+            "description": 'Say "hi" & bye',
+            "site_name": "A & B",
+            "image": "https://a-b.in/img.png",
+            "canonical": "https://a-b.in/tax/ab",
+            "icon": "https://a-b.in/fav.png",
+            "theme_color": "#123456",
+        },
+    )
+    out = _apply_client_shell_meta(_shell_request("a-b.in"), shell)
+    assert "SmartWeb" not in out
+    assert "A &amp; B &lt;Tax&gt;" in out
+    assert "&quot;hi&quot; &amp; bye" in out
+    assert '<link rel="canonical" href="https://a-b.in/tax/ab" />' in out
+    assert 'content="#123456"' in out
+
+
+def test_shell_renderer_keeps_platform_tags_when_no_client_matches(monkeypatch):
+    from app.main import _apply_client_shell_meta
+
+    monkeypatch.setattr("app.api.v1.website.public_shell_meta", lambda request, db: None)
+    shell = "<head>\n<!-- shell:meta:start -->\n<title>SmartWeb</title>\n<!-- shell:meta:end -->\n</head>"
+    assert _apply_client_shell_meta(_shell_request("selectionaim.com"), shell) == shell
+
+
+def test_shell_template_exposes_the_meta_markers():
+    """The renderer keys off these markers; losing them silently reverts every
+    client link to the SmartWeb share card."""
+    template = (Path(__file__).resolve().parents[2] / "frontend" / "index.html").read_text(encoding="utf-8")
+    assert template.count("<!-- shell:meta:start -->") == 1
+    assert template.count("<!-- shell:meta:end -->") == 1
+
+
 
 
