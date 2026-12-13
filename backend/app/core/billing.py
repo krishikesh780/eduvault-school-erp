@@ -379,6 +379,7 @@ def plan_card_out(limits: Any, features: Any, not_included: Any) -> Dict[str, An
         "included_lines": card["included"],
         "excluded_lines": card["excluded"],
         "enforced_lines": card["included"],
+        "dropped_lines": card.get("dropped") or [],
         "warnings": card["warnings"],
     }
 

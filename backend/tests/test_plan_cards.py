@@ -32,7 +32,7 @@ FREE_DRAFT = {
     "price": 0,
     "billing_cycle": "monthly",
     "features": [],
-    "not_included": [],
+    "not_included": ["No online enquiry form", "No custom domain", "No team accounts"],
     "limits": {
         "themes_available": 1,
         "theme_edits_per_month": 0,
@@ -119,12 +119,120 @@ def test_free_card_order_is_server_order(client):
         "Website & theme editor",
         "Advanced site editor",
     ]
+    # The seed's own lines, in the seed's own order: what the admin typed is what
+    # the card prints ("No team accounts" keeps its place, unmatched or not).
     assert body["excluded_lines"] == [
+        "Online enquiry form",
+        "Custom domain",
+        "Team accounts",
+    ]
+
+
+def test_authored_exclusions_are_verbatim_and_in_order(client):
+    """Unrecognised wording survives; the card never invents a crossed-out line."""
+    admin = _admin(client)
+    draft = {
+        **FREE_DRAFT,
+        "name": f"Copy {uuid.uuid4().hex[:4]}",
+        "not_included": [
+            "No priority support",
+            "No custom domain",
+            "No bulk SMS credits",
+        ],
+    }
+    res = client.post("/api/v1/admin/billing/plans/preview", json=draft, headers=admin)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["excluded_lines"] == [
+        "Priority support",
+        "Custom domain",
+        "Bulk SMS credits",
+    ]
+    # Nothing was added from the derived list behind the admin's back.
+    assert "Online enquiry form" not in body["excluded_lines"]
+    assert "Enquiry email alerts" not in body["excluded_lines"]
+
+
+def test_crossed_out_line_is_deduped_and_never_also_ticked(client):
+    admin = _admin(client)
+    draft = {
+        **FREE_DRAFT,
+        "name": f"Dedupe {uuid.uuid4().hex[:4]}",
+        "not_included": ["No custom domain", "no Custom Domain", "No theme editor"],
+    }
+    res = client.post("/api/v1/admin/billing/plans/preview", json=draft, headers=admin)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["excluded_lines"] == ["Custom domain"]
+    # The theme editor is switched on for this plan, so that line is reported
+    # instead of printed.
+    assert any(row["line"] == "No theme editor" for row in body["dropped_lines"])
+
+
+def test_crossed_out_line_already_ticked_is_reported_not_printed(client):
+    admin = _admin(client)
+    draft = {
+        **FREE_DRAFT,
+        "name": f"Ticked {uuid.uuid4().hex[:4]}",
+        "not_included": ["No advanced site editor"],
+    }
+    res = client.post("/api/v1/admin/billing/plans/preview", json=draft, headers=admin)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["excluded_lines"] == []
+    assert body["dropped_lines"] == [
+        {"line": "No advanced site editor", "reason": "It is already ticked on the card."}
+    ]
+
+
+def test_empty_exclusions_still_derive_from_the_limits(client):
+    """Parent / Custom tiers keep a useful crossed-out list with no typing."""
+    admin = _admin(client)
+    draft = {
+        **FREE_DRAFT,
+        "name": f"Derived {uuid.uuid4().hex[:4]}",
+        "not_included": [],
+    }
+    res = client.post("/api/v1/admin/billing/plans/preview", json=draft, headers=admin)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["excluded_lines"][:3] == [
         "Custom domain",
         "Online enquiry form",
         "Enquiry email alerts",
-        "Email marketing & automation",
     ]
+
+
+def test_too_many_exclusions_warn_instead_of_truncating_silently(client):
+    from app.core import plans as P
+
+    admin = _admin(client)
+    lines = [f"No extra benefit {i}" for i in range(P.PLAN_CARD_MAX_LINES + 2)]
+    draft = {**FREE_DRAFT, "name": f"Long {uuid.uuid4().hex[:4]}", "not_included": lines}
+    res = client.post("/api/v1/admin/billing/plans/preview", json=draft, headers=admin)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert len(body["excluded_lines"]) == P.PLAN_CARD_MAX_LINES
+    assert any("crossed-out lines fit" in note for note in body["warnings"])
+
+
+def test_withheld_bullet_explains_which_entitlement_is_missing(client):
+    admin = _admin(client)
+    draft = {
+        **FREE_DRAFT,
+        "name": f"Withheld {uuid.uuid4().hex[:4]}",
+        "features": ["Custom domain included", "White label branding"],
+    }
+    res = client.post("/api/v1/admin/billing/plans/preview", json=draft, headers=admin)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert [row["line"] for row in body["dropped_lines"]] == [
+        "Custom domain included",
+        "White label branding",
+    ]
+    assert body["dropped_lines"][0]["reason"] == "Needs the \u201cCustom domain\u201d entitlement"
+    assert "White label" in body["dropped_lines"][1]["reason"]
+    assert "Custom domain included" not in body["included_lines"]
 
 
 def test_preview_is_read_only_and_permission_gated(client):
