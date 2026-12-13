@@ -32,7 +32,7 @@ from app.api.v1 import (
     website,
 )
 from app.core.config import get_settings, uploads_root
-from app.db.database import init_db
+from app.db.database import SessionLocal, init_db
 
 cfg = get_settings()
 log = logging.getLogger("eduvault.boot")
@@ -278,12 +278,81 @@ def _render_shell(request: Request) -> str:
     Share cards need an absolute og:image URL, but the same bundle is deployed to
     staging and production, so the origin is resolved per request (honouring the
     proxy's X-Forwarded-* headers) instead of being hardcoded in the HTML.
+
+    On a client host the marked branding block is replaced with that client's own
+    title, description, share image and canonical URL: WhatsApp, Facebook,
+    LinkedIn and Instagram crawlers do not execute JS, so the SPA's client-side
+    `document.title` / og tags are invisible to them.
     """
     html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
     if "__SITE_URL__" not in html:
         return html
     origin = str(request.base_url).rstrip("/")
-    return html.replace("__SITE_URL__", origin)
+    return _apply_client_shell_meta(request, html.replace("__SITE_URL__", origin))
+
+
+def _client_meta_block(meta: dict) -> str:
+    """The client's own branding + share tags, HTML-escaped."""
+    from html import escape as esc
+
+    def val(key: str) -> str:
+        return esc(str(meta.get(key) or ""), quote=True)
+
+    image = val("image")
+    canonical = val("canonical")
+    lines = [
+        f'<link rel="icon" href="{val("icon")}" />',
+        f'<link rel="apple-touch-icon" href="{val("icon")}" />',
+    ]
+    if meta.get("theme_color"):
+        lines.append(f'<meta name="theme-color" content="{val("theme_color")}" />')
+    lines += [
+        f'<meta name="description" content="{val("description")}" />',
+        f"<title>{esc(str(meta.get('title') or ''))}</title>",
+        '<meta name="robots" content="index, follow, max-image-preview:large" />',
+        f'<link rel="canonical" href="{canonical}" />',
+        '<meta property="og:type" content="website" />',
+        f'<meta property="og:site_name" content="{val("site_name")}" />',
+        '<meta property="og:locale" content="en_IN" />',
+        f'<meta property="og:url" content="{canonical}" />',
+        f'<meta property="og:title" content="{val("title")}" />',
+        f'<meta property="og:description" content="{val("description")}" />',
+        f'<meta property="og:image" content="{image}" />',
+        f'<meta property="og:image:secure_url" content="{image}" />',
+        f'<meta property="og:image:alt" content="{val("site_name")}" />',
+        '<meta name="twitter:card" content="summary_large_image" />',
+        f'<meta name="twitter:title" content="{val("title")}" />',
+        f'<meta name="twitter:description" content="{val("description")}" />',
+        f'<meta name="twitter:image" content="{image}" />',
+    ]
+    return "\n    ".join(lines)
+
+
+def _apply_client_shell_meta(request: Request, html: str) -> str:
+    """Swap the marked branding block for the resolved client's own tags.
+
+    Any lookup or template problem leaves the platform block untouched: a broken
+    database must never take the shell down.
+    """
+    start = "<!-- shell:meta:start -->"
+    end = "<!-- shell:meta:end -->"
+    if start not in html or end not in html:
+        return html
+    meta = None
+    db = SessionLocal()
+    try:
+        from app.api.v1.website import public_shell_meta
+
+        meta = public_shell_meta(request, db)
+    except Exception:  # noqa: BLE001 - branding is never worth a 500 shell
+        meta = None
+    finally:
+        db.close()
+    if not meta:
+        return html
+    head, _, rest = html.partition(start)
+    _, _, tail = rest.partition(end)
+    return f"{head}{start}\n    {_client_meta_block(meta)}\n    {end}{tail}"
 
 
 if STATIC_DIR.exists():
