@@ -10,7 +10,6 @@ Writes rows, so it needs a throwaway SQLite database:
 from __future__ import annotations
 
 import pytest
-
 from app.core.config import get_settings
 
 if not str(get_settings().DATABASE_URL).startswith("sqlite"):
@@ -19,9 +18,8 @@ if not str(get_settings().DATABASE_URL).startswith("sqlite"):
         allow_module_level=True,
     )
 
-from fastapi.testclient import TestClient  # noqa: E402
-
 from app.main import app  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 
 
 @pytest.fixture(scope="module")

@@ -12,7 +12,6 @@ from __future__ import annotations
 import io
 
 import pytest
-
 from app.core.config import get_settings
 
 if not str(get_settings().DATABASE_URL).startswith("sqlite"):
@@ -21,8 +20,9 @@ if not str(get_settings().DATABASE_URL).startswith("sqlite"):
         allow_module_level=True,
     )
 
-from fastapi.testclient import TestClient  # noqa: E402
 import uuid  # noqa: E402
+
+from fastapi.testclient import TestClient  # noqa: E402
 
 PRODUCT_NAME = f"Paracetamol 650 {uuid.uuid4().hex[:6]}"
 

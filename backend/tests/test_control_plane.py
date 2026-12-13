@@ -2,11 +2,10 @@
 
 Run: python -m pytest backend/tests/test_control_plane.py -q
 """
-from fastapi.testclient import TestClient
-
 from app.db.database import engine
-from app.models.models import Base
 from app.main import app
+from app.models.models import Base
+from fastapi.testclient import TestClient
 
 # Local test databases may predate the registry tables; create-all is additive.
 Base.metadata.create_all(bind=engine)

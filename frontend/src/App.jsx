@@ -60,13 +60,54 @@ function AppLoading() {
   return <PageSkeleton variant="splash" label={brandName} />;
 }
 
-function TenantLoginRedirect() {
+function TenantLoginRedirect({ slug }) {
+  // The app origin is resolved server-side, so the redirect is async: the old
+  // synchronous version built it from the apex, which is the marketing site.
   useEffect(() => {
-    window.location.replace(appLoginUrl());
-  }, []);
+    let alive = true;
+    appLoginUrl(slug)
+      .then((url) => {
+        if (!alive) return;
+        if (!url) {
+          // Already on the app host — stay in the SPA instead of reloading.
+          window.location.replace(`/login${slug ? `?school=${encodeURIComponent(slug)}` : ''}`);
+          return;
+        }
+        window.location.replace(url);
+      })
+      .catch(() => {
+        if (alive) window.location.replace('/login');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [slug]);
   return (
     <div className="min-h-screen flex items-center justify-center text-sm text-neutral-500">
       <LoadingNote>Redirecting to login…</LoadingNote>
+    </div>
+  );
+}
+
+/** Tenant login URL on the app host keeps which client it came from. */
+function SchoolLoginRedirect() {
+  const { slug } = useParams();
+  return <Navigate to={`/login${slug ? `?school=${encodeURIComponent(slug)}` : ''}`} replace />;
+}
+
+/** A host that is nobody's website: say so instead of painting the platform UI. */
+function DomainNotConnected({ host }) {
+  const brandName = useBrandName();
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-neutral-50 px-6">
+      <div className="max-w-md text-center space-y-3">
+        <p className="text-xs font-bold uppercase tracking-[0.2em] text-neutral-400">{brandName}</p>
+        <h1 className="text-xl font-bold text-neutral-900">This domain is not connected</h1>
+        <p className="text-sm text-neutral-600">
+          <span className="font-mono text-neutral-800">{host}</span> is not mapped to a published
+          website yet. If this is your domain, contact the person who set it up.
+        </p>
+      </div>
     </div>
   );
 }
@@ -122,24 +163,46 @@ export default function App() {
   // Client subdomain hosting: gd-school.selectionaim.com renders that school's
   // live website for every path (no admin/login routes are exposed there).
   const tenant = tenantSlug();
+  const customHost = !tenant && isCustomHost();
+  const brandName = useBrandName();
 
   // Client *custom* domain hosting: livicafe.in (any host that is not ours) is
   // resolved server-side to a school slug, then rendered like a tenant subdomain.
+  //
+  // The same call also reports the app's real origin. It runs for tenant
+  // subdomains too: without it the login redirect would fall back to the apex,
+  // which is the marketing site.
   const [customTenant, setCustomTenant] = useState('');
+  const [resolved, setResolved] = useState(!customHost && !tenant);
+
   useEffect(() => {
-    if (tenant || !isCustomHost()) return;
+    if (!customHost && !tenant) return undefined;
     let alive = true;
     resolveCustomHost()
       .then((slug) => {
-        if (alive && slug) setCustomTenant(slug);
+        if (!alive) return;
+        if (slug) setCustomTenant(slug);
+        setResolved(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive) setResolved(true);
+      });
     return () => {
       alive = false;
     };
-  }, [tenant]);
+  }, [tenant, customHost]);
 
   const hostedTenant = tenant || customTenant;
+
+  // Never paint the platform landing/login on a client host: until the host is
+  // resolved the visitor would see the marketing site at their own domain.
+  if ((customHost || tenant) && !resolved) {
+    return <PageSkeleton variant="splash" label={brandName} />;
+  }
+
+  if (!hostedTenant && customHost) {
+    return <DomainNotConnected host={window.location.hostname} />;
+  }
 
   if (hostedTenant) {
     return (
@@ -147,8 +210,8 @@ export default function App() {
         <Toaster position="top-right" richColors />
         <BrowserRouter>
           <Routes>
-            <Route path="/login" element={<TenantLoginRedirect />} />
-            <Route path="/school/:slug/login" element={<TenantLoginRedirect />} />
+            <Route path="/login" element={<TenantLoginRedirect slug={hostedTenant} />} />
+            <Route path="/school/:slug/login" element={<TenantLoginRedirect slug={hostedTenant} />} />
             <Route path="/school/:slug" element={<PublicSchoolWebsitePage />} />
             <Route path="/school/:slug/:section" element={<PublicSchoolWebsitePage />} />
             <Route path="*" element={<PublicSchoolWebsitePage slugOverride={hostedTenant} />} />
@@ -167,7 +230,7 @@ export default function App() {
           {/* Public preview of the main SaaS website — reachable even when signed in. */}
           <Route path="/site" element={<LandingPage />} />
           <Route path="/login" element={<GuestOnly><LoginPage /></GuestOnly>} />
-          <Route path="/school/:slug/login" element={<Navigate to="/login" replace />} />
+          <Route path="/school/:slug/login" element={<SchoolLoginRedirect />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="/__/auth/action" element={<ResetPasswordPage />} />
           <Route path="/dashboard" element={<Protected><DashboardPage /></Protected>} />

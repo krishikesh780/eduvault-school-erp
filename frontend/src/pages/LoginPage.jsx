@@ -57,6 +57,9 @@ export default function LoginPage() {
   // Deep link from the pricing card: "Start free" opens the register tab with the
   // free plan pre-selected (paid tiers go through the enquiry form instead).
   const requestedPlan = (params.get('plan') || '').trim().toLowerCase();
+  // `?school=` is context only (a client-domain visitor), never an auth hint:
+  // the credentials still decide which tenant signs in.
+  const schoolContext = (params.get('school') || '').trim();
   const [planCode, setPlanCode] = useState(requestedPlan);
   const freeSignup = planCode === 'free';
 
@@ -222,6 +225,12 @@ export default function LoginPage() {
                 ? 'One account for your website and dashboard.'
                 : 'Pick a category and launch in a minute.'}
             </p>
+
+            {schoolContext && mode === 'login' ? (
+              <p className="mt-2 text-[11px] font-medium text-slate-500">
+                Signing in from <span className="font-mono text-slate-700">{schoolContext}</span>
+              </p>
+            ) : null}
 
             {/* Mode toggle */}
             <div className="mt-5 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1">

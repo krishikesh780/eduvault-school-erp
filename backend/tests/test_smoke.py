@@ -14,9 +14,8 @@ os.environ["RUN_DB_SEED"] = "1"
 os.environ["ENVIRONMENT"] = "development"
 os.environ["SECRET_KEY"] = "ci-smoke-test-secret-key-0000000000000000"
 
-from fastapi.testclient import TestClient  # noqa: E402
-
 from app.main import app  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 
 
 def test_health_is_ok():

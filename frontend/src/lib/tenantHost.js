@@ -72,11 +72,96 @@ export function appBaseHost(hostname = window.location.hostname, port = window.l
   return host.slice(slug.length + 1);
 }
 
-/** Absolute login URL for the main app (used from client subdomains/domains). */
-export function appLoginUrl() {
-  if (isCustomHost()) return `${window.location.protocol}//${rootDomain()}/login`;
-  if (!tenantSlug()) return '/login';
-  return `${window.location.protocol}//${appBaseHost()}/login`;
+/**
+ * Absolute login URL for the main app, or `''` when this host already is the app.
+ *
+ * Awaits the host resolution first, because the app origin is not derivable from
+ * a client domain: the apex is the marketing site and production runs the app on
+ * `smartweb.selectionaim.com`. `?school=` carries which client the visitor came
+ * from (context only — credentials still decide the tenant).
+ */
+export async function appLoginUrl(slug) {
+  if (isCustomHost() || tenantSlug()) {
+    if (!resolveSettled()) await resolveCustomHost();
+  }
+  if (isAppHost()) return '';
+  const base = `${appBaseUrl()}/login`;
+  const target = String(slug || cachedSlug() || tenantSlug() || '').trim();
+  return target ? `${base}?school=${encodeURIComponent(target)}` : base;
+}
+
+// ---------------------------------------------------------------------------
+// App origin
+// ---------------------------------------------------------------------------
+
+// The app origin is never guessable from a client domain: the apex
+// (`selectionaim.com`) is the marketing site and a client domain only serves the
+// public website. Production actually runs the app on `PUBLIC_APP_URL`
+// (`https://smartweb.selectionaim.com`), so the server tells us — `/public/resolve-host`
+// is already called on every custom host, so this costs no extra round trip.
+let _appBaseUrl = '';
+let _resolvedSlug = '';
+let _resolveSettled = false;
+
+function _trimBase(value) {
+  return String(value || '').trim().replace(/\/+$/, '');
+}
+
+/**
+ * Origin of the main app, e.g. `https://smartweb.selectionaim.com`.
+ *
+ * Order: value reported by the server → `VITE_APP_BASE_URL` → current origin on
+ * the app host → `protocol//rootDomain` (last resort, kept for local dev).
+ */
+export function appBaseUrl() {
+  if (_appBaseUrl) return _appBaseUrl;
+  const configured = _trimBase(import.meta.env.VITE_APP_BASE_URL);
+  if (configured) return configured;
+  // Local demo: `gd-school.localhost` is served by the same Vite dev server, so
+  // the app host is `localhost:<port>` and is derivable without the server.
+  if (String(window.location.hostname || '').toLowerCase().endsWith('.localhost')) {
+    return `${window.location.protocol}//${appBaseHost()}`;
+  }
+  if (!isCustomHost() && !tenantSlug()) return _trimBase(window.location.origin);
+  // Unresolved client host (the lookup failed): the apex is the only predictable
+  // host. `isAppHost` refuses client hosts, so this cannot become a redirect loop.
+  return `${window.location.protocol}//${rootDomain()}`;
+}
+
+/** True when this host is the app itself, so app routes stay relative. */
+export function isAppHost(hostname = window.location.hostname) {
+  const host = String(hostname || '').toLowerCase().split(':')[0];
+  if (!host) return false;
+  // A client host never serves the app: without this a failed lookup (which
+  // falls back to the current origin) would compare equal and loop the redirect.
+  if (isCustomHost(host)) return false;
+  let base = '';
+  try {
+    base = String(new URL(appBaseUrl()).hostname || '').toLowerCase();
+  } catch {
+    base = '';
+  }
+  return Boolean(base) && host === base;
+}
+
+/** Absolute URL for an app route when on a client host; relative path otherwise. */
+export function appHref(path) {
+  const clean = path && path.startsWith('/') ? path : `/${path || ''}`;
+  if (!isCustomHost() && !tenantSlug()) return clean;
+  if (isAppHost()) return clean;
+  // Always the resolved app origin: `appBaseHost()` strips the tenant label and
+  // lands on the apex, which is the marketing site, not the app.
+  return `${appBaseUrl()}${clean}`;
+}
+
+/** True once the custom-host lookup has finished (matched or not). */
+export function resolveSettled() {
+  return _resolveSettled;
+}
+
+/** Slug this host resolved to, or '' when it is not a client host. */
+export function resolvedSlug() {
+  return _resolvedSlug;
 }
 
 // One resolution per page load — the hostname cannot change without a reload.
@@ -103,12 +188,21 @@ export function resolveCustomHost() {
   )
     .then((res) => (res.ok ? res.json() : null))
     .then((data) => {
+      const serverBase = _trimBase(data && data.app_base_url);
+      if (serverBase) _appBaseUrl = serverBase;
       _customHostSlug = data && data.matched ? String(data.slug || '') : '';
+      _resolvedSlug = _customHostSlug;
       return _customHostSlug;
     })
     .catch(() => '')
     .finally(() => {
+      _resolveSettled = true;
       _customHostPromise.current = null;
     });
   return _customHostPromise.current;
+}
+
+/** Cached resolution without triggering a request (used by `appLoginUrl`). */
+export function cachedSlug() {
+  return _customHostSlug || '';
 }
