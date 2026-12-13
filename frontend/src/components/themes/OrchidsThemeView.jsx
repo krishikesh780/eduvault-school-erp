@@ -115,7 +115,7 @@ export default function OrchidsThemeView({
   const controls = getThemeControls(w);
   const nav = siteNav(controls, slug, qs, sitePrefixKey, siteBase);
   const base = siteBase || (slug ? `/school/${slug}` : '');
-  const { editMode, ed, edImg, edLogo, t, ts, tn, et, ets, icon } = useSiteInlineEdit(w);
+  const { editMode, ed, edImg, edLogo, t, ts, tn, et, ets, icon, coll } = useSiteInlineEdit(w);
   const isPlainGallery = plainGallery(controls);
 
   const photoCards = (Array.isArray(w.photos) ? w.photos : []).map((p, i) => ({
@@ -135,7 +135,7 @@ export default function OrchidsThemeView({
   const labCards = (w.programs || []).slice(0, 4);
 
   const boardShort = (w.board || 'CBSE').split(' ')[0];
-  const faqs = [
+  const faqDefaults = [
     {
       q: `What curriculum does ${w.brand_name} follow?`,
       a: `${w.brand_name} follows the ${w.board || txt(controls, 'board_label_fallback', 'CBSE')} curriculum covering ${w.classes_offered || 'Nursery to Class XII'} with focus on academics, STEM labs, sports, and arts.`,
@@ -159,6 +159,15 @@ export default function OrchidsThemeView({
       a: `Parents receive regular attendance updates, campus notices, and term progress reports directly through the school portal.`,
     },
   ];
+  // FAQs are a repeatable group: the client can add a question, remove one or
+  // reorder them. Saved rows live in `theme_controls.collections.faqs`, which the
+  // editor maps onto the theme's content.
+  const faqsCol = coll({
+    group: 'faqs',
+    path: 'theme_controls.collections.faqs',
+    defaults: faqDefaults.map((f) => ({ question: f.q, answer: f.a })),
+  });
+  const faqs = faqsCol.rows;
 
   const initials = (name) =>
     (name || 'S')
@@ -640,24 +649,30 @@ export default function OrchidsThemeView({
                 {faqs.map((item, idx) => {
                   const isOpen = openFaq === idx;
                   return (
-                    <div key={idx} className="border-b" style={{ borderColor: `${pal.s600}40` }}>
+                    <div key={idx} className="relative group border-b" style={{ borderColor: `${pal.s600}40` }}>
+                      {faqsCol.tools(idx)}
                       <button
                         type="button"
                         onClick={() => setOpenFaq(isOpen ? -1 : idx)}
                         className="w-full py-4 flex items-center justify-between gap-4 text-left"
                       >
-                        <span className="text-xs sm:text-sm font-semibold text-neutral-900">{et(controls, `faq_q_${idx + 1}`, item.q)}</span>
+                        <span className="text-xs sm:text-sm font-semibold text-neutral-900">
+                          {ed(`theme_controls.collections.faqs.${idx}.question`, item.question)}
+                        </span>
                         <ChevronDown
                           className={`w-4 h-4 shrink-0 transition-transform ${isOpen ? 'rotate-180' : ''}`}
                           style={{ color: pal.s600 }}
                         />
                       </button>
                       {isOpen && (
-                        <p className="pb-4 text-xs sm:text-sm text-neutral-600 leading-relaxed">{et(controls, `faq_a_${idx + 1}`, item.a, 'longtext')}</p>
+                        <p className="pb-4 text-xs sm:text-sm text-neutral-600 leading-relaxed">
+                          {ed(`theme_controls.collections.faqs.${idx}.answer`, item.answer, 'longtext')}
+                        </p>
                       )}
                     </div>
                   );
                 })}
+                {faqsCol.addTile('w-full')}
               </div>
             </section>
             )}

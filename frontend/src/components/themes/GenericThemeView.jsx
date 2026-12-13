@@ -95,6 +95,7 @@ function SectionSkin({ id, skin, primary, children }) {
 }
 import { isInlineEditContext, fieldLabel, postToParent } from '../../lib/inlineEditor';
 import useSiteInlineEdit from './useSiteInlineEdit';
+import Repeatable from './Repeatable';
 import { getThemeControls, isPathHidden, plainGallery, sectionOn, txt, visibleGallery } from '../../lib/themeControls';
 import { anchorSlug, siteAnchorNav } from '../../lib/siteNav';
 import { categoryIconName, getIcon } from '../../lib/siteIcons';
@@ -255,7 +256,7 @@ export default function GenericThemeView({
   const siteCopyForSite = siteCopy(siteCat);
   const isEduSite = ['school', 'coaching', 'university'].includes(siteCat);
   // Inline editing (console → Edit Theme → Visual Editor). Read-only on the open web.
-  const { editMode, ed, edImg, edLogo, t, ts, tn, ec, icon, iconUrl, el, photoAdd, photoGallery } = useSiteInlineEdit(w);
+  const { editMode, ed, edImg, edLogo, t, ts, tn, ec, icon, iconUrl, el, coll, photoAdd, photoGallery } = useSiteInlineEdit(w);
   const customText = (key) => {
     const v = controls?.texts?.[key];
     return v && String(v).trim() ? String(v) : '';
@@ -313,6 +314,15 @@ export default function GenericThemeView({
         ].slice(0, 4)
       : baseStats;
   const programmes = Array.isArray(content.programmes) ? content.programmes : (w?.programs || []);
+  // Repeatable groups. `path` is the store that owns the rows: a theme template
+  // keeps them in `content`, a live site in its real tenant columns (`programs`,
+  // `faqs`) or in `theme_controls.collections` when no column exists.
+  const programmesCol = coll({ group: 'programmes', path: isSample ? 'programmes' : 'programs', defaults: programmes });
+  const statsCol = coll({
+    group: 'stats',
+    path: isSample ? 'stats' : 'theme_controls.collections.stats',
+    defaults: stats,
+  });
   // Services can be grouped under categories (Add Category → Add Services).
   const programmeGroups = useMemo(() => {
     const rows = Array.isArray(programmes) ? programmes : [];
@@ -366,8 +376,20 @@ export default function GenericThemeView({
       </div>
     );
   };
-  const highlights = Array.isArray(content.highlights) ? content.highlights : [];
-  const faqs = Array.isArray(content.faqs) ? content.faqs : (w?.faqs || []);
+  const highlightsCol = coll({
+    group: 'highlights',
+    path: isSample ? 'highlights' : 'theme_controls.collections.highlights',
+    defaults: Array.isArray(content.highlights) ? content.highlights : [],
+  });
+  const highlights = highlightsCol.rows;
+  const faqsCol = coll({
+    group: 'faqs',
+    // A live site stores FAQs in its own `faqs` column; the template keeps them
+    // in the theme's `content.faqs`. Both are the same array shape.
+    path: 'faqs',
+    defaults: Array.isArray(content.faqs) ? content.faqs : (w?.faqs || []),
+  });
+  const faqs = faqsCol.rows;
   const gallery = Array.isArray(w?.gallery) ? visibleGallery(controls, w.gallery) : [];
 
   // About → leader / leadership message + team (all categories).
@@ -565,19 +587,20 @@ export default function GenericThemeView({
         return renderHero();
       case 'trust-stats':
       case 'stats':
-        return stats.length ? (
+        return statsCol.rows.length ? (
           <section key={id} id={id} className="px-5 sm:px-10 py-8" style={{ background: `${primary}0d` }}>
-            <div className="max-w-6xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-4">
-              {stats
+            <div {...statsCol.attrs} className="max-w-6xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-4">
+              {statsCol.rows
                 .map((s, si) => ({ s, si }))
                 .filter(({ si }) => !isPathHidden(controls, `stats.${si}`))
-                .slice(0, 4)
                 .map(({ s, si }) => (
-                <div key={`${si}-${s.label}`} className="text-center">
+                <div key={`${si}-${s.label}`} className="relative group text-center">
+                  {statsCol.tools(si)}
                   <div className="text-2xl font-black" style={{ color: primary }}>{ec(`stats.${si}.value`, s.value)}</div>
                   <div className="text-[11px] font-semibold opacity-60 uppercase tracking-wide">{ec(`stats.${si}.label`, s.label)}</div>
                 </div>
               ))}
+              {statsCol.addTile('text-center')}
             </div>
           </section>
         ) : null;
@@ -611,14 +634,14 @@ export default function GenericThemeView({
                 radius={radius}
                 quoteLabel={et('leader_quote_label', leader.designation ? `Message from our ${leader.designation}` : 'Message from our leader')}
               />
-              {highlights.length > 0 && (
-                <div className="mt-7 grid grid-cols-2 md:grid-cols-4 gap-3">
-                  {highlights.slice(0, 4).map((h, hi) => (
-                    <div key={`${h}-${hi}`} className="p-4 text-xs font-bold flex items-center gap-2" style={{ background: `${primary}0f`, borderRadius: radius }}>
+              {(highlights.length > 0 || highlightsCol.canAdd) && (
+                <Repeatable coll={highlightsCol} className="mt-7 grid grid-cols-2 md:grid-cols-4 gap-3">
+                  {(h, hi) => (
+                    <div className="p-4 text-xs font-bold flex items-center gap-2" style={{ background: `${primary}0f`, borderRadius: radius }}>
                       <Star className="w-3.5 h-3.5" style={{ color: accent }} /> {ec(`highlights.${hi}`, h)}
                     </div>
-                  ))}
-                </div>
+                  )}
+                </Repeatable>
               )}
             </div>
           </section>
@@ -646,7 +669,8 @@ export default function GenericThemeView({
                       </div>
                       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                         {group.items.map((p, i) => (
-                          <div key={p.title || i} className="bg-white p-5 border" style={{ borderRadius: radius, borderColor: `${primary}22` }}>
+                          <div key={p.title || i} className="relative group bg-white p-5 border" style={{ borderRadius: radius, borderColor: `${primary}22` }}>
+                            {programmesCol.tools(programmes.indexOf(p))}
                             {programmeIconBadge(programmes.indexOf(p))}
                             <h3 className="mt-3 text-sm font-bold" style={{ color: ink }}>
                               {ed(`programs.${programmes.indexOf(p)}.title`, p.title)}
@@ -660,17 +684,20 @@ export default function GenericThemeView({
                       </div>
                     </div>
                   ))}
+                  {programmesCol.addTile('w-full mt-2')}
                 </div>
               ) : (
-                <div className="mt-6 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div {...programmesCol.attrs} className="mt-6 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {programmes.map((p, i) => (
-                    <div key={p.title || i} className="bg-white p-5 border" style={{ borderRadius: radius, borderColor: `${primary}22` }}>
+                    <div key={p.title || i} className="relative group bg-white p-5 border" style={{ borderRadius: radius, borderColor: `${primary}22` }}>
+                      {programmesCol.tools(i)}
                       {programmeIconBadge(i)}
                       <h3 className="mt-3 text-sm font-bold" style={{ color: ink }}>{ed(`programs.${i}.title`, p.title)}</h3>
                       <p className="mt-1 text-[12px] leading-relaxed opacity-65">{ed(`programs.${i}.description`, p.description, 'longtext')}</p>
                       {p.meta && <div className="mt-2 text-[10px] font-bold uppercase tracking-wide" style={{ color: primary }}>{ed(`programs.${i}.meta`, p.meta)}</div>}
                     </div>
                   ))}
+                  {programmesCol.addTile()}
                 </div>
               )}
             </div>
@@ -778,13 +805,13 @@ export default function GenericThemeView({
         );
       }
       case 'faq':
-        return faqs.length ? (
+        return faqs.length || faqsCol.canAdd ? (
           <section key={id} id="faq" className={`px-5 sm:px-10 ${pad}`} style={{ background: `${primary}08` }}>
             <div className="max-w-3xl mx-auto">
               <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>{t(controls, 'faq_title', faqHeading)}</h2>
-              <div className="mt-5 space-y-2">
-                {faqs.slice(0, 6).map((f, i) => (
-                  <div key={f.question || i} className="bg-white border" style={{ borderRadius: radius, borderColor: `${primary}1f` }}>
+              <Repeatable coll={faqsCol} className="mt-5 space-y-2" tileClassName="w-full">
+                {(f, i) => (
+                  <div className="bg-white border" style={{ borderRadius: radius, borderColor: `${primary}1f` }}>
                     <button type="button" onClick={() => setOpen(open === i ? -1 : i)} className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left">
                       <span className="text-xs sm:text-sm font-bold" style={{ color: ink }}>{ed(`faqs.${i}.question`, f.question)}</span>
                       <ChevronDown className={`w-4 h-4 shrink-0 transition ${open === i ? 'rotate-180' : ''}`} style={{ color: primary }} />
@@ -793,8 +820,8 @@ export default function GenericThemeView({
                       <p className="px-4 pb-3 text-[12px] leading-relaxed opacity-65">{ed(`faqs.${i}.answer`, f.answer, 'longtext')}</p>
                     )}
                   </div>
-                ))}
-              </div>
+                )}
+              </Repeatable>
             </div>
           </section>
         ) : null;

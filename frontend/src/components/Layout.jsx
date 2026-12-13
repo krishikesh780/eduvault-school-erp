@@ -473,14 +473,15 @@ export default function Layout({ children }) {
       )}
 
       <aside
-        className={`w-64 h-screen fixed lg:sticky top-0 left-0 z-50 text-slate-100 flex flex-col shrink-0 border-r transition-transform duration-200 ${
+        className={`w-64 h-[100dvh] max-h-[100dvh] fixed lg:sticky top-0 left-0 z-50 text-slate-100 flex flex-col shrink-0 border-r transition-transform duration-200 ${
           isAdmin
             ? 'bg-[#131E3A] border-white/10'
             : 'bg-slate-950 border-slate-800/80'
         } ${navOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
         <div
-          className={`px-4 py-4 border-b flex items-center gap-2.5 ${
+          className={`shrink-0 px-4 py-4 border-b flex items-center gap-2.5 ${
             isAdmin ? 'border-white/10' : 'border-slate-800'
           }`}
         >
@@ -514,7 +515,7 @@ export default function Layout({ children }) {
         </div>
 
         {!isAdmin && (
-          <div className="px-4 py-3 border-b border-slate-800/80 bg-slate-900/50">
+          <div className="shrink-0 px-4 py-3 border-b border-slate-800/80 bg-slate-900/50">
             <div className="flex items-center gap-2 text-xs font-semibold text-white truncate">
               <Building2 className="w-4 h-4 text-brand-300 shrink-0" />
               <span className="truncate">{school?.school_name}</span>
@@ -525,7 +526,7 @@ export default function Layout({ children }) {
           </div>
         )}
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+        <nav className="flex-1 min-h-0 p-3 space-y-1 overflow-y-auto overscroll-contain">
           {!isAdmin && !navReady && (
             <div className="space-y-1.5 px-1 pt-1">
               {[0, 1, 2, 3, 4].map((i) => (
@@ -592,7 +593,11 @@ export default function Layout({ children }) {
           })}
         </nav>
 
-        <div className={`p-3 border-t ${isAdmin ? 'border-white/10' : 'border-slate-800'} space-y-1.5`}>
+        <div
+          className={`shrink-0 p-3 border-t ${
+            isAdmin ? 'border-white/10 bg-[#131E3A]' : 'border-slate-800 bg-slate-950'
+          } space-y-1.5`}
+        >
           {isFreePlan && (
             <button
               type="button"

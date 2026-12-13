@@ -259,6 +259,46 @@ def test_dns_instructions_fall_back_when_unmapped():
     assert "ALIAS" not in types
 
 
+def test_row_set_never_varies(monkeypatch):
+    """The panel contract: the same four rows for every domain, every state.
+
+    Apex IPs used to come from live DNS, so a resolution failure silently dropped
+    the A row and an unmapped provider dropped the platform TXT — two different
+    domains then showed a different number of rows.
+    """
+    from app.api.v1 import website as website_mod
+
+    monkeypatch.setattr(website_mod, "_resolve_host", lambda name: [])
+    monkeypatch.setattr(website_mod, "_platform_a_records", lambda: [])
+
+    def shape(mapping):
+        info = website_mod._dns_instructions(
+            _site_with_mapping(mapping) if mapping is not None else _plain_site(), None
+        )
+        rows = [(r["type"], r["host"], r["key"]) for r in info["records"]]
+        assert len(rows) == len(set(rows))
+        return rows
+
+    clean = shape(_FIREBASE_MAPPING)
+    noisy = shape(dict(_FIREBASE_MAPPING, requiredDnsUpdates={"desired": [], "discovered": []}))
+    unmapped = shape(None)
+    assert clean == noisy == unmapped
+    assert {(t, h) for t, h, _ in clean} == {
+        ("A", "@"),
+        ("CNAME", "www"),
+        ("TXT", "@"),
+        ("TXT", f"_smartweb.{_DOMAIN}"),
+    }
+
+
+def test_platform_a_records_never_empty(monkeypatch):
+    """A DNS outage must not shrink the record set: the published IP is the floor."""
+    from app.api.v1 import website as website_mod
+
+    monkeypatch.setattr(website_mod, "_resolve_host", lambda name: [])
+    assert website_mod._platform_a_records()
+
+
 # ── Hostinger writes ───────────────────────────────────────────────────────
 def test_hostinger_zone_groups_records():
     from app.core import hostinger_dns
@@ -1191,6 +1231,179 @@ def test_proxied_apex_is_named_in_the_result(monkeypatch):
     out = website._verify_site_dns_records(site, _DB())
     assert out["proxied"] is True
     assert "proxy" in out["message"].lower()
+
+
+# ── strict verification (same rows the panel shows) ────────────────────────
+def _verified_site(domain: str = "strict.in") -> SimpleNamespace:
+    return SimpleNamespace(
+        custom_domain=domain,
+        dns_record_type="CNAME",
+        dns_token="tok",
+        domain_status="pending_dns",
+        domain_mapping_json="{}",
+        domain_mapping_status="missing",
+        dns_last_check_json="{}",
+        is_published=False,
+        request_status="pending",
+    )
+
+
+class _NoCommit:
+    def commit(self):
+        return None
+
+
+def test_apex_needs_every_published_ip(monkeypatch):
+    """Half the issued A set resolves for some visitors only — not "verified"."""
+    from app.api.v1 import website
+
+    website._MAIL_CACHE.clear()
+    ips = ["199.36.158.100", "151.101.65.195"]
+    monkeypatch.setattr(website, "_platform_a_records", lambda: list(ips))
+    monkeypatch.setattr(website, "_platform_cname", lambda: "site.web.app")
+    monkeypatch.setattr(website, "_registrar_info", lambda *a, **k: {})
+    answers = {
+        ("strict.in", "A"): [ips[0]],
+        ("strict.in", "TXT"): ["hosting-site=eduvault-school-erp"],
+        ("www.strict.in", "CNAME"): ["site.web.app"],
+        ("www.strict.in", "A"): [],
+        ("_smartweb.strict.in", "TXT"): [],
+    }
+    monkeypatch.setattr(website, "_doh", lambda name, rtype: answers.get((name, rtype), []))
+
+    out = website._verify_site_dns_records(_verified_site(), _NoCommit())
+    apex = next(c for c in out["checks"] if c["key"] == "apex")
+    assert apex["ok"] is False
+    assert out["ok"] is False
+    assert out["status"] != "verified_ssl"
+
+
+def test_self_referencing_www_cname_does_not_pass(monkeypatch):
+    """`www.<domain>` pointing at itself used to count, publishing a broken site."""
+    from app.api.v1 import website
+
+    website._MAIL_CACHE.clear()
+    monkeypatch.setattr(website, "_platform_a_records", lambda: ["199.36.158.100"])
+    monkeypatch.setattr(website, "_platform_cname", lambda: "site.web.app")
+    monkeypatch.setattr(website, "_registrar_info", lambda *a, **k: {})
+    answers = {
+        ("strict2.in", "A"): ["199.36.158.100"],
+        ("strict2.in", "TXT"): ["hosting-site=eduvault-school-erp"],
+        ("www.strict2.in", "CNAME"): ["www.strict2.in"],
+        ("www.strict2.in", "A"): [],
+        ("_smartweb.strict2.in", "TXT"): [],
+    }
+    monkeypatch.setattr(website, "_doh", lambda name, rtype: answers.get((name, rtype), []))
+
+    out = website._verify_site_dns_records(_verified_site("strict2.in"), _NoCommit())
+    www = next(c for c in out["checks"] if c["key"] == "www")
+    assert www["ok"] is False
+    assert out["ok"] is False
+
+
+def test_correct_rows_verify(monkeypatch):
+    from app.api.v1 import website
+
+    website._MAIL_CACHE.clear()
+    monkeypatch.setattr(website, "_platform_a_records", lambda: ["199.36.158.100"])
+    monkeypatch.setattr(website, "_platform_cname", lambda: "site.web.app")
+    monkeypatch.setattr(website, "_registrar_info", lambda *a, **k: {})
+    answers = {
+        ("strict3.in", "A"): ["199.36.158.100"],
+        ("strict3.in", "TXT"): ["hosting-site=eduvault-school-erp"],
+        ("www.strict3.in", "CNAME"): ["site.web.app"],
+        ("www.strict3.in", "A"): [],
+        ("_smartweb.strict3.in", "TXT"): [],
+    }
+    monkeypatch.setattr(website, "_doh", lambda name, rtype: answers.get((name, rtype), []))
+
+    out = website._verify_site_dns_records(_verified_site("strict3.in"), _NoCommit())
+    assert out["ok"] is True, out["checks"]
+    assert out["status"] == "verified_ssl"
+
+
+# ── registrar writes clear the opposite record kind ────────────────────────
+class _ConflictZone:
+    """Zone that already has a legacy `CNAME @` (and a mail TXT) at the apex."""
+
+    def __init__(self) -> None:
+        self.deleted: list[str] = []
+        self.put_body: dict = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get(self, url, params=None, **_):
+        host = url.rsplit("/", 1)[-1]
+        return _FakeResponse(
+            [
+                {"name": "@", "type": "CNAME", "records": [{"content": "legacy.example.com"}]},
+                {"name": "@", "type": "TXT", "records": [{"content": "v=spf1 include:_spf.google.com ~all"}]},
+            ]
+        ) if host == "conflict.in" else _FakeResponse([])
+
+    def delete(self, url, **_):
+        self.deleted.append(url)
+        return _FakeResponse({"ok": True})
+
+    def put(self, url, json=None, **_):
+        self.put_body = dict(json or {})
+        return _FakeResponse({"ok": True})
+
+
+def test_hostinger_replaces_a_conflicting_cname_at_apex(monkeypatch):
+    from app.core import hostinger_dns
+
+    fake = _ConflictZone()
+    monkeypatch.setattr(
+        hostinger_dns,
+        "_setting",
+        lambda name, default="": "tok" if name == "HOSTINGER_API_TOKEN" else default,
+    )
+    monkeypatch.setattr(hostinger_dns.httpx, "Client", lambda *a, **k: fake)
+
+    out = hostinger_dns.apply_records(
+        "conflict.in",
+        [
+            {"type": "A", "host": "@", "value": "199.36.158.100"},
+            {"type": "CNAME", "host": "www", "value": "site.web.app"},
+            {"type": "TXT", "host": "_smartweb.conflict.in", "value": "smartweb-verify=x"},
+        ],
+    )
+    assert out["ok"] is True, out
+    assert any(url.endswith("/CNAME/@") for url in fake.deleted)
+    # Mail keeps working: the apex TXT is never touched.
+    assert not any("/TXT/" in url for url in fake.deleted)
+    assert any(r["type"] == "CNAME" and r["name"] == "@" for r in out["removed"])
+    assert not any("spf" in r["value"] for r in out["removed"])
+
+
+# ── one host, one tenant (API level) ───────────────────────────────────────
+def test_save_rejects_a_domain_owned_by_another_client():
+    with TestClient(app) as client:
+        _, first, _ = _register(client)
+        _, second, _ = _register(client)
+        admin = _admin(client)
+        domain = f"unique-{uuid.uuid4().hex[:8]}.com"
+        assert (
+            client.put(
+                f"/api/v1/website/admin/clients/{first}/dns",
+                json={"custom_domain": domain},
+                headers=admin,
+            ).status_code
+            == 200
+        )
+        res = client.put(
+            f"/api/v1/website/admin/clients/{second}/dns",
+            json={"custom_domain": domain},
+            headers=admin,
+        )
+        assert res.status_code == 409, res.text
+        assert domain in res.text
+
 
 
 

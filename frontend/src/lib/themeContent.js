@@ -23,6 +23,15 @@ export function patchThemeContent(content, key, value) {
   // Repeatable lists, custom menu links and client-added sections live at the
   // theme content root (the preview maps them back into `theme_controls`).
   if (raw.startsWith('theme_controls.lists.')) return setPath(base, raw.slice(14), value);
+  // Repeatable groups (cards, FAQs, stats, highlights, reviews) — the collections
+  // engine writes a whole array, so it must land on the theme's own content key
+  // rather than inside `texts`.
+  if (raw === 'theme_controls.collections' || raw.startsWith('theme_controls.collections.')) {
+    return setPath(base, raw.slice(14), value);
+  }
+  if (/^(programmes|faqs|stats|highlights|reviews|features|team)$/.test(raw)) {
+    return setPath(base, raw, value);
+  }
   // Chosen icons per row (`programme_0`: "megaphone") — names, not uploads.
   if (raw === 'theme_controls.icons') return setPath(base, 'icons', value);
   if (raw.startsWith('theme_controls.icons.')) return setPath(base, `icons.${raw.slice(21)}`, value);
@@ -76,6 +85,9 @@ export function pruneThemeContent(content) {
     });
     if (!Object.keys(map).length) delete out[group];
   });
+  // NOTE: `collections` (live-site repeatable groups) is deliberately absent —
+  // an empty array is meaningful there ("the client removed every card"), so it
+  // must survive pruning instead of falling back to the theme defaults.
   ['lists', 'nav', 'custom_nav', 'pages', 'blocks', 'icons', 'section_style', 'field_styles', 'photos', 'videos', 'hidden_tiles', 'hidden_gallery'].forEach((group) => {
     const rows = out[group];
     if (rows == null) return;
@@ -111,6 +123,9 @@ export function themeControlsFromContent(content) {
       field_styles: pick(c.field_styles),
       blocks: Array.isArray(c.blocks) ? c.blocks : [],
       pages: Array.isArray(c.pages) ? c.pages : [],
+      // Repeatable groups a live site owns outside the tenant columns (stats,
+      // highlights, reviews). Empty array = the client removed every row.
+      collections: pick(c.collections),
       hidden_tiles: Array.isArray(c.hidden_tiles) ? c.hidden_tiles : [],
       hidden_gallery: Array.isArray(c.hidden_gallery) ? c.hidden_gallery : [],
       nav: Array.isArray(c.nav) ? c.nav : [],

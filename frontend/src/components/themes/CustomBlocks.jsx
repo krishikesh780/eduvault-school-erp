@@ -1,6 +1,10 @@
 import React from 'react';
-import { ArrowRight, Check, ChevronLeft, ChevronRight, GripVertical, ImagePlus, Link2, Plus, Trash2 } from 'lucide-react';
-import { resolveMediaUrl } from '../../api/client';
+import {
+  ArrowRight, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Download,
+  Facebook, Globe, GripVertical, ImagePlus, Instagram, Link2, Linkedin, MapPin, MessageCircle,
+  Plus, Quote, Send, Star, Trash2, Twitter, Youtube,
+} from 'lucide-react';
+import { apiFetch, resolveMediaUrl } from '../../api/client';
 import { emitEditorEvent } from '../../lib/editorBus';
 import { postToParent } from '../../lib/inlineEditor';
 import useSiteInlineEdit from './useSiteInlineEdit';
@@ -231,6 +235,297 @@ export function InsertSlot({ before = '', label = '' }) {
   );
 }
 
+/** Parallel row arrays (`items`, `item_texts`, `item_values`, `images`). */
+const rowArr = (block, field) => (Array.isArray(block?.[field]) ? block[field] : []);
+
+/** Per-row trash button — same look in every widget. */
+function RowTrash({ onRemove, className = '' }) {
+  return (
+    <button
+      type="button"
+      title="Remove this row"
+      onClick={(e) => {
+        e.stopPropagation();
+        onRemove();
+      }}
+      className={`absolute right-1 top-1 z-10 rounded bg-white/90 p-0.5 text-slate-400 shadow-sm hover:bg-red-50 hover:text-red-600 ${className}`}
+    >
+      <Trash2 className="h-3 w-3" />
+    </button>
+  );
+}
+
+/** "+ Add row" tile used by the paired widgets (FAQ, tabs, steps, pricing…). */
+function AddRow({ label = 'Add row', onAdd, className = '' }) {
+  return (
+    <button
+      type="button"
+      onClick={onAdd}
+      className={`flex items-center justify-center gap-1 rounded-xl border-2 border-dashed border-orange-300 px-3 py-2 text-[11px] font-bold text-orange-600 hover:bg-orange-50 ${className}`}
+    >
+      <Plus className="h-3 w-3" /> {label}
+    </button>
+  );
+}
+
+/** FAQ / accordion: one panel open at a time. Needs local state, so it is its
+    own component — keeping the block list's render chain readable. */
+function AccordionBlock({ block, blockKey, ed, editMode, onRemoveRow, onAddRow, showTitle = true }) {
+  const items = rowArr(block, 'items');
+  const texts = rowArr(block, 'item_texts');
+  const [open, setOpen] = React.useState(0);
+  return (
+    <div className="mt-6 divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+      {items.map((item, i) => {
+        const isOpen = open === i;
+        return (
+          <div key={i} className="relative">
+            <button
+              type="button"
+              onClick={() => setOpen(isOpen ? -1 : i)}
+              className="flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left"
+            >
+              <span className="text-[13px] font-bold text-slate-900">
+                {ed(`${blockKey}.items.${i}`, item || 'Add a question', 'text')}
+              </span>
+              <ChevronDown className={`h-4 w-4 shrink-0 text-slate-400 transition ${isOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {isOpen ? (
+              <p className="px-4 pb-4 text-[13px] leading-relaxed text-slate-600">
+                {ed(`${blockKey}.item_texts.${i}`, texts[i] || 'Write the answer here.', 'longtext')}
+              </p>
+            ) : null}
+            {editMode ? <RowTrash onRemove={() => onRemoveRow(i)} /> : null}
+          </div>
+        );
+      })}
+      {editMode ? <AddRow label="Add question" onAdd={onAddRow} className="m-2" /> : null}
+      {!items.length && !editMode && showTitle ? (
+        <p className="px-4 py-4 text-[12px] text-slate-500">No questions yet.</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Tabs: a label strip plus the matching panel. */
+function TabsBlock({ block, blockKey, ed, editMode, onRemoveRow, onAddRow }) {
+  const items = rowArr(block, 'items');
+  const texts = rowArr(block, 'item_texts');
+  const [active, setActive] = React.useState(0);
+  const index = Math.min(active, Math.max(0, items.length - 1));
+  return (
+    <div className="mt-6">
+      <div className="flex flex-wrap gap-1.5 rounded-xl bg-slate-100 p-1.5">
+        {items.map((item, i) => (
+          <span key={i} className="relative">
+            <button
+              type="button"
+              onClick={() => setActive(i)}
+              className={`rounded-lg px-3 py-1.5 text-[12px] font-bold transition ${
+                i === index ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              {ed(`${blockKey}.items.${i}`, item || 'Tab', 'text')}
+            </button>
+            {editMode ? <RowTrash onRemove={() => onRemoveRow(i)} /> : null}
+          </span>
+        ))}
+        {editMode ? <AddRow label="Add tab" onAdd={onAddRow} className="border-slate-300 px-2 py-1" /> : null}
+      </div>
+      <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-5 text-[13px] leading-relaxed text-slate-600">
+        {ed(`${blockKey}.item_texts.${index}`, texts[index] || 'Tab content goes here.', 'longtext')}
+      </div>
+    </div>
+  );
+}
+
+const countdownParts = (date) => {
+  const target = new Date(date || '').getTime();
+  if (!Number.isFinite(target)) return null;
+  const left = target - Date.now();
+  if (left <= 0) return null;
+  const sec = Math.floor(left / 1000);
+  return {
+    days: Math.floor(sec / 86400),
+    hours: Math.floor((sec % 86400) / 3600),
+    minutes: Math.floor((sec % 3600) / 60),
+    seconds: sec % 60,
+  };
+};
+
+/** Countdown: ticks every second and disappears once the date passes. */
+function CountdownBlock({ date }) {
+  const [parts, setParts] = React.useState(() => countdownParts(date));
+  React.useEffect(() => {
+    setParts(countdownParts(date));
+    const timer = setInterval(() => setParts(countdownParts(date)), 1000);
+    return () => clearInterval(timer);
+  }, [date]);
+  if (!parts) return null;
+  const pad = (n) => String(n).padStart(2, '0');
+  const cell = (value, label) => (
+    <div className="min-w-[64px] rounded-xl bg-white/15 px-3 py-2 text-center">
+      <div className="text-xl font-black tabular-nums text-white">{pad(value)}</div>
+      <div className="text-[9px] font-bold uppercase tracking-wider text-white/70">{label}</div>
+    </div>
+  );
+  return (
+    <div className="mt-6 flex flex-wrap justify-center gap-2">
+      {cell(parts.days, 'days')}
+      {cell(parts.hours, 'hrs')}
+      {cell(parts.minutes, 'min')}
+      {cell(parts.seconds, 'sec')}
+    </div>
+  );
+}
+
+/**
+ * Enquiry form / newsletter. Posts to the tenant's real inquiry inbox so a lead
+ * lands in the dashboard; in edit mode it only shows a preview hint.
+ */
+function LeadFormBlock({ block, blockKey, ed, editMode, ink, slug, newsletter = false, buttonText = '#ffffff' }) {
+  const [form, setForm] = React.useState({ name: '', phone: '', email: '', message: '' });
+  const [status, setStatus] = React.useState('idle');
+  const [note, setNote] = React.useState('');
+  const set = (field) => (e) => setForm((prev) => ({ ...prev, [field]: e.target.value }));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (editMode) {
+      setStatus('preview');
+      setNote('Preview only — visitors can submit this form on your live site.');
+      return;
+    }
+    if (!slug) {
+      setStatus('error');
+      setNote('This form goes live once the website is published.');
+      return;
+    }
+    setStatus('sending');
+    try {
+      const payload = newsletter
+        ? { name: form.name, email: form.email, phone: '', message: 'Newsletter signup', source_page: 'newsletter' }
+        : {
+            name: form.name,
+            phone: form.phone,
+            email: form.email,
+            message: form.message,
+            source_page: 'section_form',
+          };
+      const res = await apiFetch(`/public/school/${encodeURIComponent(slug)}/inquiry`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setStatus('done');
+      setNote(res?.message || 'Thank you — we will be in touch.');
+      setForm({ name: '', phone: '', email: '', message: '' });
+    } catch (err) {
+      setStatus('error');
+      setNote(err?.message || 'Could not send that. Please try again.');
+    }
+  };
+
+  const field =
+    'w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-[13px] text-slate-800 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none';
+  const labels = rowArr(block, 'items');
+
+  return (
+    <form onSubmit={submit} className="mt-6 space-y-2.5">
+      {newsletter ? (
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <input
+            type="email"
+            required
+            value={form.email}
+            onChange={set('email')}
+            placeholder="you@example.com"
+            className={field}
+          />
+          <button
+            type="submit"
+            className="shrink-0 rounded-lg px-5 py-2.5 text-[13px] font-bold"
+            style={{ backgroundColor: ink, color: buttonText }}
+          >
+            {ed(`${blockKey}.cta_label`, block.cta_label || 'Subscribe')}
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="grid gap-2.5 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-bold text-slate-500">
+                {ed(`${blockKey}.items.0`, labels[0] || 'Your name')}
+              </span>
+              <input required value={form.name} onChange={set('name')} className={field} />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-bold text-slate-500">
+                {ed(`${blockKey}.items.1`, labels[1] || 'Phone number')}
+              </span>
+              <input required value={form.phone} onChange={set('phone')} inputMode="tel" className={field} />
+            </label>
+          </div>
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-bold text-slate-500">
+              {ed(`${blockKey}.items.2`, labels[2] || 'Email (optional)')}
+            </span>
+            <input type="email" value={form.email} onChange={set('email')} className={field} />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[11px] font-bold text-slate-500">
+              {ed(`${blockKey}.items.3`, labels[3] || 'Message')}
+            </span>
+            <textarea rows={3} value={form.message} onChange={set('message')} className={field} />
+          </label>
+          <button
+            type="submit"
+            disabled={status === 'sending'}
+            className="inline-flex items-center gap-2 rounded-lg px-5 py-2.5 text-[13px] font-bold text-white disabled:opacity-60"
+            style={{ backgroundColor: ink }}
+          >
+            {status === 'sending' ? 'Sending…' : ed(`${blockKey}.cta_label`, block.cta_label || 'Send enquiry')}
+            <Send className="h-3.5 w-3.5" />
+          </button>
+        </>
+      )}
+      {note || editMode ? (
+        <p
+          data-edit-ui="1"
+          className={`text-[11px] font-semibold ${
+            status === 'error' ? 'text-red-600' : status === 'done' ? 'text-emerald-600' : 'text-slate-500'
+          }`}
+        >
+          {note || 'Preview — visitors can submit this form on your live site.'}
+        </p>
+      ) : null}
+    </form>
+  );
+}
+
+/** Social mark: brand glyph resolved from the row's stored network name. */
+const SOCIAL_MARKS = {
+  facebook: Facebook,
+  instagram: Instagram,
+  youtube: Youtube,
+  linkedin: Linkedin,
+  twitter: Twitter,
+  whatsapp: MessageCircle,
+  telegram: Send,
+  other: Globe,
+};
+
+function socialFromUrl(url) {
+  const value = String(url || '').toLowerCase();
+  if (value.includes('facebook') || value.includes('fb.me')) return 'facebook';
+  if (value.includes('instagram')) return 'instagram';
+  if (value.includes('youtube') || value.includes('youtu.be')) return 'youtube';
+  if (value.includes('linkedin')) return 'linkedin';
+  if (value.includes('twitter') || value.includes('x.com')) return 'twitter';
+  if (value.includes('whatsapp') || value.includes('wa.me')) return 'whatsapp';
+  if (value.includes('telegram')) return 'telegram';
+  return 'other';
+}
+
 export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '', rows = null, path = 'theme_controls.blocks' }) {  const controls = getThemeControls(w);
   const all = Array.isArray(rows) ? rows : Array.isArray(controls.blocks) ? controls.blocks : [];
   const { ed, editMode } = useSiteInlineEdit(w);
@@ -270,6 +565,55 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
 
   const readCategory = () =>
     document.querySelector('[data-site-category]')?.getAttribute('data-site-category') || 'school';
+
+  /* ---------- paired rows: items / item_texts / item_values / images ----------
+     Widgets like FAQ, steps, pricing, team and testimonials keep four parallel
+     arrays. These helpers always write them together so one row can never shift
+     another row's answer, price or photo. */
+  const rowText = (block, i) => String(rowArr(block, 'item_texts')[i] || '');
+  const rowValue = (block, i) => String(rowArr(block, 'item_values')[i] || '');
+  const rowImage = (block, i) => String(rowArr(block, 'images')[i] || '');
+
+  /** Append one empty, index-aligned row to every paired array. */
+  const appendRow = (block, index, seed = {}) => {
+    const items = rowArr(block, 'items');
+    const pad = (field, value = '') => {
+      const out = [...rowArr(block, field)];
+      while (out.length < items.length) out.push('');
+      out.push(value);
+      return out;
+    };
+    saveBlock(index, {
+      items: [...items, seed.item || 'New row'],
+      item_texts: pad('item_texts', seed.text || ''),
+      item_values: pad('item_values', seed.value || ''),
+      images: pad('images', ''),
+      item_icons: pad('item_icons', ''),
+    });
+  };
+
+  /** Drop a row from every paired array at once. */
+  const removeRowAt = (block, index, i) => {
+    const drop = (field) => rowArr(block, field).filter((_v, k) => k !== i);
+    const patch = { items: drop('items') };
+    ['item_texts', 'item_values', 'images', 'item_icons'].forEach((field) => {
+      if (Array.isArray(block[field])) patch[field] = drop(field);
+    });
+    saveBlock(index, patch);
+  };
+
+  /** Edit one cell of a paired array without touching the others. */
+  const setRowField = (block, index, field, i, value) => {
+    const out = [...rowArr(block, field)];
+    while (out.length < rowArr(block, 'items').length) out.push('');
+    out[i] = value;
+    saveBlock(index, { [field]: out });
+  };
+
+  const rowPhoto = (index, i) => (file) => {
+    if (!file) return;
+    postToParent({ action: 'image-file', key: `${path}.${index}.images.${i}`, file });
+  };
 
   // Each row owns its icon, chosen by name — the client never needs artwork.
   const iconRows = (block, items) =>
@@ -836,6 +1180,593 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
                       ) : null}
                     </tbody>
                   </table>
+                </div>
+              </div>
+            </BlockShell>
+          );
+        }
+
+        /* ---------------- basic widget library ---------------- */
+
+        if (block.kind === 'heading') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <div className={block.align === 'center' ? 'text-center' : ''}>
+                {kicker}
+                <h2 className={`${head} text-slate-900`}>{title}</h2>
+                {body ? <p className={`${sub} text-slate-600 ${block.align === 'center' ? 'mx-auto' : ''}`}>{body}</p> : null}
+              </div>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'button') {
+          const center = block.align === 'center';
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)} tight>
+              <div className={`max-w-7xl mx-auto px-5 sm:px-8 py-8 ${center ? 'text-center' : ''}`}>
+                <a
+                  href={block.cta_href || '#contact'}
+                  className="inline-flex items-center gap-2 rounded-lg px-6 py-3 text-sm font-bold text-white shadow-sm"
+                  style={{ backgroundColor: ink }}
+                >
+                  {ed(`${key}.cta_label`, block.cta_label || 'Get started')} <ArrowRight className="w-4 h-4" />
+                </a>
+                {editMode ? (
+                  <div className={`mt-3 flex max-w-sm items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1.5 ${center ? 'mx-auto' : ''}`}>
+                    <Link2 className="h-3 w-3 shrink-0 text-slate-400" />
+                    <input
+                      defaultValue={block.cta_href || ''}
+                      placeholder="Link — /contact or https://…"
+                      onBlur={(e) => saveBlock(index, { cta_href: e.target.value.trim() })}
+                      className="min-w-0 flex-1 bg-transparent text-[11px] text-slate-700 placeholder:text-slate-400 focus:outline-none"
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'image') {
+          // A photo widget with no photo is nothing to a visitor (the uploader
+          // placeholder is editor chrome, never public content).
+          if (!block.image && !editMode) return null;
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <figure className="mx-auto max-w-4xl">
+                <PhotoTile
+                  value={block.image}
+                  label="Upload a photo"
+                  className="aspect-[16/9] w-full rounded-2xl border border-slate-200 bg-slate-100"
+                  onFile={(file) => {
+                    if (file) postToParent({ action: 'image-file', key: `${path}.${index}.image`, file });
+                  }}
+                  onRemove={() => saveBlock(index, { image: '' })}
+                />
+                <figcaption className="mt-2 text-center text-[11px] font-semibold text-slate-500">
+                  {ed(`${key}.title`, block.title || 'Add a caption')}
+                </figcaption>
+              </figure>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'divider') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)} tight>
+              <div className="max-w-7xl mx-auto px-5 sm:px-8 py-6">
+                <hr className="border-t-2 border-slate-200" />
+              </div>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'spacer') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)} tight>
+              <div
+                aria-hidden
+                style={{ height: 72 }}
+                className={editMode ? 'mx-5 my-2 rounded-lg border border-dashed border-slate-300 bg-slate-50/60 text-center text-[10px] font-bold leading-[72px] text-slate-400' : ''}
+              >
+                {editMode ? 'Spacer — empty space' : ''}
+              </div>
+            </BlockShell>
+          );
+        }
+
+        /* ---------------- content widget library ---------------- */
+
+        if (block.kind === 'quote') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <div className="mx-auto max-w-4xl">
+                <div className={`grid gap-4 ${items.length > 1 ? 'sm:grid-cols-2' : ''}`}>
+                  {items.map((item, i) => (
+                    <figure key={i} className="relative rounded-2xl border border-slate-200 bg-white p-6">
+                      <Quote className="h-5 w-5" style={{ color: ink }} />
+                      <blockquote className="mt-3 text-[14px] leading-relaxed text-slate-700">
+                        {ed(`${key}.items.${i}`, item || 'Paste the quote here.', 'longtext')}
+                      </blockquote>
+                      <figcaption className="mt-3 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        — {ed(`${key}.item_texts.${i}`, rowText(block, i) || 'Name')}
+                      </figcaption>
+                      {editMode ? <RowTrash onRemove={() => removeRowAt(block, index, i)} /> : null}
+                    </figure>
+                  ))}
+                </div>
+                {editMode ? <AddRow label="Add quote" onAdd={() => appendRow(block, index, { item: 'Paste the quote here.', text: 'Name' })} className="mt-3 w-full" /> : null}
+              </div>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'accordion') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <div className="mx-auto max-w-3xl">
+                <div className="text-center">
+                  <h2 className={`${head} text-slate-900`}>{title}</h2>
+                  {body ? <p className={`${sub} mx-auto text-slate-600`}>{body}</p> : null}
+                </div>
+                <AccordionBlock
+                  block={block}
+                  blockKey={key}
+                  ed={ed}
+                  editMode={editMode}
+                  onRemoveRow={(i) => removeRowAt(block, index, i)}
+                  onAddRow={() => appendRow(block, index, { item: 'New question', text: '' })}
+                />
+              </div>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'tabs') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <div className="mx-auto max-w-3xl">
+                <h2 className={`${head} text-center text-slate-900`}>{title}</h2>
+                {body ? <p className={`${sub} mx-auto text-center text-slate-600`}>{body}</p> : null}
+                <TabsBlock
+                  block={block}
+                  blockKey={key}
+                  ed={ed}
+                  editMode={editMode}
+                  onRemoveRow={(i) => removeRowAt(block, index, i)}
+                  onAddRow={() => appendRow(block, index, { item: 'New tab', text: '' })}
+                />
+              </div>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'steps') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <h2 className={`${head} text-slate-900`}>{title}</h2>
+              {body ? <p className={`${sub} text-slate-600`}>{body}</p> : null}
+              <ol className="mt-7 grid gap-4 sm:grid-cols-3">
+                {items.map((item, i) => (
+                  <li key={i} className="relative rounded-2xl border border-slate-200 bg-white p-5">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full text-[12px] font-black text-white" style={{ backgroundColor: ink }}>
+                      {i + 1}
+                    </span>
+                    <h3 className="mt-3 text-[14px] font-bold text-slate-900">{ed(`${key}.items.${i}`, item || 'Step')}</h3>
+                    <p className="mt-1 text-[12px] leading-relaxed text-slate-600">
+                      {ed(`${key}.item_texts.${i}`, rowText(block, i) || 'Describe this step.', 'longtext')}
+                    </p>
+                    {editMode ? <RowTrash onRemove={() => removeRowAt(block, index, i)} /> : null}
+                  </li>
+                ))}
+              </ol>
+              {editMode ? <AddRow label="Add step" onAdd={() => appendRow(block, index, { item: 'New step', text: '' })} className="mt-3 w-full" /> : null}
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'pricing') {
+          const planRows = Array.isArray(block.rows) ? block.rows : [];
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <div className="text-center">
+                <h2 className={`${head} text-slate-900`}>{title}</h2>
+                {body ? <p className={`${sub} mx-auto text-slate-600`}>{body}</p> : null}
+              </div>
+              <div className="mt-7 grid gap-4 sm:grid-cols-3">
+                {items.map((item, i) => {
+                  const features = Array.isArray(planRows[i]) ? planRows[i] : [];
+                  return (
+                    <div key={i} className="relative flex flex-col rounded-2xl border border-slate-200 bg-white p-5">
+                      <h3 className="text-[13px] font-bold uppercase tracking-wider text-slate-500">{ed(`${key}.items.${i}`, item || 'Plan')}</h3>
+                      <div className="mt-2 text-2xl font-black" style={{ color: ink }}>
+                        {ed(`${key}.item_values.${i}`, rowValue(block, i) || '₹ 0')}
+                      </div>
+                      <ul className="mt-3 flex-1 space-y-1.5">
+                        {features.map((feature, f) => (
+                          <li key={f} className="flex items-start gap-1.5 text-[12px] text-slate-600">
+                            <Check className="mt-0.5 h-3 w-3 shrink-0" style={{ color: ink }} />
+                            <span>{ed(`${key}.rows.${i}.${f}`, feature)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <a
+                        href={block.cta_href || '#contact'}
+                        className="mt-4 rounded-lg px-4 py-2 text-center text-[12px] font-bold text-white"
+                        style={{ backgroundColor: ink }}
+                      >
+                        {ed(`${key}.cta_label`, block.cta_label || 'Choose this plan')}
+                      </a>
+                      {editMode ? <RowTrash onRemove={() => removeRowAt(block, index, i)} /> : null}
+                    </div>
+                  );
+                })}
+              </div>
+              {editMode ? <AddRow label="Add plan" onAdd={() => appendRow(block, index, { item: 'New plan', value: '₹ 0' })} className="mt-3 w-full" /> : null}
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'testimonials') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <h2 className={`${head} text-slate-900`}>{title}</h2>
+              {body ? <p className={`${sub} text-slate-600`}>{body}</p> : null}
+              <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {items.map((item, i) => {
+                  const stars = Math.max(0, Math.min(5, parseInt(rowValue(block, i), 10) || 5));
+                  return (
+                    <figure key={i} className="relative rounded-2xl border border-slate-200 bg-white p-5">
+                      <div className="flex gap-0.5">
+                        {Array.from({ length: stars }).map((_s, s) => (
+                          <Star key={s} className="h-3.5 w-3.5 fill-current" style={{ color: ink }} />
+                        ))}
+                      </div>
+                      <blockquote className="mt-3 text-[12.5px] leading-relaxed text-slate-600">
+                        {ed(`${key}.item_texts.${i}`, rowText(block, i) || 'Write the review here.', 'longtext')}
+                      </blockquote>
+                      <figcaption className="mt-4 flex items-center gap-2.5">
+                        {rowImage(block, i) ? (
+                          <img
+                            src={resolveMediaUrl(rowImage(block, i))}
+                            alt=""
+                            className="h-9 w-9 shrink-0 rounded-full border border-slate-200 object-cover"
+                          />
+                        ) : editMode ? (
+                          <PhotoTile
+                            value=""
+                            label="Photo"
+                            className="h-9 w-9 shrink-0 rounded-full border border-slate-200 bg-slate-100"
+                            onFile={rowPhoto(index, i)}
+                          />
+                        ) : (
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[11px] font-black text-slate-400">
+                            {String(item || '?').trim().charAt(0).toUpperCase() || '?'}
+                          </span>
+                        )}
+                        <span className="text-[12px] font-bold text-slate-900">{ed(`${key}.items.${i}`, item || 'Name')}</span>
+                      </figcaption>
+                      {editMode ? <RowTrash onRemove={() => removeRowAt(block, index, i)} /> : null}
+                    </figure>
+                  );
+                })}
+              </div>
+              {editMode ? <AddRow label="Add review" onAdd={() => appendRow(block, index, { item: 'Name', text: '', value: '5' })} className="mt-3 w-full" /> : null}
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'team') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <h2 className={`${head} text-slate-900`}>{title}</h2>
+              {body ? <p className={`${sub} text-slate-600`}>{body}</p> : null}
+              <div className="mt-7 grid gap-4 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
+                {items.map((item, i) => (
+                  <div key={i} className="relative rounded-2xl border border-slate-200 bg-white p-4 text-center">
+                    {rowImage(block, i) ? (
+                      <img
+                        src={resolveMediaUrl(rowImage(block, i))}
+                        alt=""
+                        className="mx-auto h-20 w-20 rounded-full border border-slate-200 object-cover"
+                      />
+                    ) : editMode ? (
+                      <PhotoTile
+                        value=""
+                        label="Photo"
+                        className="mx-auto h-20 w-20 rounded-full border border-slate-200 bg-slate-100"
+                        onFile={rowPhoto(index, i)}
+                      />
+                    ) : (
+                      <span className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-slate-100 text-xl font-black text-slate-400">
+                        {String(item || '?').trim().charAt(0).toUpperCase() || '?'}
+                      </span>
+                    )}
+                    <h3 className="mt-3 text-[13px] font-bold text-slate-900">{ed(`${key}.items.${i}`, item || 'Name')}</h3>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      {ed(`${key}.item_texts.${i}`, rowText(block, i) || 'Role')}
+                    </p>
+                    {editMode ? <RowTrash onRemove={() => removeRowAt(block, index, i)} /> : null}
+                  </div>
+                ))}
+              </div>
+              {editMode ? <AddRow label="Add person" onAdd={() => appendRow(block, index, { item: 'Name', text: 'Role' })} className="mt-3 w-full" /> : null}
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'logos') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)} tight>
+              <div className="max-w-7xl mx-auto px-5 sm:px-8 py-10">
+                {block.title ? (
+                  <p className="text-center text-[11px] font-bold uppercase tracking-[0.2em] text-slate-400">
+                    {ed(`${key}.title`, block.title)}
+                  </p>
+                ) : null}
+                <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
+                  {items.map((item, i) => (
+                    <div key={i} className="relative flex h-16 items-center justify-center rounded-xl border border-slate-200 bg-white px-3">
+                      {rowImage(block, i) ? (
+                        <img src={resolveMediaUrl(rowImage(block, i))} alt="" className="max-h-8 w-auto object-contain" />
+                      ) : (
+                        <span className="text-[12px] font-bold text-slate-500">{ed(`${key}.items.${i}`, item || 'Logo')}</span>
+                      )}
+                      {editMode ? (
+                        <>
+                          <button
+                            type="button"
+                            title="Upload a logo"
+                            onClick={() => {
+                              const input = document.createElement('input');
+                              input.type = 'file';
+                              input.accept = 'image/*';
+                              input.onchange = (e) => rowPhoto(index, i)(e.target.files?.[0]);
+                              input.click();
+                            }}
+                            className="absolute bottom-1 right-1 rounded bg-white/90 p-0.5 text-slate-400 shadow-sm hover:text-slate-700"
+                          >
+                            <ImagePlus className="h-3 w-3" />
+                          </button>
+                          <RowTrash onRemove={() => removeRowAt(block, index, i)} />
+                        </>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+                {editMode ? <AddRow label="Add logo" onAdd={() => appendRow(block, index, { item: 'Logo' })} className="mt-3 w-full" /> : null}
+              </div>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'progress') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <div className="mx-auto max-w-2xl">
+                <h2 className={`${head} text-slate-900`}>{title}</h2>
+                {body ? <p className={`${sub} text-slate-600`}>{body}</p> : null}
+                <div className="mt-6 space-y-3.5">
+                  {items.map((item, i) => {
+                    const percent = Math.max(0, Math.min(100, parseInt(rowValue(block, i), 10) || 0));
+                    return (
+                      <div key={i} className="relative">
+                        <div className="mb-1 flex items-center justify-between text-[12px] font-bold text-slate-700">
+                          <span>{ed(`${key}.items.${i}`, item || 'Skill')}</span>
+                          <span style={{ color: ink }}>{percent}%</span>
+                        </div>
+                        <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+                          <div className="h-full rounded-full" style={{ width: `${percent}%`, backgroundColor: ink }} />
+                        </div>
+                        {editMode ? (
+                          <div className="mt-1.5 flex items-center gap-2">
+                            <input
+                              type="range"
+                              min="0"
+                              max="100"
+                              defaultValue={percent}
+                              onChange={(e) => setRowField(block, index, 'item_values', i, e.target.value)}
+                              className="h-1 flex-1 accent-slate-700"
+                            />
+                            <RowTrash onRemove={() => removeRowAt(block, index, i)} />
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+                {editMode ? <AddRow label="Add bar" onAdd={() => appendRow(block, index, { item: 'New skill', value: '70' })} className="mt-3 w-full" /> : null}
+              </div>
+            </BlockShell>
+          );
+        }
+
+        /* ---------------- marketing widget library ---------------- */
+
+        if (block.kind === 'form') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <div className="mx-auto grid max-w-4xl gap-6 sm:grid-cols-2 sm:items-start">
+                <div>
+                  <h2 className={`${head} text-slate-900`}>{title}</h2>
+                  {body ? <p className={`${sub} text-slate-600`}>{body}</p> : null}
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
+                  <LeadFormBlock
+                    block={block}
+                    blockKey={key}
+                    ed={ed}
+                    editMode={editMode}
+                    ink={ink}
+                    slug={w.slug || ''}
+                  />
+                </div>
+              </div>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'newsletter') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)} tight>
+              <div className="max-w-7xl mx-auto px-5 sm:px-8 py-10">
+                <div className="rounded-3xl px-6 py-8 text-white sm:px-10" style={{ backgroundColor: deep }}>
+                  <div className="mx-auto max-w-2xl text-center">
+                    <h2 className={`${head}`}>{title}</h2>
+                    {body ? <p className={`${sub} mx-auto text-white/80`}>{body}</p> : null}
+                    <div className="mt-5 text-left">
+                      <LeadFormBlock
+                        block={block}
+                        blockKey={key}
+                        ed={ed}
+                        editMode={editMode}
+                        ink="#ffffff"
+                        buttonText={deep}
+                        slug={w.slug || ''}
+                        newsletter
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'social') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)} tight>
+              <div className="max-w-7xl mx-auto px-5 sm:px-8 py-10">
+                {block.title ? (
+                  <p className="text-center text-[11px] font-bold uppercase tracking-[0.2em] text-slate-400">
+                    {ed(`${key}.title`, block.title)}
+                  </p>
+                ) : null}
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                  {items.map((item, i) => {
+                    const network = String(rowArr(block, 'item_icons')[i] || '').toLowerCase() || socialFromUrl(item);
+                    const Mark = SOCIAL_MARKS[network] || Globe;
+                    return (
+                      <span key={i} className="relative inline-flex">
+                        <a
+                          href={item || '#'}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={network}
+                          className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 transition hover:text-slate-900"
+                        >
+                          <Mark className="h-4 w-4" />
+                        </a>
+                        {editMode ? <RowTrash onRemove={() => removeRowAt(block, index, i)} /> : null}
+                      </span>
+                    );
+                  })}
+                </div>
+                {editMode ? (
+                  <div className="mx-auto mt-4 max-w-md">
+                    <AddRow label="Add social link" onAdd={() => appendRow(block, index, { item: 'https://' })} className="w-full" />
+                  </div>
+                ) : null}
+              </div>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'download') {
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)}>
+              <div className="mx-auto flex max-w-2xl flex-col items-start gap-4 rounded-2xl border border-slate-200 bg-white p-6 sm:flex-row sm:items-center">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-white" style={{ backgroundColor: ink }}>
+                  <Download className="h-5 w-5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h3 className="text-[15px] font-bold text-slate-900">{title}</h3>
+                  {body ? <p className="mt-1 text-[12px] leading-relaxed text-slate-600">{body}</p> : null}
+                  {editMode ? (
+                    <div className="mt-2 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1">
+                      <Link2 className="h-3 w-3 shrink-0 text-slate-400" />
+                      <input
+                        defaultValue={block.cta_href || ''}
+                        placeholder="File link — /uploads/brochure.pdf"
+                        onBlur={(e) => saveBlock(index, { cta_href: e.target.value.trim() })}
+                        className="min-w-0 flex-1 bg-transparent text-[11px] text-slate-700 placeholder:text-slate-400 focus:outline-none"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+                <a
+                  href={block.cta_href || '#'}
+                  className="shrink-0 rounded-lg border px-4 py-2 text-[12px] font-bold"
+                  style={{ borderColor: ink, color: ink }}
+                >
+                  {ed(`${key}.cta_label`, block.cta_label || 'Download PDF')}
+                </a>
+              </div>
+            </BlockShell>
+          );
+        }
+
+        if (block.kind === 'countdown') {
+          const live = countdownParts(block.date);
+          if (!live && !editMode) return null;
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)} tight>
+              <div className="max-w-7xl mx-auto px-5 sm:px-8 py-10">
+                <div className="rounded-3xl px-6 py-8 text-center text-white" style={{ backgroundColor: deep }}>
+                  <h2 className={head}>{title}</h2>
+                  {body ? <p className={`${sub} mx-auto text-white/80`}>{body}</p> : null}
+                  <CountdownBlock date={block.date} />
+                  {editMode ? (
+                    <div className="mt-4 inline-flex items-center gap-2 rounded-xl bg-white/10 px-2 py-1.5">
+                      <Clock className="h-3 w-3 text-white/70" />
+                      <input
+                        type="date"
+                        defaultValue={String(block.date || '').slice(0, 10)}
+                        onChange={(e) => saveBlock(index, { date: e.target.value })}
+                        className="bg-transparent text-[11px] font-semibold text-white focus:outline-none"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </BlockShell>
+          );
+        }
+
+        /* ---------------- utility ---------------- */
+
+        if (block.kind === 'map') {
+          const query = String(block.title || block.body || '').trim();
+          return (
+            <BlockShell key={block.id || index} {...blockProps(index)} tight>
+              <div className="max-w-7xl mx-auto px-5 sm:px-8 py-8">
+                <div className="relative h-[320px] overflow-hidden rounded-2xl border border-slate-200 bg-slate-100">
+                  {query ? (
+                    <iframe
+                      title={query}
+                      src={`https://maps.google.com/maps?q=${encodeURIComponent(query)}&output=embed`}
+                      loading="lazy"
+                      referrerPolicy="no-referrer-when-downgrade"
+                      className="h-full w-full border-0"
+                    />
+                  ) : (
+                    <div className="flex h-full flex-col items-center justify-center gap-2 text-slate-400">
+                      <MapPin className="h-5 w-5" />
+                      <p className="text-[12px] font-semibold">{editMode ? 'Type an address below' : 'Map coming soon'}</p>
+                    </div>
+                  )}
+                  {editMode ? (
+                    <div className="absolute inset-x-3 top-3 flex items-center gap-2 rounded-lg bg-white/95 px-2 py-1.5 shadow">
+                      <MapPin className="h-3 w-3 shrink-0 text-slate-400" />
+                      <input
+                        defaultValue={block.title || ''}
+                        placeholder="Address or place name"
+                        onBlur={(e) => saveBlock(index, { title: e.target.value.trim() })}
+                        className="min-w-0 flex-1 bg-transparent text-[11px] text-slate-700 placeholder:text-slate-400 focus:outline-none"
+                      />
+                    </div>
+                  ) : null}
                 </div>
               </div>
             </BlockShell>

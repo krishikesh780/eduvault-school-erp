@@ -25,6 +25,19 @@ _NS_SUFFIXES = ("dns-parking.com",)  # Hostinger's nameservers
 # Pseudo types we never write (they are display hints, not DNS).
 _SKIP_TYPES = {"ALIAS", "ANAME", "URL", "CAA"}
 
+# A DNS name holds a CNAME or an address record, never both. A stale pointer of
+# the wrong kind makes a correct write look successful while the domain still
+# resolves elsewhere, so it is removed first. Only the hosting names are touched
+# (never MX/TXT), so a client's email keeps working.
+_HOSTING_TYPES = {"A", "AAAA", "CNAME", "ALIAS"}
+_HOSTING_NAMES = {"@", "www"}
+_HOSTING_CONFLICT = {
+    "CNAME": ("A", "AAAA", "ALIAS"),
+    "A": ("CNAME", "ALIAS"),
+    "AAAA": ("CNAME", "ALIAS"),
+    "ALIAS": ("CNAME", "A", "AAAA"),
+}
+
 
 def _setting(name: str, default: str = "") -> str:
     try:
@@ -220,6 +233,7 @@ def apply_records(domain: str, records: Iterable[dict], overwrite: bool = False)
 
     token = _setting("HOSTINGER_API_TOKEN")
     zone = build_zone(host, records)
+    removed: list[dict] = []
     try:
         with httpx.Client(timeout=30.0) as client:
             existing = _existing_zone(client, host, token)
@@ -228,6 +242,23 @@ def apply_records(domain: str, records: Iterable[dict], overwrite: bool = False)
                 key = (str(entry["name"]).lower(), str(entry["type"]).upper())
                 want = {str(r["content"]).strip().rstrip(".") for r in entry["records"]}
                 have = existing.get(key, set())
+                # Clear the opposite kind at the same name first (A vs CNAME):
+                # leaving it in place is the classic "written but still broken".
+                if key[0] in _HOSTING_NAMES:
+                    for other in _HOSTING_CONFLICT.get(key[1], ()):
+                        if other not in _HOSTING_TYPES:
+                            continue
+                        stale = existing.get((key[0], other), set())
+                        if not stale:
+                            continue
+                        client.delete(
+                            f"{_API}/{host}/{other}/{key[0]}",
+                            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                        )
+                        removed.extend(
+                            {"type": other, "name": key[0], "value": v} for v in sorted(stale)
+                        )
+                        existing.pop((key[0], other), None)
                 if not have:
                     pending.append(entry)
                 elif not want <= have:
@@ -242,14 +273,18 @@ def apply_records(domain: str, records: Iterable[dict], overwrite: bool = False)
                     "state": "applied",
                     "message": "Records already match — nothing to change.",
                     "applied": [],
+                    "removed": removed,
                     "records": zone,
                     "registrar": "hostinger",
                 }
     except Exception as exc:  # noqa: BLE001 - fall back to a plain write
         logger.warning("hostinger dns diff failed for %s: %s", host, exc)
-        return _write_zone(domain, records, overwrite=overwrite)
+        result = _write_zone(domain, records, overwrite=overwrite)
+        result.setdefault("removed", removed)
+        return result
 
     result = _put_zone(host, pending, overwrite=False)
+    result.setdefault("removed", removed)
     if not result.get("ok"):
         # A concurrent/late write can still 4008: re-read and accept the zone if
         # what we asked for is already there.
@@ -266,6 +301,7 @@ def apply_records(domain: str, records: Iterable[dict], overwrite: bool = False)
                     "state": "applied",
                     "message": "Records already match — nothing to change.",
                     "applied": [],
+                    "removed": removed,
                     "records": zone,
                     "registrar": "hostinger",
                 }

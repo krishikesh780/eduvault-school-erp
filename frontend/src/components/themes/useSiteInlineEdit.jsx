@@ -1,8 +1,20 @@
 import React from 'react';
+import { ChevronDown, ChevronUp, Copy, Plus, Trash2 } from 'lucide-react';
 import { resolveMediaUrl } from '../../api/client';
 import { fieldLabel, isInlineEditContext, postToParent } from '../../lib/inlineEditor';
 import { isPathHidden, sectionTitle, txt } from '../../lib/themeControls';
 import { sanitizeRichHtml } from '../../lib/richText';
+import {
+  canAddRow,
+  canRemoveRow,
+  collectionLabel,
+  collectionMeta,
+  duplicateRow,
+  moveRow,
+  removeRow,
+  resolveCollection,
+  addRow,
+} from '../../lib/siteCollections';
 
 // Friendly names for repeatable lists (the Fields panel groups them by these).
 const LIST_LABELS = {
@@ -250,5 +262,134 @@ export default function useSiteInlineEdit(site = null) {
     postToParent({ action: 'photo-add', key: path || 'photos', files: list });
   };
 
-  return { editMode, ed, edImg, edLogo, t, ts, tn, et, ets, ec, icon, iconUrl, el, photoGallery, photoAdd };
+  /**
+   * Repeatable group — cards, stats, highlights, FAQs, reviews.
+   *
+   * One call gives a theme three things: the rows to render, the attributes the
+   * editor panel reads, and Add / Remove / Duplicate / Reorder that write the
+   * whole array back to whichever store owns it. `path` is picked by the view,
+   * because a live site keeps most groups in real tenant columns
+   * (`programs`, `faqs`) while a theme template keeps them in `content`.
+   */
+  const coll = ({ group, path, defaults = [], label = '' } = {}) => {
+    const meta = collectionMeta(group);
+    const saved = site?.theme_controls?.collections?.[group];
+    const rows = resolveCollection(group, saved, defaults);
+    const attrs = editMode
+      ? {
+          'data-edit-collection': String(group || ''),
+          'data-edit-collection-label': label || meta.label,
+          'data-edit-collection-path': String(path || ''),
+          'data-edit-collection-items': JSON.stringify(rows),
+          'data-edit-collection-kind': meta.kind === 'strings' ? 'strings' : 'rows',
+        }
+      : {};
+    const commit = (nextRows, removal = null) =>
+      postToParent({ action: 'update', key: path, value: nextRows, removal });
+
+    const add = () => {
+      if (!canAddRow(group, rows)) return;
+      commit(addRow(group, rows));
+    };
+    // A deletion carries its own undo row, so Restore can put the card back
+    // after a refresh (live sites) — the array itself is already spliced.
+    const remove = (index) => {
+      if (!canRemoveRow(group, rows)) return;
+      const row = rows[Number(index)];
+      commit(removeRow(rows, index), {
+        kind: 'row',
+        label: collectionLabel(group, row, index),
+        section: meta.label,
+        path: String(path || ''),
+        index: Number(index) || 0,
+        payload: row ?? null,
+      });
+    };
+    const duplicate = (index) => commit(duplicateRow(group, rows, index));
+    const move = (index, delta) => commit(moveRow(rows, index, Number(index) + Number(delta)));
+
+    // Per-row controls shown on hover (only while editing).
+    const tools = (index) => {
+      if (!editMode) return null;
+      const n = Number(index);
+      const btn =
+        'flex h-5 w-5 items-center justify-center rounded-full text-white/90 hover:bg-white/20 disabled:opacity-30';
+      return (
+        <div
+          data-collection-tools={n}
+          contentEditable={false}
+          className="absolute right-1 top-1 z-20 flex items-center gap-0.5 rounded-full bg-slate-900/85 px-0.5 py-0.5 opacity-0 shadow-lg transition group-hover:opacity-100 focus-within:opacity-100"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button type="button" title="Move earlier" disabled={n === 0} onClick={() => move(n, -1)} className={btn}>
+            <ChevronUp className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            title="Move later"
+            disabled={n >= rows.length - 1}
+            onClick={() => move(n, 1)}
+            className={btn}
+          >
+            <ChevronDown className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            title={`Duplicate this ${meta.one.toLowerCase()}`}
+            disabled={rows.length >= meta.max}
+            onClick={() => duplicate(n)}
+            className={btn}
+          >
+            <Copy className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            title={`Remove this ${meta.one.toLowerCase()}`}
+            disabled={!canRemoveRow(group, rows)}
+            onClick={() => remove(n)}
+            className={`${btn} hover:text-rose-300`}
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </div>
+      );
+    };
+
+    // Dashed "add" tile that sits at the end of the grid, exactly like the
+    // gallery's "Add photo" tile.
+    const addTile = (className = '') => {
+      if (!editMode || !canAddRow(group, rows)) return null;
+      return (
+        <button
+          type="button"
+          data-collection-add={String(group || '')}
+          onClick={() => add()}
+          title={`Add another ${meta.one.toLowerCase()}`}
+          className={`flex min-h-[92px] flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-[#EE6330]/50 bg-orange-50/40 px-3 py-4 text-[#c2461c] transition hover:border-[#EE6330] hover:bg-orange-50 ${className}`}
+        >
+          <Plus className="h-4 w-4" />
+          <span className="text-[11px] font-bold">Add {meta.one.toLowerCase()}</span>
+          <span className="text-[9px] opacity-70">{rows.length}/{meta.max}</span>
+        </button>
+      );
+    };
+
+    return {
+      group,
+      path,
+      meta,
+      rows,
+      attrs,
+      add,
+      remove,
+      duplicate,
+      move,
+      tools,
+      addTile,
+      canAdd: editMode && canAddRow(group, rows),
+      canRemove: editMode && canRemoveRow(group, rows),
+    };
+  };
+
+  return { editMode, ed, edImg, edLogo, t, ts, tn, et, ets, ec, icon, iconUrl, el, coll, photoGallery, photoAdd };
 }

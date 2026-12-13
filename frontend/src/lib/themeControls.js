@@ -420,13 +420,55 @@ export const NAV_DEFAULTS = [
 export const BLOCK_KINDS = [
   {
     kind: 'text',
+    group: 'basic',
     label: 'Text block',
     hint: 'Heading + paragraph',
     icon: '¶',
     defaults: (c) => ({ kicker: '', title: c.title, body: c.body }),
   },
   {
+    kind: 'heading',
+    group: 'basic',
+    label: 'Heading',
+    hint: 'One big line of text',
+    icon: 'H',
+    defaults: (c) => ({ kicker: c.kicker, title: c.headingText, body: '' }),
+  },
+  {
+    kind: 'button',
+    group: 'basic',
+    label: 'Button',
+    hint: 'A single call to action',
+    icon: '⬭',
+    defaults: (c) => ({ title: '', cta_label: c.buttonLabel, cta_href: '/contact' }),
+  },
+  {
+    kind: 'image',
+    group: 'basic',
+    label: 'Image',
+    hint: 'One photo with caption',
+    icon: '▢',
+    defaults: (c) => ({ title: c.imageCaption, body: '', image: '' }),
+  },
+  {
+    kind: 'divider',
+    group: 'basic',
+    label: 'Divider',
+    hint: 'A thin separating line',
+    icon: '—',
+    defaults: () => ({ title: '', body: '' }),
+  },
+  {
+    kind: 'spacer',
+    group: 'basic',
+    label: 'Spacer',
+    hint: 'Empty breathing space',
+    icon: '⇕',
+    defaults: () => ({ title: '', body: '' }),
+  },
+  {
     kind: 'split',
+    group: 'basic',
     label: 'Image + text',
     hint: 'Two columns',
     icon: '▤',
@@ -434,6 +476,7 @@ export const BLOCK_KINDS = [
   },
   {
     kind: 'list',
+    group: 'content',
     label: 'Bullet list',
     hint: 'Point by point',
     icon: '•',
@@ -441,6 +484,7 @@ export const BLOCK_KINDS = [
   },
   {
     kind: 'cards',
+    group: 'content',
     label: '2 / 3 column cards',
     hint: 'Same box, many cards',
     icon: '▥',
@@ -448,13 +492,184 @@ export const BLOCK_KINDS = [
   },
   {
     kind: 'carousel',
+    group: 'content',
     label: 'Carousel',
     hint: 'Swipeable cards, one row',
     icon: '⧉',
     defaults: (c) => ({ title: c.cardsTitle, body: '', items: [...c.cards], item_icons: [] }),
   },
   {
+    kind: 'quote',
+    group: 'content',
+    label: 'Quote',
+    hint: 'A testimonial with a name',
+    icon: '❝',
+    defaults: (c) => ({
+      title: '',
+      body: '',
+      items: [...c.quotes],
+      item_texts: [...c.quoteAuthors],
+    }),
+  },
+  {
+    kind: 'accordion',
+    group: 'content',
+    label: 'Accordion / FAQ',
+    hint: 'Questions that expand',
+    icon: '≡',
+    defaults: (c) => ({
+      title: c.accordionTitle,
+      items: [...c.faqQuestions],
+      item_texts: [...c.faqAnswers],
+    }),
+  },
+  {
+    kind: 'tabs',
+    group: 'content',
+    label: 'Tabs',
+    hint: 'Panels behind tab labels',
+    icon: '▭',
+    defaults: (c) => ({
+      title: c.tabsTitle,
+      items: [...c.tabLabels],
+      item_texts: [...c.tabPanels],
+    }),
+  },
+  {
+    kind: 'steps',
+    group: 'content',
+    label: 'Steps / timeline',
+    hint: 'Numbered how-it-works',
+    icon: '⌘',
+    defaults: (c) => ({
+      title: c.stepsTitle,
+      items: [...c.stepTitles],
+      item_texts: [...c.stepTexts],
+    }),
+  },
+  {
+    kind: 'pricing',
+    group: 'content',
+    label: 'Price cards',
+    hint: 'Plans with a price',
+    icon: '$',
+    defaults: (c) => ({
+      title: c.pricingTitle,
+      body: c.pricingBody,
+      items: [...c.planNames],
+      item_values: [...c.planPrices],
+      rows: c.planFeatures.map((r) => [...r]),
+      cta_label: c.pricingBtn,
+      cta_href: '/contact',
+    }),
+  },
+  {
+    kind: 'testimonials',
+    group: 'content',
+    label: 'Testimonials',
+    hint: 'Reviews with stars',
+    icon: '★',
+    defaults: (c) => ({
+      title: c.reviewsTitle,
+      body: '',
+      items: [...c.reviewNames],
+      item_texts: [...c.reviewQuotes],
+      item_values: [...c.reviewRatings],
+      images: [],
+    }),
+  },
+  {
+    kind: 'team',
+    group: 'content',
+    label: 'Team',
+    hint: 'People with photos',
+    icon: '☺',
+    defaults: (c) => ({
+      title: c.teamTitle,
+      body: '',
+      items: [...c.teamNames],
+      item_texts: [...c.teamRoles],
+      images: [],
+    }),
+  },
+  {
+    kind: 'logos',
+    group: 'content',
+    label: 'Logo strip',
+    hint: 'Partner or client logos',
+    icon: '▤',
+    defaults: (c) => ({ title: c.logosTitle, body: '', items: [...c.logoNames] }),
+  },
+  {
+    kind: 'progress',
+    group: 'content',
+    label: 'Progress bars',
+    hint: 'Skills or results',
+    icon: '▰',
+    defaults: (c) => ({
+      title: c.progressTitle,
+      body: '',
+      items: [...c.progressLabels],
+      item_values: [...c.progressValues],
+    }),
+  },
+  {
+    kind: 'form',
+    group: 'marketing',
+    label: 'Enquiry form',
+    hint: 'Name, phone, message',
+    icon: '✉',
+    defaults: (c) => ({
+      title: c.formTitle,
+      body: c.formBody,
+      items: [...c.formFields],
+      cta_label: c.formButton,
+    }),
+  },
+  {
+    kind: 'newsletter',
+    group: 'marketing',
+    label: 'Newsletter',
+    hint: 'Email signup bar',
+    icon: '✉',
+    defaults: (c) => ({
+      title: c.newsletterTitle,
+      body: c.newsletterBody,
+      cta_label: c.newsletterButton,
+    }),
+  },
+  {
+    kind: 'social',
+    group: 'marketing',
+    label: 'Social links',
+    hint: 'Facebook, Instagram…',
+    icon: '⊕',
+    defaults: (c) => ({ title: c.socialTitle, body: '', items: [...c.socialUrls], item_icons: [] }),
+  },
+  {
+    kind: 'download',
+    group: 'marketing',
+    label: 'Download card',
+    hint: 'A file or brochure',
+    icon: '⤓',
+    defaults: (c) => ({
+      title: c.downloadTitle,
+      body: c.downloadBody,
+      cta_label: c.downloadLabel,
+      cta_href: '',
+    }),
+  },
+  {
+    kind: 'countdown',
+    group: 'marketing',
+    label: 'Countdown',
+    hint: 'Ticks down to a date',
+    icon: '⏱',
+    defaults: (c) => ({ title: c.countdownTitle, body: c.countdownBody, date: c.countdownDate }),
+  },
+  {
     kind: 'cta',
+    group: 'marketing',
     label: 'CTA banner',
     hint: 'Headline + button',
     icon: '➜',
@@ -462,6 +677,7 @@ export const BLOCK_KINDS = [
   },
   {
     kind: 'stats',
+    group: 'content',
     label: 'Number strip',
     hint: '4 stats in a row',
     icon: '№',
@@ -469,6 +685,7 @@ export const BLOCK_KINDS = [
   },
   {
     kind: 'banner',
+    group: 'marketing',
     label: 'Full-width notice',
     hint: 'Thin highlighted strip',
     icon: '▬',
@@ -476,6 +693,7 @@ export const BLOCK_KINDS = [
   },
   {
     kind: 'icons',
+    group: 'content',
     label: 'Icon row',
     hint: 'Icons with short labels',
     icon: '✦',
@@ -483,6 +701,7 @@ export const BLOCK_KINDS = [
   },
   {
     kind: 'slider',
+    group: 'content',
     label: 'Image slider',
     hint: 'Big swipeable photos',
     icon: '▣',
@@ -490,6 +709,7 @@ export const BLOCK_KINDS = [
   },
   {
     kind: 'gallery',
+    group: 'content',
     label: 'Photo grid',
     hint: 'A block of photos',
     icon: '⊞',
@@ -497,13 +717,23 @@ export const BLOCK_KINDS = [
   },
   {
     kind: 'video',
+    group: 'content',
     label: 'Video',
     hint: 'YouTube or Vimeo link',
     icon: '▶',
     defaults: (c) => ({ title: c.videoTitle, body: '', video_url: '' }),
   },
   {
+    kind: 'map',
+    group: 'utility',
+    label: 'Map',
+    hint: 'Your address on a map',
+    icon: '◎',
+    defaults: (c) => ({ title: c.mapQuery, body: '', image: '' }),
+  },
+  {
     kind: 'table',
+    group: 'content',
     label: 'Table',
     hint: 'Rows + columns',
     icon: '▦',
@@ -516,7 +746,222 @@ export const BLOCK_KINDS = [
   },
 ];
 
+/** Add-tab category chips, in display order. */
+export const BLOCK_GROUPS = [
+  { id: 'all', label: 'All' },
+  { id: 'basic', label: 'Basic' },
+  { id: 'content', label: 'Content' },
+  { id: 'marketing', label: 'Marketing' },
+  { id: 'utility', label: 'Utility' },
+];
+
 /** Category-native placeholder copy so a new section never reads like a school. */
+// Copy for the newer widget library (heading, tabs, pricing, team, form…).
+// A shared baseline keeps adding a widget cheap; only a handful of keys need a
+// category override, so a school never gets "our clients" and a gym never gets
+// "our curriculum".
+const WIDGET_BASE = {
+  headingText: 'A line worth reading twice',
+  buttonLabel: 'Get started',
+  imageCaption: 'Add a photo',
+  quotes: ['They answered every question before we even asked it, and the work was done ahead of time.'],
+  quoteAuthors: ['A happy customer'],
+  accordionTitle: 'Frequently asked questions',
+  faqQuestions: ['What do you need from me to start?', 'How long does it take?', 'What does it cost?'],
+  faqAnswers: [
+    'A short call and a couple of documents is usually enough — we send a checklist after that.',
+    'Most work is delivered inside a week; anything longer comes with a written timeline.',
+    'Pricing is quoted up front in writing, so there are no surprises later.',
+  ],
+  tabsTitle: 'Everything, organised',
+  tabLabels: ['Overview', 'What you get', 'Pricing'],
+  tabPanels: [
+    'A short summary of what this section is about, in your own words.',
+    'The details a visitor needs before they decide to contact you.',
+    'Ranges, plans or a single flat fee — whatever is easiest to explain.',
+  ],
+  stepsTitle: 'How it works',
+  stepTitles: ['Get in touch', 'We plan it', 'You get the result'],
+  stepTexts: [
+    'One short call or message is enough for us to understand what you need.',
+    'We send a clear scope, timeline and price before any work starts.',
+    'Delivery, handover and support — with one person accountable throughout.',
+  ],
+  pricingTitle: 'Simple, honest pricing',
+  pricingBody: 'Pick a plan — every price is fixed before the work begins.',
+  planNames: ['Starter', 'Growth', 'Scale'],
+  planPrices: ['₹ 9,999', '₹ 24,999', 'Custom'],
+  planFeatures: [
+    ['Everything to begin', 'Email support', '1 revision'],
+    ['Most popular choice', 'Priority support', '3 revisions'],
+    ['For larger teams', 'Dedicated manager', 'Unlimited revisions'],
+  ],
+  pricingBtn: 'Choose this plan',
+  reviewsTitle: 'What people say',
+  reviewNames: ['Priya Sharma', 'Rahul Mehta', 'Anita Rao'],
+  reviewQuotes: [
+    'Straightforward, quick and genuinely helpful — exactly what we needed.',
+    'They explained every step in plain language and never missed a deadline.',
+    'The quality shows in the results. We have already recommended them twice.',
+  ],
+  reviewRatings: ['5', '5', '4'],
+  teamTitle: 'The people behind the work',
+  teamNames: ['Name One', 'Name Two', 'Name Three'],
+  teamRoles: ['Founder', 'Lead specialist', 'Client success'],
+  logosTitle: 'Trusted by',
+  logoNames: ['Brand one', 'Brand two', 'Brand three', 'Brand four', 'Brand five'],
+  progressTitle: 'What we are good at',
+  progressLabels: ['Quality', 'Speed', 'Support'],
+  progressValues: ['95', '88', '92'],
+  formTitle: 'Tell us what you need',
+  formBody: 'Leave your number and we will call you back the same day.',
+  formFields: ['Your name', 'Phone number', 'Email (optional)', 'Message'],
+  formButton: 'Send enquiry',
+  newsletterTitle: 'Get updates in your inbox',
+  newsletterBody: 'One short email a month. No spam, unsubscribe any time.',
+  newsletterButton: 'Subscribe',
+  socialTitle: 'Follow us',
+  socialUrls: ['https://facebook.com/', 'https://instagram.com/', 'https://youtube.com/'],
+  downloadTitle: 'Download our brochure',
+  downloadBody: 'Everything on one page — services, pricing and contact details.',
+  downloadLabel: 'Download PDF',
+  countdownTitle: 'Doors close soon',
+  countdownBody: 'Book before the timer runs out.',
+  countdownDate: '',
+  mapQuery: 'Connaught Place, New Delhi',
+};
+
+// Only the keys that genuinely differ per industry need an override.
+const WIDGET_OVERRIDES = {
+  school: {
+    headingText: 'A school where every child is known',
+    buttonLabel: 'Book a campus visit',
+    accordionTitle: 'Questions parents ask',
+    faqQuestions: [
+      'What documents are needed for admission?',
+      'Do you provide school transport?',
+      'How large are the classes?',
+    ],
+    faqAnswers: [
+      'Birth certificate, previous report card, address proof and four photographs.',
+      'GPS-tracked buses cover all major routes, with a teacher on every bus.',
+      'Class sizes stay between 20 and 25 so every child is taught, not just seated.',
+    ],
+    pricingTitle: 'Fee structure',
+    pricingBody: 'Term-wise fees, with transport and meals optional.',
+    planNames: ['Nursery – KG', 'Class I – V', 'Class VI – XII'],
+    planPrices: ['₹ 48,000', '₹ 62,000', '₹ 78,000'],
+    planFeatures: [
+      ['Term fees', 'Activity fee', 'Books extra'],
+      ['Term fees', 'Activity fee', 'Books included'],
+      ['Term fees', 'Lab & activity', 'Books included'],
+    ],
+    reviewNames: ['Meera Iyer', 'Arun Kapoor', 'Shalini Bose'],
+    reviewQuotes: [
+      'The teachers notice small things — my daughter started reading for fun within a term.',
+      'Transport is punctual and the app updates make the school day visible to us.',
+      'Parents are actually heard here. Every concern got a reply the same week.',
+    ],
+    teamNames: ['Dr. Anita Menon', 'Rakesh Verma', 'Neha Kulkarni'],
+    teamRoles: ['Principal', 'Head of Academics', 'Counsellor'],
+    stepsTitle: 'Admission in three steps',
+    stepTitles: ['Enquire online', 'Visit the campus', 'Confirm the seat'],
+    stepTexts: [
+      'Fill the short enquiry form — it takes under a minute.',
+      'Meet the teachers and see the classrooms during a guided tour.',
+      'Submit the documents and pay the term fee to reserve the seat.',
+    ],
+    progressLabels: ['Board results', 'Parent satisfaction', 'University placements'],
+    progressValues: ['98', '96', '92'],
+    formTitle: 'Book a campus visit',
+    formBody: 'Leave your number and our admissions team will call you today.',
+    formFields: ['Parent name', 'Phone number', 'Child’s class', 'Message'],
+    formButton: 'Request a visit',
+    logoNames: ['CBSE', 'Cambridge', 'Sports Council', 'Robotics League', 'Eco Schools'],
+    socialUrls: ['https://facebook.com/', 'https://instagram.com/', 'https://youtube.com/'],
+  },
+  gym: {
+    headingText: 'Train with a plan, not a guess',
+    buttonLabel: 'Claim a free trial',
+    accordionTitle: 'Common questions',
+    faqQuestions: ['Do I need experience to join?', 'What are the timings?', 'Is there a joining fee?'],
+    faqAnswers: [
+      'No — every new member starts with a coach-led assessment and a beginner plan.',
+      'The floor is open 6am to 11pm, seven days a week.',
+      'No joining fee this month; you only pay for the plan you choose.',
+    ],
+    planNames: ['Morning', 'Evening', 'Personal'],
+    planPrices: ['₹ 2,500', '₹ 3,000', '₹ 6,000'],
+    planFeatures: [
+      ['6 – 8 am', 'Group classes', 'Locker'],
+      ['6 – 9 pm', 'Group classes', 'Locker'],
+      ['By slot', '1-on-1 coach', 'Nutrition plan'],
+    ],
+    reviewNames: ['Karan Singh', 'Divya Nair', 'Imran Sheikh'],
+    reviewQuotes: [
+      'Lost 9 kg in four months without giving up food I like — the coach adjusted the plan weekly.',
+      'Small batches mean someone actually corrects your form.',
+      'I have trained at five gyms in the city. The programming here is on another level.',
+    ],
+    teamNames: ['Vikram Rao', 'Sneha Patil', 'Arjun Das'],
+    teamRoles: ['Head coach', 'Strength coach', 'Nutritionist'],
+    stepsTitle: 'Your first month',
+    stepTitles: ['Free assessment', 'Your plan', 'Weekly check-ins'],
+    stepTexts: [
+      'Mobility, strength and body composition in one 30-minute session.',
+      'A plan that fits the days you can actually train.',
+      'Numbers tracked weekly — the plan changes when you do.',
+    ],
+    progressLabels: ['Member retention', 'Goal completion', 'Coach rating'],
+    progressValues: ['94', '87', '98'],
+    formTitle: 'Claim your free trial',
+    formBody: 'Leave your number and we will book your first session.',
+    formFields: ['Your name', 'Phone number', 'Preferred time', 'Goal'],
+    formButton: 'Book free trial',
+    logoNames: ['FitIndia', 'Crossfit', 'Gold Standard', 'Sports Authority'],
+  },
+  hospital: {
+    headingText: 'Care that starts with listening',
+    buttonLabel: 'Book an appointment',
+    accordionTitle: 'Patient questions',
+    faqQuestions: ['Do you accept insurance?', 'Are walk-ins allowed?', 'How do I get my reports?'],
+    faqAnswers: [
+      'We are empanelled for cashless treatment with most major insurers.',
+      'Walk-ins are welcome for general medicine; specialists work by appointment.',
+      'Reports are released on the patient portal and WhatsApp within 24 hours.',
+    ],
+    planNames: ['General OPD', 'Specialist', 'Health check'],
+    planPrices: ['₹ 500', '₹ 900', '₹ 1,500'],
+    planFeatures: [
+      ['Mon – Sat', '9am – 6pm', 'Reports included'],
+      ['Mon – Fri', '10am – 2pm', 'Reports included'],
+      ['Daily', '7am – 10am', 'Full panel'],
+    ],
+    reviewNames: ['Sunita Deshmukh', 'Mohan Pillai', 'Farah Khan'],
+    reviewQuotes: [
+      'The doctor explained my father’s reports twice, patiently, until we understood.',
+      'Emergency admission at 2am was handled without a single form being lost.',
+      'Follow-up calls after discharge made a real difference to recovery.',
+    ],
+    teamNames: ['Dr. R. Iyer', 'Dr. S. Bhat', 'Dr. A. Fernandes'],
+    teamRoles: ['Cardiologist', 'Orthopaedic surgeon', 'Paediatrician'],
+    stepsTitle: 'Getting treated here',
+    stepTitles: ['Book a slot', 'Consultation', 'Follow-up'],
+    stepTexts: [
+      'Online, by phone, or at the front desk — whichever is easiest.',
+      'A specialist sees you with your reports reviewed in advance.',
+      'A written plan plus a scheduled review, so nothing is left hanging.',
+    ],
+    progressLabels: ['Patient satisfaction', 'Same-day reports', 'Insurance approvals'],
+    progressValues: ['96', '93', '89'],
+    formTitle: 'Request an appointment',
+    formBody: 'Share your number and our front desk will confirm a slot.',
+    formFields: ['Patient name', 'Phone number', 'Department', 'Preferred date'],
+    formButton: 'Request appointment',
+    logoNames: ['NABH', 'ISO 9001', 'Star Health', 'Apollo'],
+  },
+};
+
 export function blockCopy(category) {
   const id = String(category || 'school').toLowerCase();
   const isEdu = ['school', 'coaching', 'university'].includes(id);
@@ -594,8 +1039,19 @@ export function blockCopy(category) {
       ['Scale', 'Full funnel + strategy', '₹ 1,10,000 / mo'],
     ],
   };
+  // Widget copy: one baseline, a few industry overrides, so a new element always
+  // arrives with sensible, category-native placeholder text.
+  const widgetKey = ['school', 'coaching', 'university'].includes(id)
+    ? 'school'
+    : ['hospital', 'clinic', 'pharmacy', 'pathology'].includes(id)
+      ? 'hospital'
+      : id === 'gym'
+        ? 'gym'
+        : '';
+  const widgets = { ...WIDGET_BASE, ...(WIDGET_OVERRIDES[widgetKey] || {}) };
   return {
     ...copy,
+    ...widgets,
     isEdu,
     // Icon-row defaults (label + a category-native icon each).
     iconItems: copy.bullets.slice(0, 4),
@@ -629,8 +1085,39 @@ export function makeBlock(kind, category) {
   if (ICON_BLOCK_KINDS.includes(block.kind) && Array.isArray(block.items)) {
     block.item_icons = block.items.map((_v, i) => categoryIconName(category, i));
   }
+  // Social rows carry the network name (facebook, instagram…) derived from the
+  // URL, so the renderer can pick a brand mark without any upload.
+  if (block.kind === 'social' && Array.isArray(block.items)) {
+    block.item_icons = block.items.map((url) => socialNetwork(url));
+  }
+  // A countdown with no date would be invisible: default to 30 days out.
+  if (block.kind === 'countdown' && !block.date) {
+    const soon = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    block.date = soon.toISOString().slice(0, 10);
+  }
   return block;
 }
+
+/** Which social network a URL points at (`other` when it is not recognised). */
+export function socialNetwork(url) {
+  const value = String(url || '').toLowerCase();
+  if (value.includes('facebook') || value.includes('fb.me')) return 'facebook';
+  if (value.includes('instagram')) return 'instagram';
+  if (value.includes('youtube') || value.includes('youtu.be')) return 'youtube';
+  if (value.includes('linkedin')) return 'linkedin';
+  if (value.includes('twitter') || value.includes('x.com')) return 'twitter';
+  if (value.includes('whatsapp') || value.includes('wa.me')) return 'whatsapp';
+  if (value.includes('telegram')) return 'telegram';
+  if (value.includes('pinterest')) return 'pinterest';
+  if (value.includes('tiktok')) return 'tiktok';
+  return 'other';
+}
+
+/** Network ids a client can pick for a social row (used by the icon picker). */
+export const SOCIAL_NETWORKS = [
+  'facebook', 'instagram', 'youtube', 'linkedin', 'twitter', 'whatsapp',
+  'telegram', 'pinterest', 'tiktok', 'other',
+];
 
 export const SECTION_LABELS = {
   header_bar: 'Top utility bar',
@@ -849,7 +1336,7 @@ export const TEXT_CATALOG = [
   },
 ];
 
-const EMPTY = { sections: {}, labels: {}, texts: {}, nav: [], gallery_mode: 'grid', hidden_gallery: [], hidden_tiles: [], hidden_items: [], removed_items: [], lists: {}, blocks: [] };
+const EMPTY = { sections: {}, labels: {}, texts: {}, nav: [], gallery_mode: 'grid', hidden_gallery: [], hidden_tiles: [], hidden_items: [], removed_items: [], lists: {}, blocks: [], collections: {} };
 
 export function getThemeControls(w) {
   const raw = w?.theme_controls && typeof w.theme_controls === 'object' ? w.theme_controls : EMPTY;
@@ -871,6 +1358,9 @@ export function getThemeControls(w) {
     blocks: Array.isArray(raw.blocks) ? raw.blocks : [],
     page_blocks: raw.page_blocks && typeof raw.page_blocks === 'object' ? raw.page_blocks : {},
     pages: Array.isArray(raw.pages) ? raw.pages : [],
+    // Repeatable groups owned by the site (not a tenant column): stats,
+    // highlights, reviews. Read by the collections engine on every theme.
+    collections: raw.collections && typeof raw.collections === 'object' ? raw.collections : {},
   };
   // Non-enumerable so it never leaks into the saved theme_controls JSON, but
   // every text lookup can pick industry wording instead of school wording.

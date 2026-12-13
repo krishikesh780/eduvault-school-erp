@@ -1279,7 +1279,11 @@ export default function AdminClientsPage() {
       if (res.dns) setDnsInfo(res.dns);
       if (res.mapping) setDnsCheck((c) => ({ ...(c || {}), mapping: res.mapping }));
       if (res.ok) {
-        toast.success(`DNS configured at ${res.registrar || 'registrar'} — ${res.applied?.length || 0} record(s) written`);
+        const replaced = res.removed?.length || 0;
+        toast.success(
+          `DNS configured at ${res.registrar || 'registrar'} — ${res.applied?.length || 0} record(s) written` +
+            (replaced ? `, ${replaced} conflicting record(s) replaced` : ''),
+        );
         await load(false);
         await verifyDns();
       } else {

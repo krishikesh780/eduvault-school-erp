@@ -81,6 +81,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import func, or_, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 router = APIRouter(tags=["School Website Builder"])
@@ -965,8 +966,45 @@ THEME_CUSTOM_NAV_RE = re.compile(r"^nav_custom_[0-9]{1,3}$")
 THEME_NAV_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
 # Repeatable bullet / link lists stored under `theme_controls.lists`.
 THEME_LIST_KEY_RE = re.compile(r"^[a-z0-9_]{2,40}$")
+# Repeatable groups (cards, FAQs, stats, highlights, reviews) stored under
+# `theme_controls.collections.<group>` and mirrored in theme content. The value
+# is the row's field whitelist, or "strings" for plain-string groups.
+THEME_COLLECTION_GROUPS: Dict[str, Any] = {
+    "programmes": ("title", "description", "category", "meta", "image_url"),
+    "faqs": ("question", "answer"),
+    "stats": ("value", "label"),
+    "reviews": ("name", "role", "rating", "message", "photo_url"),
+    "team": ("name", "role", "photo_url"),
+    "features": "strings",
+    "highlights": "strings",
+}
 # Custom sections the client adds from the visual editor (`theme_controls.blocks`).
-THEME_BLOCK_KINDS = {"text", "split", "list", "cards", "carousel", "icons", "slider", "gallery", "video", "cta", "banner", "stats", "table"}
+# Grouped like an Elementor widget library: basic blocks, content blocks,
+# marketing blocks and a utility map. Adding a kind here is all the backend needs
+# — every block stores the same flat JSON, so new widgets need no new column.
+THEME_BLOCK_KINDS = {
+    # basic
+    "text", "heading", "split", "button", "image", "divider", "spacer",
+    # content
+    "list", "cards", "carousel", "icons", "slider", "gallery", "video",
+    "table", "quote", "accordion", "tabs", "steps", "pricing", "stats",
+    "testimonials", "team", "logos", "progress",
+    # marketing
+    "cta", "banner", "form", "newsletter", "social", "download", "countdown",
+    # utility
+    "map",
+}
+# One optional photo per row (testimonials, team, gallery rows): kept aligned
+# with `items` so a deleted card never shifts another card's picture.
+THEME_BLOCK_ROW_IMAGES = {"testimonials", "team", "pricing", "logos"}
+# Widgets whose rows can carry a chosen icon name (no upload, catalogue only).
+THEME_BLOCK_ICON_KINDS = {"cards", "carousel", "icons", "social", "team"}
+# Widgets whose rows are paired arrays (title + text + value + photo). Blank
+# entries are preserved so clearing one row never misaligns the others.
+THEME_BLOCK_PAIRED_KINDS = {
+    "accordion", "tabs", "steps", "pricing", "testimonials", "team",
+    "progress", "social", "logos",
+}
 # Icons are stored as NAMES from a curated catalogue (`megaphone`, `bar-chart`…),
 # never as SVG/HTML, so the client can change them without any upload.
 THEME_ICON_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,29}$")
@@ -1028,10 +1066,24 @@ def _clean_blocks(raw: Any) -> List[Dict[str, Any]]:
             return str(row.get(key, "") or "").strip()[:limit]
 
         items = []
+        # Paired widgets (FAQ, tabs, steps, pricing, reviews, team, progress,
+        # social, logos) keep a blank row in place — otherwise clearing one
+        # question would slide the next answer onto it.
+        pad_rows = kind in THEME_BLOCK_PAIRED_KINDS
         for item in (row.get("items") or [])[:16]:
             text = str(item or "").strip()[:300]
-            if text:
+            if text or pad_rows:
                 items.append(text)
+        # Secondary, row-aligned copy: the FAQ answer, the tab panel, the step
+        # description, the testimonial quote, the team member's role. Kept as a
+        # parallel array so adding a row never needs a second nested object.
+        item_texts = []
+        for text in (row.get("item_texts") or [])[:16]:
+            item_texts.append(str(text or "").strip()[:600])
+        # Row-aligned numbers as text: price, progress percent, star rating.
+        item_values = []
+        for value in (row.get("item_values") or [])[:16]:
+            item_values.append(str(value or "").strip()[:24])
         # One optional icon per row (cards/carousel/icons): kept index-aligned.
         item_icons = []
         for icon in (row.get("item_icons") or [])[:16]:
@@ -1065,9 +1117,13 @@ def _clean_blocks(raw: Any) -> List[Dict[str, Any]]:
                 "body": _txt("body", 2000),
                 "image": image,
                 "items": items,
+                "item_texts": item_texts,
+                "item_values": item_values,
                 "item_icons": item_icons,
                 "images": images,
                 "video_url": video_url,
+                # Countdown target / map address / download label, per widget.
+                "date": _txt("date", 40),
                 "before": before,
                 "cta_label": _txt("cta_label", 60),
                 "cta_href": _txt("cta_href", 200),
@@ -1282,9 +1338,84 @@ def _clean_rich_html(value: Any) -> str:
     return "" if stripped == plain else cleaned
 
 
+def _clean_collection_row(fields: tuple, row: Any) -> Optional[Dict[str, Any]]:
+    """One card / FAQ / stat / review row, field-whitelisted and length-capped."""
+    if not isinstance(row, dict):
+        return None
+    clean: Dict[str, Any] = {}
+    for field in fields:
+        val = row.get(field)
+        if field == "rating":
+            try:
+                rating = int(val)
+            except (TypeError, ValueError):
+                rating = 5
+            clean["rating"] = min(5, max(1, rating))
+            continue
+        if val is None:
+            continue
+        # A blank string is kept on purpose: a card the client just added must
+        # survive a reload so they can type into it.
+        cap = 1500 if field == "answer" else 300
+        clean[field] = str(val).strip()[:cap]
+    return clean
+
+
+def _clean_collections(incoming: Any) -> Dict[str, Any]:
+    """Repeatable groups owned by the site (stats, highlights, reviews).
+
+    The tenant columns (`programs`, `faqs`, `photos`) already have their own
+    routes; this is the escape hatch for groups with no column, and it uses the
+    exact same array shape the theme content uses so one editor handles both.
+    """
+    out: Dict[str, Any] = {}
+    if not isinstance(incoming, dict):
+        return out
+    for raw_group, rows in list(incoming.items())[:24]:
+        group = str(raw_group or "").strip().lower()
+        fields = THEME_COLLECTION_GROUPS.get(group)
+        if fields is None or not isinstance(rows, list):
+            continue
+        # An empty array is meaningful — the client removed every row — so it is
+        # stored rather than dropped (the renderer then shows the defaults-free
+        # group plus its Add tile).
+        if not rows:
+            out[group] = []
+            continue
+        if fields == "strings":
+            out[group] = [str(row or "").strip()[:300] for row in rows[:16] if str(row or "").strip()]
+            continue
+        cleaned: List[Dict[str, Any]] = []
+        for row in rows[:16]:
+            value = _clean_collection_row(fields, row)
+            if value is not None:
+                cleaned.append(value)
+        out[group] = cleaned
+    return out
+
+
+def _clean_collections_removed(incoming: Any) -> Dict[str, Any]:
+    """Rows the client deleted from a group (`collections_removed.<group>`)."""
+    out: Dict[str, Any] = {}
+    if not isinstance(incoming, dict):
+        return out
+    for raw_group, ids in list(incoming.items())[:24]:
+        group = str(raw_group or "").strip().lower()
+        if group not in THEME_COLLECTION_GROUPS or not isinstance(ids, list):
+            continue
+        values = []
+        for raw_id in ids[:60]:
+            text = str(raw_id or "").strip()[:60]
+            if text:
+                values.append(text)
+        if values:
+            out[group] = values
+    return out
+
+
 def _clean_theme_controls(incoming: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """Normalise per-theme content controls (nav labels, section toggles, gallery mode)."""
-    out: Dict[str, Any] = {"sections": {}, "labels": {}, "texts": {}, "nav": [], "gallery_mode": "grid", "hidden_gallery": [], "hidden_tiles": [], "hidden_items": [], "removed_items": [], "lists": {}, "icons": {}, "section_style": {}, "field_styles": {}, "blocks": [], "page_blocks": {}, "pages": [], "brand_color": "", "font": {"family": "", "scope": "all", "weight": "regular"}}
+    out: Dict[str, Any] = {"sections": {}, "labels": {}, "texts": {}, "nav": [], "gallery_mode": "grid", "hidden_gallery": [], "hidden_tiles": [], "hidden_items": [], "removed_items": [], "lists": {}, "icons": {}, "section_style": {}, "field_styles": {}, "blocks": [], "page_blocks": {}, "pages": [], "collections": {}, "collections_removed": {}, "brand_color": "", "font": {"family": "", "scope": "all", "weight": "regular"}}
     if not isinstance(incoming, dict):
         return out
 
@@ -1421,6 +1552,12 @@ def _clean_theme_controls(incoming: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
     # Custom sections (Elementor-style blocks) added by the client.
     out["blocks"] = _clean_blocks(incoming.get("blocks"))
+
+    # Repeatable groups the client added / removed (cards, stats, highlights,
+    # FAQs, reviews) — same array shape as theme content, so one renderer and one
+    # editor handle both a theme template and a live site.
+    out["collections"] = _clean_collections(incoming.get("collections"))
+    out["collections_removed"] = _clean_collections_removed(incoming.get("collections_removed"))
 
     # Custom sections attached to one built-in page (`page_blocks.about`), so a
     # section added on About never leaks onto Home or Admissions. Home keeps
@@ -1967,6 +2104,83 @@ def _connection_state(
     }
 
 
+_DNS_ROW_PURPOSE = {
+    "apex": "Apex domain",
+    "www": "www subdomain",
+    "platform": "Hosting ownership (Firebase)",
+    "ownership": "Domain ownership (proves the domain is yours)",
+}
+
+
+def _expected_dns_rows(
+    site: SchoolWebsite,
+    domain: str,
+    *,
+    live: Optional[dict] = None,
+    token: str = "",
+) -> list[dict]:
+    """The exact rows a client domain must publish — the same shape every time.
+
+    Vercel-style contract: the provider's `requiredDnsUpdates` may refine the
+    *values* (apex IPs, CNAME target) and may be missing entirely, but the
+    *rows* are fixed — apex `A`, `www` `CNAME`, the `hosting-site` TXT and our
+    own `_smartweb` ownership TXT. Nothing here depends on the domain's existing
+    DNS, which is what used to make different domains show 3, 4 or 5 rows.
+    """
+    host = (domain or "").strip().lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if not host:
+        return []
+
+    live = live or {}
+    live_records = [r for r in (live.get("records") or []) if r.get("type") and r.get("value")]
+
+    target = _platform_cname()
+    for rec in live_records:
+        if str(rec.get("type")).upper() == "CNAME":
+            target = str(rec.get("value")).rstrip(".") or target
+            break
+    apex_ips = [
+        str(r.get("value")).rstrip(".")
+        for r in live_records
+        if str(r.get("type")).upper() in ("A", "AAAA")
+    ]
+    if not apex_ips:
+        apex_ips = _platform_a_records()
+
+    platform_txt = ""
+    if _provider_key() == "firebase":
+        platform_txt = str(_domains_summary().get("verify_txt") or "").strip()
+
+    rows: list[dict] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def _row(rtype: str, row_host: str, value: str, key: str) -> None:
+        clean_value = str(value or "").strip()
+        if not clean_value:
+            return
+        sig = (rtype, row_host.lower(), clean_value.lower())
+        if sig in seen:
+            return
+        seen.add(sig)
+        rows.append({
+            "type": rtype,
+            "host": row_host,
+            "value": clean_value,
+            "key": key,
+            "purpose": _DNS_ROW_PURPOSE.get(key) or _record_purpose(rtype, row_host),
+        })
+
+    for ip in apex_ips[:4]:
+        _row("A", "@", ip, "apex")
+    _row("CNAME", "www", target, "www")
+    _row("TXT", "@", platform_txt, "platform")
+    if token:
+        _row("TXT", f"_smartweb.{host}", f"smartweb-verify={token}", "ownership")
+    return rows
+
+
 def _dns_instructions(
     site: SchoolWebsite,
     school: School,
@@ -2002,63 +2216,24 @@ def _dns_instructions(
         logger.info("ignoring stale domain mapping snapshot for %s", domain or "(no domain)")
         live = {}
     live = live or {}
-    live_records = [r for r in (live.get("records") or []) if r.get("type") and r.get("value")]
-
-    target = _platform_cname()
-    apex_ips = _platform_a_records()
-    for rec in live_records:
-        if str(rec.get("type")).upper() == "CNAME":
-            target = str(rec.get("value")).rstrip(".") or target
-            break
-    live_a = [str(r.get("value")).rstrip(".") for r in live_records if str(r.get("type")).upper() in ("A", "AAAA")]
-    if live_a:
-        apex_ips = live_a
 
     summary = _domains_summary()
-    platform_txt = str(summary.get("verify_txt") or "").strip() if provider == "firebase" else ""
-
-    records: list[dict] = []
-    seen: set[tuple[str, str, str]] = set()
-
-    def _add(rtype: Any, host: Any, value: Any, key: str, purpose: str = "") -> None:
-        clean_type = str(rtype or "").upper()
-        clean_value = str(value or "").strip()
-        clean_host = str(host or "").strip() or "@"
-        if not (clean_type and clean_value) or clean_type in ("ALIAS", "ANAME", "URL", "CAA"):
-            return
-        sig = (clean_type, clean_host.lower(), clean_value.lower())
-        if sig in seen:
-            return
-        seen.add(sig)
-        records.append({
-            "purpose": purpose or _record_purpose(clean_type, clean_host),
-            "type": clean_type,
-            "host": clean_host,
-            "value": clean_value,
+    rows = _expected_dns_rows(site, domain, live=live, token=token)
+    target = next((r["value"] for r in rows if r["key"] == "www"), _platform_cname())
+    apex_ips = [r["value"] for r in rows if r["key"] == "apex"]
+    platform_txt = next((r["value"] for r in rows if r["key"] == "platform"), "")
+    records: list[dict] = [
+        {
+            "purpose": row["purpose"],
+            "type": row["type"],
+            "host": row["host"],
+            "value": row["value"],
             "ttl": "3600",
             "required": True,
-            "key": key,
-        })
-
-    if domain:
-        # One canonical set for every domain (Vercel-style): the platform A
-        # rows, the www CNAME, the Firebase hosting TXT and our ownership TXT.
-        # The exact IP/CNAME values are still refined from the provider above,
-        # but `live_records` never decides *which* rows exist — a domain's own
-        # discovered records (extra TXT/SPF, a missing www) must not change the
-        # table the client is asked to paste.
-        for ip in apex_ips[:4]:
-            _add("A", "@", ip, "apex", "Apex domain")
-        _add("CNAME", "www", target, "www", "www subdomain")
-
-    if domain and platform_txt and not any(r["key"] == "platform" for r in records):
-        _add("TXT", "@", platform_txt, "platform", "Hosting ownership (Firebase)")
-
-    if domain and token:
-        _add(
-            "TXT", txt_host, f"smartweb-verify={token}", "ownership",
-            "Domain ownership (proves the domain is yours)",
-        )
+            "key": row["key"],
+        }
+        for row in rows
+    ]
 
     registrar = _registrar_info(domain, allow_network=detect_registrar)
     steps: list[str] = []
@@ -2811,7 +2986,12 @@ def put_my_domain(
         site.domain_status = "none"
     elif changed or site.domain_status in (None, "", "none"):
         site.domain_status = "pending_dns"
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Same final guard as the staff path: one host, one tenant.
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"{domain} is already mapped to another client.")
     db.refresh(site)
 
     mapping = None
@@ -8790,7 +8970,29 @@ def admin_update_website_theme(
                 f"Ignored sections not in the visual-editor schema: {', '.join(sorted(set(unknown_sections)))}"
             )
     if "content" in fields and body.content is not None:
-        row.content_json = json.dumps(body.content or {}, ensure_ascii=False)
+        content = body.content if isinstance(body.content, dict) else {}
+        # Keep the repeatable groups in the SAME shape a live site stores, so one
+        # renderer and one editor handle both a template and a tenant page.
+        if "collections" in content:
+            content = {**content, "collections": _clean_collections(content.get("collections"))}
+        if "collections_removed" in content:
+            content = {
+                **content,
+                "collections_removed": _clean_collections_removed(content.get("collections_removed")),
+            }
+        # Custom sections added in the preview editor: the same sanitiser as a
+        # live site, so a theme template stores the widgets it renders.
+        if isinstance(content.get("blocks"), list):
+            content = {**content, "blocks": _clean_blocks(content.get("blocks"))}
+        if isinstance(content.get("page_blocks"), dict):
+            content = {
+                **content,
+                "page_blocks": {
+                    page: _clean_blocks(rows)
+                    for page, rows in list(content["page_blocks"].items())[:12]
+                },
+            }
+        row.content_json = json.dumps(content, ensure_ascii=False)
     if "is_active" in fields and body.is_active is not None:
         if body.is_active and (row.schema_status or "draft") != "verified":
             raise HTTPException(
@@ -8963,6 +9165,93 @@ def admin_delete_website_theme(
     db.commit()
     _theme_module_toggle(db, row.theme_key, False)
     return {"message": "Theme deleted."}
+
+
+@router.post("/website/admin/themes/{theme_id}/duplicate")
+def admin_duplicate_website_theme(
+    theme_id: int,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_themes")),
+):
+    """Clone a theme (design + all copy/overrides/pages) as a new Draft.
+
+    The copy starts unpublished and unverified: clients only ever see themes that
+    passed the 100% visual-editor check and were switched Live, so duplicating is
+    always a safe, side-effect-free operation on the live catalogue.
+    """
+    row = db.query(WebsiteTheme).filter(WebsiteTheme.id == theme_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Theme not found.")
+    # The SaaS landing page is not a school design: its copy is the marketing site
+    # itself, so a copy would be a second, unsynced owner of the same content.
+    if row.theme_key == platform_theme.PLATFORM_THEME_KEY:
+        raise HTTPException(
+            status_code=400,
+            detail="The platform landing-page theme cannot be duplicated.",
+        )
+    seed_website_themes(db)
+    _assign_missing_theme_numbers(db)
+
+    label = _unique_theme_label(db, f"{row.label or 'Theme'} Copy")
+    taken = {t.theme_key for t in db.query(WebsiteTheme).all()}
+    key = _theme_key_from(label, taken)
+    taken_nos = {
+        int(t.theme_no)
+        for t in db.query(WebsiteTheme).filter(WebsiteTheme.theme_no.isnot(None)).all()
+    }
+    theme_no = max(taken_nos or {0}) + 1
+    max_order = db.query(func.max(WebsiteTheme.sort_order)).scalar() or 0
+
+    clone = WebsiteTheme(
+        theme_key=key,
+        theme_no=theme_no,
+        label=label,
+        tag=(row.tag or "").strip()[:80],
+        layout=_theme_layout(row.layout),
+        swatch=row.swatch or "#00703c",
+        accent=row.accent or "#facc15",
+        image=(row.image or "").strip()[:300],
+        description=(row.description or "").strip()[:300],
+        category=(row.category or "school").strip().lower()[:40],
+        source="manual",
+        layout_spec_json=row.layout_spec_json or "{}",
+        content_json=row.content_json or "{}",
+        # A copy must earn its own verification before it can serve clients.
+        schema_status="draft",
+        schema_score=0,
+        schema_checked_at=None,
+        is_active=False,
+        is_system=False,
+        sort_order=int(max_order) + 10,
+    )
+    db.add(clone)
+    db.commit()
+    db.refresh(clone)
+    _theme_module_toggle(db, clone.theme_key, False)
+    return {
+        "message": f"“{clone.label}” created as a draft copy.",
+        "theme": _theme_out(clone),
+        "copied_from": row.theme_key,
+    }
+
+
+@router.get("/website/admin/themes/by-key/{theme_key}")
+def admin_get_website_theme_by_key(
+    theme_key: str,
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_themes")),
+):
+    """Builder payload for ANY theme key, drafts (and off/legacy rows) included.
+
+    `/public/theme-samples` only serves the catalogue, so a theme a Super Admin is
+    still building — or reopened from an older link — would dead-end with
+    "Theme not found" in the visual editor. Same response shape as the public
+    sample, so the preview page needs no second code path.
+    """
+    try:
+        return get_public_theme_sample(theme_key, db)
+    except HTTPException:
+        raise HTTPException(status_code=404, detail="Theme not found.")
 
 
 def _normalize_platform_theme(value: Any) -> str:
@@ -10891,26 +11180,36 @@ def _mail_profile(domain: str, allow_network: bool = True) -> dict:
 
 
 def _platform_a_records() -> list[str]:
-    """IPv4s an apex `A` record should point at (may be empty before go-live).
+    """IPv4s an apex `A` record should point at (never empty).
 
     Order of truth: explicit `SAAS_PLATFORM_IPS` → Google's domain-mapping IPs
-    (valid for every mapped custom domain) → live DNS resolution of the platform
-    host as a last resort.
+    (valid for every mapped custom domain) → the published Firebase apex IP
+    (`FIREBASE_HOSTING_A_RECORDS`) → live DNS resolution as a last resort.
+
+    A DNS failure on the runtime must never shrink the panel's record set, so the
+    documented platform IP is the floor: every domain shows the same A rows.
     """
     cfg = get_settings()
     raw = (getattr(cfg, "SAAS_PLATFORM_IPS", "") or "").strip()
     if raw:
-        return [ip.strip() for ip in raw.split(",") if ip.strip()]
+        return [ip.strip() for ip in raw.split(",") if ip.strip()][:4]
     try:
         from app.core import domains as _domains
 
         if _domains.record_defaults_enabled():
             ips = [str(ip).strip() for ip in (_domains.summary().get("apex_ips") or []) if str(ip).strip()]
             if ips:
-                return ips
+                return ips[:4]
     except Exception:  # noqa: BLE001
         pass
-    return _resolve_host(_platform_cname()) or _resolve_host(_root_domain())
+    published = [
+        ip.strip()
+        for ip in (getattr(cfg, "FIREBASE_HOSTING_A_RECORDS", "") or "").split(",")
+        if ip.strip()
+    ]
+    if published:
+        return published[:4]
+    return (_resolve_host(_platform_cname()) or _resolve_host(_root_domain()))[:4] or ["199.36.158.100"]
 
 
 def _site_dns_token(site: SchoolWebsite, commit: bool = False, db: Optional[Session] = None) -> str:
@@ -11843,7 +12142,13 @@ def _apply_client_domain(
     elif changed or site.domain_status in (None, "", "none"):
         site.domain_status = "pending_dns"
 
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # The partial unique index is the final guard against two concurrent
+        # saves giving one host to two clients; report it like the pre-check.
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"{domain} is already mapped to another client.")
     db.refresh(site)
 
     # Automatic hosting: register the domain with Google (managed SSL, no gcloud)
@@ -12037,24 +12342,18 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
     token = _site_dns_token(site, commit=True, db=db)
     expected_txt = f"smartweb-verify={token}"
 
-    # Expected values come from the hosting provider's own records when it has
-    # registered the domain; otherwise from the provider's published defaults.
+    # Expected values come from the same helper the panel renders, so the client
+    # is never told "wrong value" for a row the panel itself shows (or vice
+    # versa: a correct paste can never pass against a different expectation).
     mapping = _site_mapping(site)
     if _mapping_is_stale(mapping):
         mapping = {}
-    live = [r for r in (mapping.get("records") or []) if r.get("type") and r.get("value")]
-    target = _platform_cname()
-    apex_ips = _platform_a_records()
-    for rec in live:
-        if str(rec.get("type")).upper() == "CNAME":
-            target = str(rec.get("value")).rstrip(".") or target
-            break
-    live_a = [str(r.get("value")).rstrip(".") for r in live if str(r.get("type")).upper() in ("A", "AAAA")]
-    if live_a:
-        apex_ips = live_a
+    rows = _expected_dns_rows(site, domain, live=mapping, token=token)
+    target = next((r["value"] for r in rows if r["key"] == "www"), _platform_cname())
+    apex_ips = [r["value"] for r in rows if r["key"] == "apex"]
     provider_ready = bool(mapping.get("ready"))
     summary = _domains_summary()
-    expected_platform = str(summary.get("verify_txt") or "").strip()
+    expected_platform = next((r["value"] for r in rows if r["key"] == "platform"), "")
 
     started = _time.perf_counter()
     txt_host = f"_smartweb.{domain}"
@@ -12068,9 +12367,14 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
     token_ok = any(expected_txt in v for v in found_txt)
     platform_ok = bool(expected_platform) and any(expected_platform in v for v in found_apex_txt)
     ownership_ok = token_ok or platform_ok or provider_ready
-    cname_ok = any(v.lower().rstrip(".") in (target, f"www.{domain}") or target in v.lower() for v in found_cname) \
-        or bool(set(www_ips) & set(apex_ips))
-    apex_ok = bool(set(found_apex) & set(apex_ips)) if apex_ips else bool(found_apex)
+    # Only the issued target counts. `www.<domain>` used to be accepted too, which
+    # let a self-referencing (or otherwise wrong) CNAME pass and publish the site.
+    cname_ok = any(
+        v.lower().rstrip(".") == target or target in v.lower() for v in found_cname
+    ) or bool(set(www_ips) & set(apex_ips))
+    # Every A record the panel shows must be live: Google issues more than one and
+    # half the set is the classic "works for some visitors" failure.
+    apex_ok = bool(apex_ips) and set(apex_ips) <= set(found_apex)
     # A proxied ("orange cloud") apex answers with Cloudflare edge IPs, so the
     # owner sees "Wrong value" on a record they pasted correctly. Name the cause.
     proxied = (
@@ -13220,7 +13524,19 @@ def submit_public_school_inquiry(
         raise HTTPException(status_code=404, detail="School website not found.")
     school = db.query(School).filter(School.id == site.school_id).first()
     _require_inquiries(db, school)
-    if not body.name.strip() or not body.phone.strip():
+    # An enquiry form needs a name + phone (it is a callback request). A
+    # newsletter signup only has an email, so it is validated on email instead —
+    # otherwise a "Subscribe" box could never submit.
+    lead_name = body.name.strip()
+    lead_phone = body.phone.strip()
+    lead_email = (body.email or "").strip()[:160]
+    is_newsletter = (body.source_page or "").strip().lower() == "newsletter"
+    if is_newsletter:
+        if not lead_name and lead_email:
+            lead_name = lead_email.split("@")[0][:140]
+        if not lead_email:
+            raise HTTPException(status_code=400, detail="Please enter your email address.")
+    elif not lead_name or not lead_phone:
         raise HTTPException(status_code=400, detail="Name and phone are required.")
 
     # Persist every enquiry so the school sees it in its dashboard inbox.
@@ -13228,9 +13544,9 @@ def submit_public_school_inquiry(
         school_id=site.school_id,
         website_id=site.id,
         theme_key=(site.theme_color or "")[:60],
-        name=body.name.strip()[:140],
-        phone=body.phone.strip()[:40],
-        email=(body.email or "").strip()[:160],
+        name=lead_name[:140],
+        phone=lead_phone[:40],
+        email=lead_email,
         message=(body.message or "").strip(),
         source_page=(body.source_page or "school_website").strip()[:60] or "school_website",
         status="new",
@@ -13261,7 +13577,11 @@ def submit_public_school_inquiry(
     return {
         "status": "received",
         "inquiry_id": row.id,
-        "message": f"Thank you {body.name.strip()}! {site.brand_name} will call you on {body.phone.strip()} shortly.",
+        "message": (
+            f"You are subscribed! Updates from {site.brand_name} will arrive at {lead_email}."
+            if is_newsletter
+            else f"Thank you {lead_name}! {site.brand_name} will call you on {lead_phone} shortly."
+        ),
     }
 
 

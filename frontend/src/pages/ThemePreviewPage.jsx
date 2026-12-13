@@ -5,6 +5,7 @@ import { apiFetch } from '../api/client';
 import { INLINE_MSG, isInlineEditContext, setStandaloneEditAllowed } from '../lib/inlineEditor';
 import { patchThemeContent, pruneThemeContent } from '../lib/themeContent';
 import { findPage, cleanSlug, makePage } from '../lib/sitePages';
+import { editorPages } from '../lib/siteEditorPages';
 import { applyAiValues, aiFieldBatches, buildPageBlocks, suggestSections } from '../lib/pageBlueprint';
 import { brandColorOverride, resolveFontChoice } from '../lib/siteFonts';
 import { buildThemePalette } from '../lib/brandTheme';
@@ -114,7 +115,13 @@ export default function ThemePreviewPage() {
     // segments before declaring the theme missing.
     const primary = String(key || '');
     const joined = section ? `${primary}-${section}` : '';
-    const load = (id) => apiFetch(`/public/theme-samples/${encodeURIComponent(id)}`);
+    // The public sample is the canonical payload, but it only knows the
+    // catalogue. A draft/off theme (or a link saved before a rename) is looked up
+    // through the admin route so the builder opens instead of dead-ending.
+    const load = (id) =>
+      apiFetch(`/public/theme-samples/${encodeURIComponent(id)}`).catch(() =>
+        apiFetch(`/website/admin/themes/by-key/${encodeURIComponent(id)}`)
+      );
     load(primary)
       .catch((err) => (joined ? load(joined) : Promise.reject(err)))
       .then((res) => {
@@ -485,6 +492,12 @@ export default function ThemePreviewPage() {
       }
 
       if (msg.action === 'open-page') {
+        // In-frame page chips post an `id` (and a slug when the page is a real
+        // URL). Anchors scroll, route pages navigate — both stay in edit mode.
+        if (msg.id || msg.slug) {
+          openEditorPage(msg.id || msg.slug);
+          return;
+        }
         const slug = String(msg.slug || '').trim();
         if (slug) {
           const base = payload?.theme?.key || key || '';
@@ -700,6 +713,9 @@ export default function ThemePreviewPage() {
         field_styles: pick(c.field_styles),
         blocks: Array.isArray(c.blocks) ? c.blocks : [],
         pages: Array.isArray(c.pages) ? c.pages : [],
+        // Repeatable groups the theme owns outside its content arrays (stats,
+        // highlights, FAQs on the legacy designs). Same shape a live site stores.
+        collections: pick(c.collections),
         // Photos the client deleted from the theme's own gallery grid.
         hidden_tiles: Array.isArray(c.hidden_tiles) ? c.hidden_tiles : [],
         hidden_gallery: Array.isArray(c.hidden_gallery) ? c.hidden_gallery : [],
@@ -737,8 +753,9 @@ export default function ThemePreviewPage() {
 
   // Category-aware nav: the theme's own labels mapped onto its rendered sections
   // (same helper the live client site uses, so preview and live never drift).
-  const navItems = useMemo(
-    () =>
+  const editActive = isInlineEditContext();
+  const navItems = useMemo(() => {
+    const rows =
       themeNavItems(
         w?.theme_content,
         '',
@@ -748,9 +765,19 @@ export default function ThemePreviewPage() {
         w,
         view?.theme_controls || w?.theme_controls,
         'school'
-      ) || undefined,
-    [w, view, viewBase]
-  );
+      ) || undefined;
+    // Inside the builder every navbar link must stay in edit mode, exactly like
+    // the client's Edit Theme tab. Losing `?edit=1` would drop the toolbars.
+    if (!rows || !editActive) return rows;
+    const withEdit = (to) => {
+      const raw = String(to || '');
+      if (!raw || raw.startsWith('?')) return raw;
+      const [path, hash = ''] = raw.split('#');
+      const joiner = path.includes('?') ? '&' : '?';
+      return `${path}${joiner}edit=1${hash ? `#${hash}` : ''}`;
+    };
+    return rows.map((row) => ({ ...row, to: withEdit(row.to) }));
+  }, [w, view, viewBase, editActive]);
 
   // Client-added page opened from this theme's own navbar.
   const themeControls = view?.theme_controls || w?.theme_controls;
@@ -763,15 +790,116 @@ export default function ThemePreviewPage() {
       ? String(section).toLowerCase()
       : 'home';
 
+  // Same page registry the client's Edit Theme uses: anchors scroll, real pages
+  // route. Built from the navbar this theme renders — never a hardcoded list.
+  const editorPageList = useMemo(
+    () => editorPages({ navLinks: navItems || [], controls: themeControls || {} }),
+    [navItems, themeControls]
+  );
+  const editorPagesRef = useRef(editorPageList);
+  editorPagesRef.current = editorPageList;
+  const [currentPage, setCurrentPage] = useState('home');
+
+  const openEditorPage = (idOrSlug) => {
+    const raw = String(idOrSlug || '').toLowerCase();
+    if (!raw) return;
+    const rows = editorPagesRef.current || [];
+    const row =
+      rows.find((p) => String(p.id).toLowerCase() === raw) ||
+      rows.find((p) => String(p.section).toLowerCase() === raw);
+    if (!row) return;
+    const base = payload?.theme?.key || key || '';
+    // An anchor is a section of the single-page theme: scroll when it is already
+    // rendered, otherwise route back to Home and let the hash land there.
+    if (row.mode === 'anchor' && row.section) {
+      setCurrentPage(row.id);
+      const onHome = !customPage && previewPage === 'home';
+      if (onHome && document.getElementById(row.section)) {
+        document.getElementById(row.section).scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        navigate(`/theme-preview/${encodeURIComponent(base)}?edit=1#${row.section}`);
+      }
+      return;
+    }
+    const seg = row.section || row.id;
+    navigate(`/theme-preview/${encodeURIComponent(base)}/${encodeURIComponent(seg)}?edit=1`);
+  };
+
+  // Deep link to a section (`?edit=1#pricing`): scroll as soon as it renders.
+  useEffect(() => {
+    const hash = String((typeof window !== 'undefined' && window.location.hash) || '').replace('#', '');
+    if (!hash) return undefined;
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      const el = document.getElementById(hash);
+      tries += 1;
+      if (el) {
+        window.clearInterval(timer);
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        setCurrentPage(hash);
+      } else if (tries > 40) {
+        window.clearInterval(timer);
+      }
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [key, section]);
+
+  // Publish the page registry for the in-frame panel (chips + "Pages on your
+  // site"), the same contract PublicSchoolWebsitePage uses on a live site.
+  useEffect(() => {
+    if (!editActive) return undefined;
+    // Section anchors only exist while Home is on screen. On any other page the
+    // chip must come back through the host (which routes Home first), otherwise
+    // it would scroll a section that is not rendered.
+    const onHome = !customPage && previewPage === 'home';
+    document.body.dataset.sitePage = currentPage || 'home';
+    document.body.dataset.sitePages = JSON.stringify(
+      editorPageList.map((row) => ({
+        id: row.id,
+        label: row.label,
+        section: row.section,
+        anchor: onHome && row.mode === 'anchor' ? row.section : '',
+        href: row.to,
+        hidden: row.hidden,
+      }))
+    );
+    try {
+      window.dispatchEvent(new CustomEvent('site:page-changed', { detail: { page: currentPage || 'home' } }));
+    } catch {
+      /* no window */
+    }
+    return undefined;
+  }, [editActive, currentPage, editorPageList, customPage, previewPage]);
+
+  // The in-frame chips ask for a page — route/scroll here, exactly like a navbar
+  // click, so the panel keeps its draft and undo history.
+  useEffect(() => {
+    if (!editActive) return undefined;
+    const onOpenPage = (event) => {
+      const wanted = String(event?.detail?.page || '').trim();
+      if (wanted) openEditorPage(wanted);
+    };
+    window.addEventListener('site:open-page', onOpenPage);
+    return () => window.removeEventListener('site:open-page', onOpenPage);
+  }, [editActive, editorPageList]);
+
+  useEffect(() => {
+    setCurrentPage(customPage?.id || previewPage || 'home');
+  }, [customPage?.id, previewPage]);
+
   const [admInquiry, setAdmInquiry] = useState({ name: '', phone: '', message: '' });
   const [contact, setContact] = useState({ name: '', phone: '', email: '', message: '' });
   const [admForm, setAdmForm] = useState({ name: '', phone: '' });
 
   if (error) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-white text-sm text-slate-500">
-        <p>{error}</p>
-        <Link to="/admin/themes" className="text-[#EE6330] font-semibold">
+      <div className="min-h-screen flex flex-col items-center justify-center gap-2 bg-white px-6 text-center text-sm text-slate-500">
+        <p className="text-base font-bold text-slate-700">This theme is not in the catalogue.</p>
+        <p className="max-w-md">
+          “{themeKey || key}” was renamed, disabled or deleted — a saved editor link stops working
+          when that happens. Pick a theme from Themes &amp; Templates to keep editing.
+        </p>
+        <Link to="/admin/themes" className="mt-1 text-[#EE6330] font-semibold">
           Back to Themes &amp; Templates
         </Link>
       </div>
@@ -861,6 +989,22 @@ export default function ThemePreviewPage() {
             )}
             Editing
           </button>
+          {/* Page switcher — the theme's own navbar pages, exactly like the
+              client's Edit Theme pill (anchors scroll, pages route). */}
+          {editorPageList.length > 1 && (
+            <select
+              value={currentPage}
+              onChange={(e) => openEditorPage(e.target.value)}
+              title="Switch the page you are editing"
+              className="max-w-[150px] cursor-pointer rounded-full bg-white/15 px-2 py-1 text-[10px] font-bold text-white outline-none"
+            >
+              {editorPageList.map((row) => (
+                <option key={row.id} value={row.id} className="text-slate-900">
+                  {row.label}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             onClick={() => stepHistory('undo')}

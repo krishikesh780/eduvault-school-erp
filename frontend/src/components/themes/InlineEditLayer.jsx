@@ -13,8 +13,18 @@ import { emitEditorEvent, onEditorEvent } from '../../lib/editorBus';
 import { cleanSlug } from '../../lib/sitePages';
 import { PAGE_SECTIONS, suggestSections } from '../../lib/pageBlueprint';
 import { escapeHtml, htmlToText, sanitizeRichHtml } from '../../lib/richText';
-import { BLOCK_KINDS, groupPathFor, makeBlock } from '../../lib/themeControls';
+import { BLOCK_GROUPS, BLOCK_KINDS, groupPathFor, makeBlock } from '../../lib/themeControls';
 import { describeRemoval } from '../../lib/siteRestore';
+import {
+  addRow,
+  canAddRow,
+  canRemoveRow,
+  collectionLabel,
+  collectionMeta,
+  duplicateRow,
+  moveRow,
+  removeRow,
+} from '../../lib/siteCollections';
 import {
   FONT_CATALOG, FONT_WEIGHTS, SECTION_COLOR_TOKENS, SECTION_FONT_TOKENS,
 } from '../../lib/siteFonts';
@@ -87,6 +97,26 @@ const BLOCK_PLAIN = {
   stats: ['Numbers row', 'Four numbers in a row'],
   banner: ['Notice strip', 'A slim highlighted line'],
   table: ['Table', 'Rows and columns of details'],
+  heading: ['Heading', 'One big line of text'],
+  button: ['Button', 'A single link button'],
+  image: ['Image', 'One photo with a caption'],
+  divider: ['Divider', 'A thin separating line'],
+  spacer: ['Spacer', 'Empty space between sections'],
+  quote: ['Quote', 'A testimonial with a name'],
+  accordion: ['FAQ list', 'Questions that expand'],
+  tabs: ['Tabs', 'Panels behind tab labels'],
+  steps: ['Steps', 'A numbered how-it-works'],
+  pricing: ['Price cards', 'Plans side by side'],
+  testimonials: ['Testimonials', 'Reviews with star ratings'],
+  team: ['Team', 'People with photos'],
+  logos: ['Logo strip', 'Partner or client logos'],
+  progress: ['Progress bars', 'Skills or results'],
+  form: ['Enquiry form', 'Name, phone and message'],
+  newsletter: ['Newsletter', 'An email signup bar'],
+  social: ['Social links', 'Facebook, Instagram and more'],
+  download: ['Download card', 'A brochure or file'],
+  countdown: ['Countdown', 'Ticks down to a date'],
+  map: ['Map', 'Your address on a map'],
 };
 const blockPlain = (kind) => BLOCK_PLAIN[kind] || ['Section', 'A block on this page'];
 
@@ -226,6 +256,179 @@ function SectionWireframe({ kind }) {
       </span>
     );
   }
+  /* ---- wireframes for the newer widget library ---- */
+  if (kind === 'heading') {
+    return (
+      <span className="flex h-8 flex-col justify-center gap-1.5">
+        {bar('90%', 'a', 'bg-slate-400')}
+        {bar('60%', 'b', 'bg-slate-400')}
+      </span>
+    );
+  }
+  if (kind === 'button') {
+    return (
+      <span className="flex h-8 items-center">
+        <span className="h-4 w-16 rounded-full bg-slate-400" />
+        <span className="ml-1 h-4 w-4 rounded-full bg-slate-200" />
+      </span>
+    );
+  }
+  if (kind === 'image') {
+    return (
+      <span className="flex h-8 flex-col justify-center gap-1">
+        <span className="block h-5 w-full rounded bg-slate-300" />
+        {bar('50%', 'a', 'bg-slate-200')}
+      </span>
+    );
+  }
+  if (kind === 'divider') {
+    return (
+      <span className="flex h-8 flex-col justify-center">
+        <span className="h-[2px] w-full rounded-full bg-slate-300" />
+      </span>
+    );
+  }
+  if (kind === 'spacer') {
+    return (
+      <span className="flex h-8 items-center">
+        <span className="h-6 w-full rounded border border-dashed border-slate-300" />
+      </span>
+    );
+  }
+  if (kind === 'quote') {
+    return (
+      <span className="flex h-8 items-center gap-1.5">
+        <span className="text-[16px] font-black leading-none text-slate-300">“</span>
+        <span className="flex flex-1 flex-col gap-1">{[bar('95%', 'a'), bar('70%', 'b', 'bg-slate-200')]}</span>
+      </span>
+    );
+  }
+  if (kind === 'accordion') {
+    return (
+      <span className="flex h-8 flex-col justify-center gap-[3px]">
+        {['a', 'b', 'c', 'd'].map((k, i) => (
+          <span key={k} className="flex items-center gap-1">
+            <span className="block h-[2px] flex-1 rounded-full bg-slate-300" />
+            {i === 0 ? <span className="text-[7px] font-black text-slate-400">▾</span> : null}
+          </span>
+        ))}
+      </span>
+    );
+  }
+  if (kind === 'tabs') {
+    return (
+      <span className="flex h-8 flex-col justify-center gap-1">
+        <span className="flex gap-1">
+          <span className="h-2.5 w-6 rounded-sm bg-slate-400" />
+          <span className="h-2.5 w-6 rounded-sm bg-slate-200" />
+          <span className="h-2.5 w-6 rounded-sm bg-slate-200" />
+        </span>
+        <span className="block h-4 w-full rounded bg-slate-100" />
+      </span>
+    );
+  }
+  if (kind === 'steps') {
+    return (
+      <span className="flex h-8 items-center justify-between gap-1">
+        {['1', '2', '3'].map((k, i) => (
+          <span key={k} className="flex flex-1 items-center gap-1">
+            <span className={`h-3 w-3 shrink-0 rounded-full ${i === 0 ? 'bg-slate-400' : 'bg-slate-300'}`} />
+            {i < 2 ? <span className="block h-[2px] flex-1 rounded-full bg-slate-200" /> : null}
+          </span>
+        ))}
+      </span>
+    );
+  }
+  if (kind === 'pricing' || kind === 'testimonials' || kind === 'team') {
+    return (
+      <span className="flex h-8 items-center gap-1">
+        {['1', '2', '3'].map((k) => (
+          <span key={k} className="flex flex-1 flex-col items-center gap-1 rounded border border-slate-200 p-1">
+            {kind === 'team' ? (
+              <span className="h-3 w-3 rounded-full bg-slate-300" />
+            ) : (
+              <span className="block h-[3px] w-5 rounded-full bg-slate-400" />
+            )}
+            <span className="block h-[2px] w-full rounded-full bg-slate-200" />
+          </span>
+        ))}
+      </span>
+    );
+  }
+  if (kind === 'logos') {
+    return (
+      <span className="flex h-8 items-center gap-1">
+        {['1', '2', '3', '4'].map((k) => (
+          <span key={k} className="block h-3.5 flex-1 rounded bg-slate-200" />
+        ))}
+      </span>
+    );
+  }
+  if (kind === 'progress') {
+    return (
+      <span className="flex h-8 flex-col justify-center gap-1">
+        {['90%', '70%', '50%'].map((w, i) => (
+          <span key={w} className="flex items-center gap-1">
+            <span className="block h-[2px] w-3 rounded-full bg-slate-300" />
+            <span className="block h-[3px] rounded-full bg-slate-400" style={{ width: w }} />
+            {i === 2 ? <span className="block h-[2px] flex-1 rounded-full bg-slate-100" /> : null}
+          </span>
+        ))}
+      </span>
+    );
+  }
+  if (kind === 'form') {
+    return (
+      <span className="flex h-8 flex-col justify-center gap-1">
+        <span className="block h-2 w-full rounded-sm bg-slate-200" />
+        <span className="block h-2 w-full rounded-sm bg-slate-200" />
+        <span className="block h-3 w-10 rounded-sm bg-slate-400" />
+      </span>
+    );
+  }
+  if (kind === 'newsletter') {
+    return (
+      <span className="flex h-8 items-center gap-1">
+        <span className="block h-3.5 flex-1 rounded-sm bg-slate-200" />
+        <span className="block h-3.5 w-8 rounded-sm bg-slate-400" />
+      </span>
+    );
+  }
+  if (kind === 'social') {
+    return (
+      <span className="flex h-8 items-center gap-1.5">
+        {['1', '2', '3', '4'].map((k) => (
+          <span key={k} className="h-3.5 w-3.5 rounded-full bg-slate-300" />
+        ))}
+      </span>
+    );
+  }
+  if (kind === 'download') {
+    return (
+      <span className="flex h-8 items-center gap-1.5 rounded border border-slate-200 p-1">
+        <span className="h-4 w-4 shrink-0 rounded bg-slate-400" />
+        <span className="flex flex-1 flex-col gap-1">{[bar('80%', 'a'), bar('55%', 'b', 'bg-slate-200')]}</span>
+      </span>
+    );
+  }
+  if (kind === 'countdown') {
+    return (
+      <span className="flex h-8 items-center justify-center gap-1">
+        {['1', '2', '3', '4'].map((k) => (
+          <span key={k} className="block h-4 w-3.5 rounded bg-slate-300" />
+        ))}
+      </span>
+    );
+  }
+  if (kind === 'map') {
+    return (
+      <span className="relative flex h-8 items-center justify-center overflow-hidden rounded bg-slate-200">
+        <span className="absolute inset-x-0 top-2 h-[1px] bg-slate-300" />
+        <span className="absolute inset-x-0 bottom-2 h-[1px] bg-slate-300" />
+        <span className="relative h-2.5 w-2.5 rounded-full border-2 border-slate-500 bg-white" />
+      </span>
+    );
+  }
   return (
     <span className="flex h-8 flex-col justify-center gap-1.5">
       {bar('95%', 't', 'bg-slate-400')}
@@ -339,9 +542,40 @@ function collectPhotoLists() {
   return out;
 }
 
+/**
+ * Repeatable groups the page declared with `data-edit-collection` (cards, stats,
+ * highlights, FAQs, reviews). Same publish mechanism as lists, so the panel can
+ * add / remove / reorder a group without knowing which theme rendered it.
+ */
+function collectCollections() {
+  const seen = new Set();
+  const out = [];
+  document.querySelectorAll('[data-edit-collection]').forEach((el) => {
+    const group = String(el.getAttribute('data-edit-collection') || '');
+    const path = String(el.getAttribute('data-edit-collection-path') || '');
+    if (!group || !path) return;
+    const id = `${group}|${path}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    let items = [];
+    try {
+      items = JSON.parse(el.getAttribute('data-edit-collection-items') || '[]');
+    } catch {
+      items = [];
+    }
+    out.push({
+      group,
+      path,
+      label: el.getAttribute('data-edit-collection-label') || fieldLabel(group),
+      kind: el.getAttribute('data-edit-collection-kind') || 'rows',
+      items: Array.isArray(items) ? items : [],
+    });
+  });
+  return out;
+}
+
 /** Theme gallery grid tiles (stock photos included) so any of them can be deleted. */
-function collectTiles() {
-  const el = document.querySelector('[data-edit-tiles]');
+function collectTiles() {  const el = document.querySelector('[data-edit-tiles]');
   if (!el) return { path: 'theme_controls.hidden_tiles', tiles: [], hidden: [], photoCap: 50 };
   let tiles = [];
   let hidden = [];
@@ -524,9 +758,13 @@ export default function InlineEditLayer({ enabled }) {
   // Elements tab: collapsed section cards + a plain search over the page.
   const [query, setQuery] = useState('');
   const [openSection, setOpenSection] = useState('');
+  // Expanded repeatable group in the "Cards & rows" panel (`group|path`).
+  const [openCollection, setOpenCollection] = useState('');
   // Site-wide typography + brand colour (theme-level design controls).
   const [siteStyle, setSiteStyle] = useState(() => readSiteStyle());
   const [fields, setFields] = useState([]);
+  // Repeatable groups found on the page (cards, stats, highlights, FAQs, reviews).
+  const [collections, setCollections] = useState([]);
   const [lists, setLists] = useState([]);
   const [navMenus, setNavMenus] = useState([]);
   const [added, setAdded] = useState([]);
@@ -552,6 +790,18 @@ export default function InlineEditLayer({ enabled }) {
   const [placements, setPlacements] = useState([]);
   // Which added section has its optional font/colour row open.
   const [styleOpen, setStyleOpen] = useState(null);
+  // Widget library filters (Add → Section): category chip + search text.
+  const [blockGroup, setBlockGroup] = useState('all');
+  const [blockQuery, setBlockQuery] = useState('');
+  // The widget library filtered by chip + search: label, hint and kind all match,
+  // so "faq" finds the accordion and "map" finds the map.
+  const visibleBlocks = BLOCK_KINDS.filter((b) => {
+    if (blockGroup !== 'all' && b.group !== blockGroup) return false;
+    const q = blockQuery.trim().toLowerCase();
+    if (!q) return true;
+    const [label, hint] = blockPlain(b.kind);
+    return `${label} ${hint} ${b.kind}`.toLowerCase().includes(q);
+  });
   const boxRef = useRef(null);
   // ---- AI state (Write with AI per field + Fill with AI per section) ----
   const [aiBusy, setAiBusy] = useState('');
@@ -597,6 +847,10 @@ export default function InlineEditLayer({ enabled }) {
     });
     setGalleryTiles((prev) => {
       const next = collectTiles();
+      return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+    });
+    setCollections((prev) => {
+      const next = collectCollections();
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
     });
     setSiteStyle((prev) => {
@@ -1160,8 +1414,39 @@ export default function InlineEditLayer({ enabled }) {
     postToParent({ action: 'update', key: path, value, removal: removal || null });
   };
 
-  const removeListItem = (list, index) => {
-    const item = list.items[index];
+  // ---------- Repeatable groups (cards, stats, highlights, FAQs, reviews) ----------
+  // The panel edits the same array the page published in `data-edit-collection-items`,
+  // so a row added here behaves exactly like one added with the on-page + tile.
+  const addCollectionRow = (col) => {
+    if (!canAddRow(col.group, col.items)) return;
+    saveKey(col.path, addRow(col.group, col.items));
+  };
+  const removeCollectionRow = (col, index) => {
+    if (!canRemoveRow(col.group, col.items)) return;
+    const meta = collectionMeta(col.group);
+    saveKey(col.path, removeRow(col.items, index), {
+      kind: 'row',
+      label: collectionLabel(col.group, col.items[index], index),
+      section: meta.label,
+      path: col.path,
+      index,
+      payload: col.items[index] ?? null,
+      page: sitePage,
+    });
+  };
+  const duplicateCollectionRow = (col, index) => {
+    if (!canAddRow(col.group, col.items)) return;
+    saveKey(col.path, duplicateRow(col.group, col.items, index));
+  };
+  const moveCollectionRow = (col, index, delta) => {
+    saveKey(col.path, moveRow(col.items, index, index + delta));
+  };
+  const scrollToCollectionItem = (col) => {
+    const el = document.querySelector(`[data-edit-collection="${col.group}"]`);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const removeListItem = (list, index) => {    const item = list.items[index];
     saveKey(list.key, list.items.filter((_v, i) => i !== index), {
       kind: 'list_item',
       label: String(item || '').slice(0, 80),
@@ -1953,9 +2238,33 @@ export default function InlineEditLayer({ enabled }) {
                     ))}
                     <option value="">At the end of the page</option>
                   </select>
-                  <p className="mt-1 px-0.5 text-[9px] text-slate-400">Tap a layout to insert it.</p>
+                  <p className="mt-1 px-0.5 text-[9px] text-slate-400">Tap a layout to insert it — or drag it onto the page.</p>
+                  {/* Widget library filters: one chip per category + a search box,
+                      so 33 elements stay findable instead of a long scroll. */}
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {BLOCK_GROUPS.map((g) => (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => setBlockGroup(g.id)}
+                        className={`rounded-full px-2 py-0.5 text-[9px] font-bold transition ${
+                          blockGroup === g.id
+                            ? 'bg-[#EE6330] text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    value={blockQuery}
+                    onChange={(e) => setBlockQuery(e.target.value)}
+                    placeholder="Search elements…"
+                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[10px] text-slate-700 placeholder:text-slate-400 focus:border-[#EE6330] focus:outline-none"
+                  />
                   <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-                    {BLOCK_KINDS.map((b) => (
+                    {visibleBlocks.map((b) => (
                       <button
                         key={b.kind}
                         type="button"
@@ -1973,6 +2282,11 @@ export default function InlineEditLayer({ enabled }) {
                       </button>
                     ))}
                   </div>
+                  {visibleBlocks.length === 0 && (
+                    <p className="mt-1.5 rounded-lg bg-slate-50 px-2 py-3 text-center text-[10px] font-semibold text-slate-400">
+                      Nothing matches that search.
+                    </p>
+                  )}
                   {added.length > 0 && (
                     <div className="mt-2 space-y-1">
                       {added.map((b, i) => (
@@ -2009,7 +2323,7 @@ export default function InlineEditLayer({ enabled }) {
                               }}
                               className="flex-1 cursor-pointer truncate text-[10px] text-slate-700 hover:text-[#c2461c]"
                             >
-                              {b.title || b.body || 'Section'}
+                              {b.title || b.body || (Array.isArray(b.items) && b.items[0]) || `${blockPlain(b.kind)[0]}`}
                             </span>
                             <button type="button" title="Move up" disabled={i === 0} onClick={() => reorderBlocks(i, i - 1)} className="px-0.5 text-slate-500 disabled:opacity-30"><ArrowUp className="w-3 h-3" /></button>
                             <button type="button" title="Move down" disabled={i >= added.length - 1} onClick={() => reorderBlocks(i, i + 1)} className="px-0.5 text-slate-500 disabled:opacity-30"><ArrowDown className="w-3 h-3" /></button>
@@ -2487,6 +2801,85 @@ export default function InlineEditLayer({ enabled }) {
                       <Link2 className="h-3 w-3" /> Add a menu link
                     </button>
                   )}
+                </div>
+              )}
+              {/* CARDS & ROWS — every repeatable group on the page, one row each. */}
+              {collections.length > 0 && (
+                <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+                  <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-2 py-1.5">
+                    <p className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-slate-500">
+                      <Layers className="h-3 w-3" /> Cards &amp; rows
+                    </p>
+                    <span className="rounded-full bg-slate-200 px-1.5 text-[9px] font-bold text-slate-600">{collections.length}</span>
+                  </div>
+                  <div className="space-y-1 p-1.5">
+                    <p className="px-0.5 text-[9px] leading-snug text-slate-500">
+                      Add, remove or reorder the repeating blocks on this page — or use the + tile on the page itself.
+                    </p>
+                    {collections.map((col) => {
+                      const meta = collectionMeta(col.group);
+                      const key = `${col.group}|${col.path}`;
+                      const open = openCollection === key;
+                      const full = !canAddRow(col.group, col.items);
+                      return (
+                        <div key={key} className="overflow-hidden rounded-md border border-slate-200">
+                          <div className="flex items-center gap-1 px-1.5 py-1">
+                            <button
+                              type="button"
+                              onClick={() => setOpenCollection(open ? '' : key)}
+                              title={open ? 'Hide the rows' : `Show every ${meta.one.toLowerCase()}`}
+                              className="flex min-w-0 flex-1 items-center gap-1 text-left"
+                            >
+                              {open ? <ChevronDown className="h-3 w-3 shrink-0 text-slate-400" /> : <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />}
+                              <span className="min-w-0 flex-1 truncate text-[10px] font-bold text-slate-800">{col.label}</span>
+                              <span className="shrink-0 text-[9px] font-bold text-slate-400">{col.items.length}/{meta.max}</span>
+                            </button>
+                            <button
+                              type="button"
+                              title={full ? 'Limit reached' : `Add another ${meta.one.toLowerCase()}`}
+                              disabled={full}
+                              onClick={() => addCollectionRow(col)}
+                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-[#EE6330] text-white hover:bg-[#d9561f] disabled:opacity-30"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </div>
+                          {open && (
+                            <div className="space-y-0.5 border-t border-slate-100 p-1">
+                              {col.items.length === 0 && (
+                                <p className="px-1 py-1 text-[9px] text-slate-400">No rows yet — add the first one.</p>
+                              )}
+                              {col.items.map((row, i) => (
+                                <div key={i} className="flex items-center gap-0.5 rounded px-1 py-0.5 hover:bg-slate-50">
+                                  <span className="w-3 shrink-0 text-[9px] font-bold text-slate-400">{i + 1}</span>
+                                  <button
+                                    type="button"
+                                    title="Show this row on the page"
+                                    onClick={() => scrollToCollectionItem(col)}
+                                    className="min-w-0 flex-1 truncate text-left text-[10px] text-slate-600 hover:text-[#c2461c]"
+                                  >
+                                    {collectionLabel(col.group, row, i)}
+                                  </button>
+                                  <button type="button" title="Move up" disabled={i === 0} onClick={() => moveCollectionRow(col, i, -1)} className="px-0.5 text-slate-500 disabled:opacity-30"><ArrowUp className="h-3 w-3" /></button>
+                                  <button type="button" title="Move down" disabled={i >= col.items.length - 1} onClick={() => moveCollectionRow(col, i, 1)} className="px-0.5 text-slate-500 disabled:opacity-30"><ArrowDown className="h-3 w-3" /></button>
+                                  <button type="button" title="Duplicate this row" disabled={full} onClick={() => duplicateCollectionRow(col, i)} className="px-0.5 text-slate-500 disabled:opacity-30"><Copy className="h-3 w-3" /></button>
+                                  <button
+                                    type="button"
+                                    title={canRemoveRow(col.group, col.items) ? 'Remove (restorable)' : 'This group needs at least one row'}
+                                    disabled={!canRemoveRow(col.group, col.items)}
+                                    onClick={() => removeCollectionRow(col, i)}
+                                    className="px-0.5 text-slate-400 hover:text-red-600 disabled:opacity-30"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
               {(photoList || galleryTiles.tiles.length > 0 || (galleryTiles.hidden || []).length > 0) && (() => {
