@@ -738,7 +738,7 @@ export default function GoenkaThemeView({
                   <div key={colIdx} className="border border-neutral-200 divide-y divide-neutral-200 bg-white">
                     {faqRows
                       .map((row, gi) => ({ row, gi }))
-                      .filter(({ gi }) => gi % 2 === colIdx)
+                      .filter(({ gi }) => gi % 2 === colIdx && !faqsCol.isRowHidden(gi))
                       .map(({ row, gi }) => {
                       const isOpen = (colIdx === 0 ? openFaqLeft : openFaqRight) === gi;
                       const setOpen = colIdx === 0 ? setOpenFaqLeft : setOpenFaqRight;

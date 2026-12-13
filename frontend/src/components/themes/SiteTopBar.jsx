@@ -1,20 +1,27 @@
 import { Mail, Phone } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { getThemeControls } from '../../lib/themeControls';
+import { getThemeControls, sectionOn } from '../../lib/themeControls';
+import { skinHex } from './SectionSkin';
 import useSiteInlineEdit from './useSiteInlineEdit';
 
 // One utility strip for every public theme, always above the navbar:
 // phone + email on the left, a single working CTA on the right.
+// Its colours come from `theme_controls.section_style.top_bar` so a client can
+// restyle the top strip (the blue band) from Edit Theme → Bars.
 export default function SiteTopBar({ w = {}, slug = '', siteBase = '', qs = '', pal = {}, ctaLabel = '', ctaHref = '' }) {
-  const bar = pal.s600 || '#1e3a8a';
-  const ink = pal.s700 || bar;
+  const { ed, t } = useSiteInlineEdit(w);
+  const controls = getThemeControls(w);
+  // `header_bar` is the shared on/off key for this strip on every theme.
+  if (!sectionOn(controls, 'header_bar')) return null;
+  const skin = controls?.section_style?.top_bar || {};
+  const bar = skinHex(skin.bg) || pal.s600 || '#1e3a8a';
+  const ink = skinHex(skin.ink) || '#ffffff';
+  const ctaInk = pal.s700 || bar;
   const base = siteBase || (slug ? `/school/${slug}` : '');
   const href = (ctaHref || '').trim() || (base ? `${base}/admissions${qs}` : '#contact');
   const label = (ctaLabel || '').trim() || 'Admissions open';
-  const { ed, t } = useSiteInlineEdit(w);
-  const controls = getThemeControls(w);
   return (
-    <div className="text-white text-[11px] sm:text-xs" style={{ backgroundColor: bar }}>
+    <div className="text-[11px] sm:text-xs" style={{ backgroundColor: bar, color: ink }}>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-9 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 sm:gap-5 min-w-0">
           {w.phone && (
@@ -39,7 +46,7 @@ export default function SiteTopBar({ w = {}, slug = '', siteBase = '', qs = '', 
         <Link
           to={href}
           className="shrink-0 inline-flex items-center px-3 py-1 rounded-md bg-white font-bold whitespace-nowrap hover:bg-white/90 transition"
-          style={{ color: ink }}
+          style={{ color: ctaInk }}
         >
           {t(controls, ctaLabel ? 'topbar_cta' : 'topbar_cta_default', label)}
         </Link>

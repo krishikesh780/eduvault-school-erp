@@ -744,6 +744,24 @@ export const BLOCK_KINDS = [
       rows: c.tableRows.map((r) => [...r]),
     }),
   },
+  {
+    kind: 'links',
+    group: 'content',
+    label: 'Link list',
+    hint: 'Useful links — table, list or buttons',
+    icon: '↗',
+    // A ready-to-edit list: every row already has a label, a working URL and a
+    // one-line note, so a non-technical client only rewrites the copy.
+    defaults: (c) => ({
+      title: c.linksTitle,
+      body: c.linksBody,
+      items: [...c.linkLabels],
+      item_texts: [...c.linkUrls],
+      item_values: [...c.linkNotes],
+      item_icons: (c.linkLabels || []).map(() => ''),
+      layout: 'auto',
+    }),
+  },
 ];
 
 /** Add-tab category chips, in display order. */
@@ -829,6 +847,11 @@ const WIDGET_BASE = {
   countdownBody: 'Book before the timer runs out.',
   countdownDate: '',
   mapQuery: 'Connaught Place, New Delhi',
+  linksTitle: 'Useful links',
+  linksBody: 'The pages and tools people ask for most, all in one place.',
+  linkLabels: ['Contact us', 'Our pricing', 'Book an appointment'],
+  linkUrls: ['/contact', '/pricing', ''],
+  linkNotes: ['', '', ''],
 };
 
 // Only the keys that genuinely differ per industry need an override.
@@ -879,6 +902,16 @@ const WIDGET_OVERRIDES = {
     formButton: 'Request a visit',
     logoNames: ['CBSE', 'Cambridge', 'Sports Council', 'Robotics League', 'Eco Schools'],
     socialUrls: ['https://facebook.com/', 'https://instagram.com/', 'https://youtube.com/'],
+    linksTitle: 'Parent tools & useful links',
+    linksBody: 'The pages parents open most often — fees, results, transport and admissions.',
+    linkLabels: ['Pay school fees', 'Check results', 'Transport routes', 'Admission enquiry'],
+    linkUrls: ['/fees', '/results', '/transport', '/admissions'],
+    linkNotes: [
+      'Term fees by card, UPI or net banking',
+      'Board and internal exam results',
+      'Bus routes, stops and timings',
+      'Book a campus visit',
+    ],
   },
   gym: {
     headingText: 'Train with a plan, not a guess',
@@ -959,6 +992,41 @@ const WIDGET_OVERRIDES = {
     formFields: ['Patient name', 'Phone number', 'Department', 'Preferred date'],
     formButton: 'Request appointment',
     logoNames: ['NABH', 'ISO 9001', 'Star Health', 'Apollo'],
+    linksTitle: 'Patient services',
+    linksBody: 'Book a slot, get your reports or reach the front desk without waiting on hold.',
+    linkLabels: ['Book an appointment', 'Download reports', 'Insurance & cashless', 'Emergency contact'],
+    linkUrls: ['/contact', '', '', '/contact'],
+    linkNotes: [
+      'Pick a department and a time online',
+      'Reports appear on the portal within 24 hours',
+      'We are empanelled with most major insurers',
+      '24×7 emergency line',
+    ],
+  },
+  tax: {
+    linksTitle: 'Self-service links',
+    linksBody: 'Check a refund, pay what you owe, or pull a form — all on the official portals.',
+    linkLabels: [
+      "Where's My Refund?",
+      'Make a Tax Payment',
+      'Forms & Publications',
+      'Get a Transcript',
+      'Book a Consultation',
+    ],
+    linkUrls: [
+      'https://www.irs.gov/refunds',
+      'https://www.irs.gov/payments',
+      'https://www.irs.gov/forms-instructions',
+      'https://www.irs.gov/individuals/get-transcript',
+      '/contact',
+    ],
+    linkNotes: [
+      'Refund status within 24 hours of e-filing',
+      'IRS Direct Pay — no card fee',
+      'Every federal form, current year',
+      'Past returns and account records',
+      'Talk to a preparer about your return',
+    ],
   },
 };
 
@@ -1047,7 +1115,9 @@ export function blockCopy(category) {
       ? 'hospital'
       : id === 'gym'
         ? 'gym'
-        : '';
+        : id === 'tax' || id === 'accounting' || id === 'finance' || id === 'ca'
+          ? 'tax'
+          : '';
   const widgets = { ...WIDGET_BASE, ...(WIDGET_OVERRIDES[widgetKey] || {}) };
   return {
     ...copy,
@@ -1121,6 +1191,7 @@ export const SOCIAL_NETWORKS = [
 
 export const SECTION_LABELS = {
   header_bar: 'Top utility bar',
+  notice_bar: 'Announcement bar',
   hero: 'Hero banner',
   intro_block: 'Intro / about block',
   principal_message: "Principal's message block",

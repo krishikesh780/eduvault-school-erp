@@ -44,6 +44,8 @@ export default function ThemePreviewPage() {
   const [dirty, setDirty] = useState(false);
   const editSeqRef = useRef(0);
   const saveChainRef = useRef(Promise.resolve());
+  // Last value queued per key — drops duplicate writes from a colour drag.
+  const lastQueuedRef = useRef(new Map());
   const [editMenu, setEditMenu] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const contentRef = useRef({});
@@ -230,9 +232,9 @@ export default function ThemePreviewPage() {
       return { ...prev, website: { ...prev.website, theme_content: nextContent } };
     });
   };
-  const persistNow = async (key2, value) => {
+  const persistDocument = async (patched) => {
     if (!themeId) throw new Error('Theme is not editable.');
-    const next = pruneThemeContent(patchThemeContent(contentRef.current, key2, value));
+    const next = pruneThemeContent(patched);
     pushHistory(contentRef.current);
     setSaving(true);
     // A new auto-saved change makes the manual "Saved" badge stale again.
@@ -253,9 +255,19 @@ export default function ThemePreviewPage() {
       setSaving(false);
     }
   };
+  const persistNow = (key2, value) => persistDocument(patchThemeContent(contentRef.current, key2, value));
   // Auto-save stays the default, but writes are queued so they always land in
-  // order — that is what makes the manual Save check trustworthy.
+  // order — that is what makes the manual Save check trustworthy. Identical
+  // values are dropped: a colour drag used to fire dozens of writes.
   const persist = (key2, value) => {
+    let stamp = '';
+    try {
+      stamp = JSON.stringify(value);
+    } catch {
+      stamp = String(value);
+    }
+    if (lastQueuedRef.current.get(key2) === stamp) return Promise.resolve();
+    lastQueuedRef.current.set(key2, stamp);
     const run = saveChainRef.current.then(() => persistNow(key2, value));
     saveChainRef.current = run.then(() => {}, () => {});
     return run;
@@ -666,7 +678,17 @@ export default function ThemePreviewPage() {
           const up = await apiFetch('/media/website-image', { method: 'POST', body: fd });
           value = up.url;
         }
-        await persist(msg.key, value);
+        if (Array.isArray(msg.hidden)) {
+          // The row array and the renumbered hidden paths are one document, so
+          // they are written together — never as two racing PUTs.
+          const patched = patchThemeContent(contentRef.current || {}, msg.key, value);
+          const withHidden = patchThemeContent(patched, 'theme_controls.hidden_items', msg.hidden);
+          const run = saveChainRef.current.then(() => persistDocument(withHidden));
+          saveChainRef.current = run.then(() => {}, () => {});
+          await run;
+        } else {
+          await persist(msg.key, value);
+        }
       } catch (err) {
         window.postMessage({ type: INLINE_MSG, action: 'error', message: err.message || 'Could not save' }, '*');
       }
@@ -719,6 +741,10 @@ export default function ThemePreviewPage() {
         // Photos the client deleted from the theme's own gallery grid.
         hidden_tiles: Array.isArray(c.hidden_tiles) ? c.hidden_tiles : [],
         hidden_gallery: Array.isArray(c.hidden_gallery) ? c.hidden_gallery : [],
+        // Elements the client hid — a whole-row path is skipped by the renderer.
+        hidden_items: Array.isArray(c.hidden_items) ? c.hidden_items.map(String) : [],
+        // Section show/hide toggles (the announcement bar lives here).
+        sections: pick(c.sections),
         // Client design overrides: brand colour + typography (content is authoritative).
         brand_color:
           typeof c.brand_color === 'string'
@@ -1127,6 +1153,7 @@ export default function ThemePreviewPage() {
         data-site-root="1"
         data-site-brand-color={brandColorOverride(view?.theme_controls)}
         data-site-section-style={JSON.stringify(view?.theme_controls?.section_style || {})}
+        data-site-sections={JSON.stringify(view?.theme_controls?.sections || {})}
         data-site-font={JSON.stringify({
           family: fontChoice.family || '',
           scope: fontChoice.scope || 'all',

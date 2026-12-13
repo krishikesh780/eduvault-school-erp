@@ -42,7 +42,7 @@ export function siteNav(controls, slug, qs = '', prefix = 'school', base = '') {
     label: navLabel(controls, p.id, p.label),
     to: `${root}${p.path || ''}${qs}`,
   }));
-  return withCustomLinks(rows, controls, root);
+  return withCustomLinks(rows, controls, root, qs);
 }
 
 /** Super Admin turned the notice section off for this site. */
@@ -50,10 +50,19 @@ export function noticesHidden(controls) {
   return Boolean(controls && controls.sections && controls.sections.notices === false);
 }
 
-/** Client-added menu links (Edit Theme → Add → Menu link) sit after the pages. */
-export function withCustomLinks(rows, controls, base = '') {
+/**
+ * Client-added menu links (Edit Theme → Add → Menu link) sit after the pages.
+ * `qs` (e.g. `?edit=1&preview_token=…`) is carried onto every internal link so a
+ * client page opened from the navbar keeps the visual editor alive.
+ */
+export function withCustomLinks(rows, controls, base = '', qs = '') {
   const saved = Array.isArray(controls?.nav) ? controls.nav : [];
-  const root = String(base || deriveBase(rows)).replace(/\/+$/, '');
+  // `base` may already carry a query string (themeNavItems builds it with `qs`);
+  // strip it here so appending `qs` to a page URL never duplicates the query.
+  const root = String(base || deriveBase(rows))
+    .split('#')[0]
+    .split('?')[0]
+    .replace(/\/+$/, '');
   // The notice section is off → its link leaves the bar too (no dead page).
   const liveRows = (Array.isArray(rows) ? rows : []).filter(
     (row) => !(row && row.id === 'notices' && noticesHidden(controls)),
@@ -81,7 +90,7 @@ export function withCustomLinks(rows, controls, base = '') {
     .map((page) => ({
       id: page.id,
       label: navLabel(controls, page.id, page.label),
-      to: `${root}/${page.slug}`,
+      to: `${root}/${page.slug}${qs}`,
       page: true,
       custom: true,
     }));
@@ -131,7 +140,7 @@ function deriveBase(rows) {
  * Client-added pages become real navbar entries right after the built-in ones,
  * addressed by id so a rename (label/title) never breaks the URL.
  */
-export function appendCustomPages(rows, controls, base) {
+export function appendCustomPages(rows, controls, base, qs = '') {
   const pages = visiblePages(controls);
   if (!pages.length) return rows;
   const root = String(base || '').replace(/\/+$/, '');
@@ -140,7 +149,7 @@ export function appendCustomPages(rows, controls, base) {
     ...pages.map((page) => ({
       id: page.id,
       label: navLabel(controls, page.id, page.label),
-      to: `${root}/${page.slug}`,
+      to: `${root}/${page.slug}${qs}`,
       page: true,
       custom: true,
     })),
@@ -313,7 +322,7 @@ export function themeNavItems(themeContent, slug, qs = '', design = null, basePa
     label: String(navLabel(controls, row.id, row.label)).toUpperCase(),
     to: `${base}${row.id === 'home' ? '' : `#${row.id}`}`,
   }));
-  return withCustomLinks(mapped, controls, base);
+  return withCustomLinks(mapped, controls, base, qs);
 }
 
 // Every non-education category ships its own navigation.
@@ -343,6 +352,7 @@ export function siteAnchorNav(slug, qs = '', prefix = 'school', controls = null,
   return withCustomLinks(
     rows.map((r) => ({ ...r, label: navLabel(controls, r.id, r.label) })),
     controls,
-    root
+    root,
+    qs
   );
 }

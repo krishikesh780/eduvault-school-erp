@@ -20,7 +20,7 @@ import GalleryShowcase from '../components/GalleryShowcase';
 import { resolveMediaUrl } from '../api/client';
 import { onMediaError } from '../lib/mediaFallback';
 import { buildThemePalette } from '../lib/brandTheme';
-import { brandColorOverride } from '../lib/siteFonts';
+import { brandColorOverride, resolveFontChoice } from '../lib/siteFonts';
 import { getThemeImages } from '../lib/themeImages';
 import { mapEmbedUrl } from '../lib/mapEmbed';
 import { getThemeControls } from '../lib/themeControls';
@@ -39,11 +39,12 @@ import OrchidsThemeView from '../components/themes/OrchidsThemeView';
 import DisEdgeThemeView from '../components/themes/DisEdgeThemeView';
 import GoenkaThemeView from '../components/themes/GoenkaThemeView';
 import GenericThemeView from '../components/themes/GenericThemeView';
+import AnnouncementBar from '../components/themes/AnnouncementBar';
 import WebsiteFontScope from '../components/WebsiteFontScope';
 import SocialLinks from '../components/themes/SocialLinks';
 import NoticeBoard from '../components/themes/NoticeBoard';
 import ReviewsSection from '../components/themes/ReviewsSection';
-import { INLINE_MSG } from '../lib/inlineEditor';
+import { INLINE_MSG, keepEditParam } from '../lib/inlineEditor';
 import { onEditorEvent } from '../lib/editorBus';
 import { editorPages as buildEditorPages } from '../lib/siteEditorPages';
 import { PageSkeleton } from '../components/ui/Loading';
@@ -469,6 +470,14 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
     ? themeNavItems(w.theme_content, slug, qs, w.theme_design, '', w, getThemeControls(w), canonicalPrefix) ||
       siteNav(getThemeControls(w), slug, qs, canonicalPrefix)
     : [];
+  // Inside the visual editor every internal link must keep `?edit=1`. Without
+  // this a client-added page (Resources) opens read-only and its elements stop
+  // being editable — the homepage section anchors worked, pages did not.
+  if (editMode) {
+    navLinks.forEach((link, i) => {
+      navLinks[i] = { ...link, to: keepEditParam(link.to) };
+    });
+  }
   // Pharmacy stores publish a QR price list; surface it in the live site navbar
   // (never on subdomain hosting, where only website routes exist).
   const isPharmacySite = String(site?.category || w?.category || '').toLowerCase() === 'pharmacy';
@@ -806,26 +815,24 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
 
   return (
     <WebsiteFontScope website={w}>
-    <div className="min-h-screen flex flex-col bg-white text-neutral-800 relative">
+    <div
+      className="min-h-screen flex flex-col bg-white text-neutral-800 relative"
+      data-site-root="1"
+      data-site-brand-color={brandColorOverride(controls)}
+      data-site-section-style={JSON.stringify(controls?.section_style || {})}
+      data-site-sections={JSON.stringify(controls?.sections || {})}
+      data-site-font={JSON.stringify({
+        family: resolveFontChoice(w).family || '',
+        scope: resolveFontChoice(w).scope || 'all',
+        weight: resolveFontChoice(w).weight || 'regular',
+      })}
+    >
       <InlineEditLayer enabled={editMode} />
       {/* 1. Utility strip — phone + email + admission session (same on every theme) */}
       <SiteTopBar w={w} slug={slug} siteBase={siteBase} qs={qs} pal={pal} />
 
-      {/* 1b. Announcement ticker */}
-      <div className="overflow-hidden text-white text-[11px] sm:text-xs font-semibold py-2" style={{ backgroundColor: pal.s600 }}>
-        <div className="animate-school-marquee">
-          {[0, 1].map((dup) => (
-            <div key={dup} className="inline-flex items-center shrink-0">
-              {tickerText.map((item, i) => (
-                <span key={`${dup}-${i}`} className="inline-flex items-center">
-                  <span className="px-5 tracking-wide">{item}</span>
-                  <span className="opacity-45">|</span>
-                </span>
-              ))}
-            </div>
-          ))}
-        </div>
-      </div>
+      {/* 1b. Announcement bar — editable, colourable, removable (all categories) */}
+      <AnnouncementBar w={w} items={tickerText} accent={pal.s600} marquee />
 
       {/* 2. Clean White Institutional Header */}
       <header className="sticky top-0 z-50 bg-white/95 backdrop-blur border-b border-neutral-200/80 shadow-sm">

@@ -4,6 +4,7 @@ import { resolveMediaUrl } from '../../api/client';
 import { fieldLabel, isInlineEditContext, postToParent } from '../../lib/inlineEditor';
 import { isPathHidden, sectionTitle, txt } from '../../lib/themeControls';
 import { sanitizeRichHtml } from '../../lib/richText';
+import { ensureText, readableOn } from '../../lib/colorSafe';
 import {
   canAddRow,
   canRemoveRow,
@@ -14,6 +15,7 @@ import {
   removeRow,
   resolveCollection,
   addRow,
+  shiftHiddenPaths,
 } from '../../lib/siteCollections';
 
 // Friendly names for repeatable lists (the Fields panel groups them by these).
@@ -72,6 +74,17 @@ function styleFor(raw) {
   const size = Number(raw.size);
   if (size >= 10 && size <= 72) out.fontSize = `${size}px`;
   if (typeof raw.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.color)) out.color = raw.color;
+  // Paint-bucket fill: any element can carry its own background colour. A fill
+  // should read like PowerPoint's, so it gets a box of its own rather than a
+  // thin line-highlight behind the glyphs. The text colour is resolved against
+  // that fill, so a white bucket can never leave invisible white copy.
+  if (typeof raw.bg === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.bg)) {
+    out.backgroundColor = raw.bg;
+    out.display = 'inline-block';
+    out.borderRadius = '4px';
+    out.padding = '0 .28em';
+    out.color = ensureText(out.color || readableOn(raw.bg), raw.bg);
+  }
   if (['left', 'center', 'right'].includes(raw.align)) {
     out.display = 'inline-block';
     out.textAlign = raw.align;
@@ -282,31 +295,76 @@ export default function useSiteInlineEdit(site = null) {
           'data-edit-collection-path': String(path || ''),
           'data-edit-collection-items': JSON.stringify(rows),
           'data-edit-collection-kind': meta.kind === 'strings' ? 'strings' : 'rows',
+          // Legacy whole-row hidden paths, so the panel can renumber them.
+          'data-edit-collection-hidden': JSON.stringify(
+            Array.isArray(site?.theme_controls?.hidden_items) ? site.theme_controls.hidden_items : []
+          ),
         }
       : {};
-    const commit = (nextRows, removal = null) =>
-      postToParent({ action: 'update', key: path, value: nextRows, removal });
+    const commit = (nextRows, removal = null, op = null) => {
+      // A structural change renumbers every later row, so the hidden paths move
+      // with it in the SAME message. Without this, removing a blank card hid a
+      // card full of content on the next render.
+      const current = site?.theme_controls?.hidden_items;
+      const hidden =
+        op && Array.isArray(current) && current.length
+          ? [String(group || ''), String(path || '').split('.')[0]]
+              .filter(Boolean)
+              .reduce((acc, base) => shiftHiddenPaths(acc, base, op), current)
+          : null;
+      postToParent({
+        action: 'update',
+        key: path,
+        value: nextRows,
+        removal,
+        ...(hidden ? { hidden } : {}),
+      });
+    };
 
     const add = () => {
       if (!canAddRow(group, rows)) return;
-      commit(addRow(group, rows));
+      commit(addRow(group, rows), null, { type: 'insert', index: rows.length });
     };
     // A deletion carries its own undo row, so Restore can put the card back
     // after a refresh (live sites) — the array itself is already spliced.
     const remove = (index) => {
       if (!canRemoveRow(group, rows)) return;
       const row = rows[Number(index)];
-      commit(removeRow(rows, index), {
-        kind: 'row',
-        label: collectionLabel(group, row, index),
-        section: meta.label,
-        path: String(path || ''),
-        index: Number(index) || 0,
-        payload: row ?? null,
-      });
+      commit(
+        removeRow(rows, index),
+        {
+          kind: 'row',
+          label: collectionLabel(group, row, index),
+          section: meta.label,
+          path: String(path || ''),
+          index: Number(index) || 0,
+          payload: row ?? null,
+        },
+        { type: 'remove', index: Number(index) || 0 }
+      );
     };
-    const duplicate = (index) => commit(duplicateRow(group, rows, index));
-    const move = (index, delta) => commit(moveRow(rows, index, Number(index) + Number(delta)));
+    const duplicate = (index) =>
+      commit(duplicateRow(group, rows, index), null, { type: 'duplicate', index: Number(index) || 0 });
+    const move = (index, delta) =>
+      commit(moveRow(rows, index, Number(index) + Number(delta)), null, {
+        type: 'move',
+        from: Number(index) || 0,
+        to: Number(index) + Number(delta),
+      });
+
+    /**
+     * Rows the client removed with the old element Remove button are stored as
+     * hidden index paths (`programs.3`). They are not content — a renderer must
+     * skip them in BOTH modes, otherwise a visitor sees an empty card shell.
+     */
+    const isRowHidden = (index) => {
+      const controls = site?.theme_controls;
+      if (!controls) return false;
+      return [String(group || ''), String(path || '').split('.')[0]]
+        .filter(Boolean)
+        .some((base) => isPathHidden(controls, `${base}.${index}`));
+    };
+    const visibleRows = rows.filter((_row, i) => !isRowHidden(i));
 
     // Per-row controls shown on hover (only while editing).
     const tools = (index) => {
@@ -369,7 +427,7 @@ export default function useSiteInlineEdit(site = null) {
         >
           <Plus className="h-4 w-4" />
           <span className="text-[11px] font-bold">Add {meta.one.toLowerCase()}</span>
-          <span className="text-[9px] opacity-70">{rows.length}/{meta.max}</span>
+          <span className="text-[9px] opacity-70">{visibleRows.length}/{meta.max}</span>
         </button>
       );
     };
@@ -379,6 +437,8 @@ export default function useSiteInlineEdit(site = null) {
       path,
       meta,
       rows,
+      visibleRows,
+      isRowHidden,
       attrs,
       add,
       remove,

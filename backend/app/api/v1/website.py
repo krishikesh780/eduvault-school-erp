@@ -921,6 +921,7 @@ def _clean_theme_images(incoming: Optional[Dict[str, str]]) -> Dict[str, str]:
 
 THEME_CONTROL_SECTIONS = [
     "header_bar",
+    "notice_bar",
     "hero",
     "intro_block",
     "principal_message",
@@ -988,7 +989,7 @@ THEME_BLOCK_KINDS = {
     # content
     "list", "cards", "carousel", "icons", "slider", "gallery", "video",
     "table", "quote", "accordion", "tabs", "steps", "pricing", "stats",
-    "testimonials", "team", "logos", "progress",
+    "testimonials", "team", "logos", "progress", "links",
     # marketing
     "cta", "banner", "form", "newsletter", "social", "download", "countdown",
     # utility
@@ -1003,8 +1004,14 @@ THEME_BLOCK_ICON_KINDS = {"cards", "carousel", "icons", "social", "team"}
 # entries are preserved so clearing one row never misaligns the others.
 THEME_BLOCK_PAIRED_KINDS = {
     "accordion", "tabs", "steps", "pricing", "testimonials", "team",
-    "progress", "social", "logos",
+    "progress", "social", "logos", "links",
 }
+# Link lists can render as a table, a plain list or buttons; `auto` lets the
+# theme pick. Stored on the block so a client's choice survives a save.
+THEME_LINK_LAYOUTS = {"auto", "table", "list", "buttons"}
+# Kinds that put a human sentence (not a number) in the row-aligned
+# `item_values` array, so their copy keeps its full length.
+THEME_BLOCK_DESCRIPTIVE_VALUE_KINDS = {"links"}
 # Icons are stored as NAMES from a curated catalogue (`megaphone`, `bar-chart`…),
 # never as SVG/HTML, so the client can change them without any upload.
 THEME_ICON_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,29}$")
@@ -1081,9 +1088,12 @@ def _clean_blocks(raw: Any) -> List[Dict[str, Any]]:
         for text in (row.get("item_texts") or [])[:16]:
             item_texts.append(str(text or "").strip()[:600])
         # Row-aligned numbers as text: price, progress percent, star rating.
+        # A link list also uses this array for its one-line description, so the
+        # cap follows the kind — a sentence must not be cut at 24 characters.
+        value_limit = 200 if kind in THEME_BLOCK_DESCRIPTIVE_VALUE_KINDS else 24
         item_values = []
         for value in (row.get("item_values") or [])[:16]:
-            item_values.append(str(value or "").strip()[:24])
+            item_values.append(str(value or "").strip()[:value_limit])
         # One optional icon per row (cards/carousel/icons): kept index-aligned.
         item_icons = []
         for icon in (row.get("item_icons") or [])[:16]:
@@ -1151,6 +1161,18 @@ def _clean_blocks(raw: Any) -> List[Dict[str, Any]]:
                     if kind == "table"
                     else {}
                 ),
+                **(
+                    {
+                        # Link list: `auto` (theme decides) / table / list / buttons.
+                        "layout": (
+                            _txt("layout", 12).lower()
+                            if _txt("layout", 12).lower() in THEME_LINK_LAYOUTS
+                            else "auto"
+                        ),
+                    }
+                    if kind == "links"
+                    else {}
+                ),
             }
         )
     return out
@@ -1161,6 +1183,7 @@ REMOVAL_KINDS = {
     "image",
     "icon",
     "row",
+    "section",
     "photo",
     "tile",
     "list_item",
@@ -1508,14 +1531,25 @@ def _clean_theme_controls(incoming: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     # Per-section look (`section_style.<section>`), token-based only.
     section_style = incoming.get("section_style")
     if isinstance(section_style, dict):
-        for key, val in list(section_style.items())[:20]:
+        for key, val in list(section_style.items())[:60]:
             clean_key = str(key or "").strip().lower()
             if not THEME_LIST_KEY_RE.match(clean_key) or not isinstance(val, dict):
                 continue
+            # Partial rows are meaningful now: a client can set ONLY a custom
+            # background or text colour and keep the theme's own tone/font.
+            row: Dict[str, Any] = {}
             tone = str(val.get("tone", "") or "").strip().lower()
             font = str(val.get("font", "") or "").strip().lower()
-            if tone in THEME_SECTION_TONES and font in THEME_BLOCK_FONTS:
-                out["section_style"][clean_key] = {"tone": tone, "font": font}
+            if tone in THEME_SECTION_TONES and tone != "inherit":
+                row["tone"] = tone
+            if font in THEME_BLOCK_FONTS and font != "inherit":
+                row["font"] = font
+            for flag in ("bg", "ink"):
+                hexval = str(val.get(flag, "") or "").strip().lower()
+                if re.match(r"^#[0-9a-f]{6}$", hexval):
+                    row[flag] = hexval
+            if row:
+                out["section_style"][clean_key] = row
 
     # Per-field rich text (`field_styles.<edit key>`): bold / italic / size /
     # colour / alignment. Token-whitelisted so nothing arbitrary is stored.
@@ -2148,6 +2182,9 @@ def _expected_dns_rows(
     ]
     if not apex_ips:
         apex_ips = _platform_a_records()
+    if not apex_ips:
+        # Last line of defence: a provider outage must never drop the A row.
+        apex_ips = _published_a_records()
 
     platform_txt = ""
     if _provider_key() == "firebase":
@@ -11179,11 +11216,26 @@ def _mail_profile(domain: str, allow_network: bool = True) -> dict:
     return info
 
 
+def _published_a_records() -> list[str]:
+    """Apex IPs shipped in config — the floor when the provider knows nothing.
+
+    `FIREBASE_HOSTING_A_RECORDS` is the documented Google address set, so it is
+    always usable even on a runtime that cannot resolve DNS.
+    """
+    cfg = get_settings()
+    ips = [
+        ip.strip()
+        for ip in (getattr(cfg, "FIREBASE_HOSTING_A_RECORDS", "") or "").split(",")
+        if ip.strip()
+    ]
+    return ips[:4] or ["199.36.158.100"]
+
+
 def _platform_a_records() -> list[str]:
     """IPv4s an apex `A` record should point at (never empty).
 
     Order of truth: explicit `SAAS_PLATFORM_IPS` → Google's domain-mapping IPs
-    (valid for every mapped custom domain) → the published Firebase apex IP
+ 11219|    (valid for every mapped custom domain) → the published Firebase apex IP
     (`FIREBASE_HOSTING_A_RECORDS`) → live DNS resolution as a last resort.
 
     A DNS failure on the runtime must never shrink the panel's record set, so the
@@ -11202,14 +11254,10 @@ def _platform_a_records() -> list[str]:
                 return ips[:4]
     except Exception:  # noqa: BLE001
         pass
-    published = [
-        ip.strip()
-        for ip in (getattr(cfg, "FIREBASE_HOSTING_A_RECORDS", "") or "").split(",")
-        if ip.strip()
-    ]
+    published = _published_a_records()
     if published:
-        return published[:4]
-    return (_resolve_host(_platform_cname()) or _resolve_host(_root_domain()))[:4] or ["199.36.158.100"]
+        return published
+    return (_resolve_host(_platform_cname()) or _resolve_host(_root_domain()))[:4] or published
 
 
 def _site_dns_token(site: SchoolWebsite, commit: bool = False, db: Optional[Session] = None) -> str:
@@ -11495,6 +11543,132 @@ _SITE_TEXT_FIELDS = {
 }
 
 
+# A whole-row hidden path (`programs.3`, `faqs.1`) is INDEX based, so it goes
+# stale the moment a client adds or removes a row: the path then blanks a card
+# nobody removed, while the row that was actually removed keeps rendering as an
+# empty shell (an icon and a border, no text). Hiding a whole row is never a
+# legitimate state — removing a row deletes it — so every save repairs them.
+HIDDEN_ROW_GROUPS: Dict[str, tuple] = {
+    # group: (tenant column that owns the rows, primary text field)
+    "programs": ("programs_json", "title"),
+    "programmes": ("programs_json", "title"),
+    "faqs": ("faqs_json", "question"),
+    "team": ("team_json", "name"),
+    "stats": ("", "value"),
+    "reviews": ("", "name"),
+    "highlights": ("", ""),
+}
+HIDDEN_ROW_RE = re.compile(r"^([a-z_]{2,24})\.(\d{1,3})$")
+# `blankRow()` seeds a visible placeholder so a new card cannot vanish on save.
+# A placeholder with every other field empty is still a blank row — without this
+# a repair would keep a card whose whole content is the words "New card".
+HERO_PLACEHOLDERS = {
+    "new card",
+    "new item",
+    "new question",
+    "new plan",
+    "new skill",
+    "new step",
+    "new tab",
+    "new person",
+    "new review",
+    "new logo",
+    "new",
+    "name",
+    "logo",
+}
+
+
+def _hidden_row_blank(row: Any, primary: str) -> bool:
+    """True when a removed row carried no content of its own."""
+    if isinstance(row, str):
+        text = row.strip().lower()
+        return not text or text in HERO_PLACEHOLDERS
+    if not isinstance(row, dict):
+        return True
+    head = str(row.get(primary or "", "") or "").strip()
+    others = [
+        str(value or "").strip()
+        for key, value in row.items()
+        if key != primary and isinstance(value, str)
+    ]
+    if not head:
+        return not any(others)
+    if head.lower() in HERO_PLACEHOLDERS:
+        return not any(others)
+    return False
+
+
+def _repair_hidden_rows(site: SchoolWebsite) -> None:
+    """Un-hide every row that still has copy; drop the blank rows that were
+    removed. Runs on save, so an index path written by the old Remove button can
+    never blank a card the client never touched."""
+    controls = _json_safe(site.theme_controls_json)
+    hidden = controls.get("hidden_items")
+    if not isinstance(hidden, list) or not hidden:
+        return
+    stale: Dict[str, set] = {}
+    kept: List[Any] = []
+    for raw in hidden:
+        match = HIDDEN_ROW_RE.match(str(raw or "").strip())
+        group = match.group(1) if match else ""
+        if group in HIDDEN_ROW_GROUPS:
+            stale.setdefault(group, set()).add(int(match.group(2)))
+            continue
+        kept.append(raw)
+    if not stale:
+        return
+
+    collections = controls.get("collections")
+    if not isinstance(collections, dict):
+        collections = {}
+
+    for group, indexes in stale.items():
+        column, primary = HIDDEN_ROW_GROUPS[group]
+        saved = collections.get(group)
+        if isinstance(saved, list):
+            # An override array wins over the tenant column, so the row lives here.
+            rows = saved
+            trimmed = [
+                row for i, row in enumerate(rows)
+                if not (i in indexes and _hidden_row_blank(row, primary))
+            ]
+            if len(trimmed) != len(rows):
+                collections[group] = trimmed
+            continue
+        if not column:
+            continue
+        try:
+            rows = json.loads(getattr(site, column, "") or "[]")
+        except (TypeError, ValueError):
+            rows = []
+        if not isinstance(rows, list):
+            continue
+        trimmed = [
+            row for i, row in enumerate(rows)
+            if not (i in indexes and _hidden_row_blank(row, primary))
+        ]
+        if len(trimmed) != len(rows):
+            setattr(site, column, json.dumps(trimmed, ensure_ascii=False))
+
+    controls["hidden_items"] = kept
+    controls["collections"] = collections
+    # A stale element entry would re-hide a DIFFERENT card on Restore, so the
+    # ledger drops the ones that pointed at a whole row.
+    removed = controls.get("removed_items")
+    if isinstance(removed, list):
+        controls["removed_items"] = [
+            entry
+            for entry in removed
+            if not (
+                isinstance(entry, dict)
+                and str(entry.get("kind") or "") == "element"
+                and str(entry.get("path") or "").split(".")[0] in stale
+            )
+        ]
+    site.theme_controls_json = json.dumps(controls, ensure_ascii=False)
+
+
 def _apply_site_content(site: SchoolWebsite, body: "AdminSiteContentIn") -> None:
     """Shared writer for every editable page field (Super Admin + client self-service)."""
     for field, max_len in _SITE_TEXT_FIELDS.items():
@@ -11600,6 +11774,8 @@ def _apply_site_content(site: SchoolWebsite, body: "AdminSiteContentIn") -> None
         site.theme_images_json = json.dumps(_clean_theme_images(body.theme_images), ensure_ascii=False)
     if body.theme_controls is not None:
         site.theme_controls_json = json.dumps(_clean_theme_controls(body.theme_controls), ensure_ascii=False)
+    # Last, so it sees the arrays/controls this save just wrote.
+    _repair_hidden_rows(site)
 
 
 @router.get("/website/admin/clients/{school_id}/site-content")
@@ -12422,7 +12598,9 @@ def _verify_site_dns_records(site: SchoolWebsite, db: Session) -> dict:
         },
     ]
 
-    routing_ok = apex_ok or cname_ok
+    # Both rows the panel showed must be live. Apex-only used to count as routed,
+    # which reported "Connected" while `https://www.<domain>` was still broken.
+    routing_ok = apex_ok and cname_ok
     ok = routing_ok and ownership_ok
     any_found = any(c["found"] for c in checks)
 

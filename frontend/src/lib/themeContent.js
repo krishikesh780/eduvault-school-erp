@@ -51,6 +51,11 @@ export function patchThemeContent(content, key, value) {
   if (raw === 'theme_controls.section_style' || raw.startsWith('theme_controls.section_style.')) {
     return setPath(base, raw.slice(14), value);
   }
+  // Section visibility toggles (announcement bar, hero, footer…) live at the
+  // content root on a theme template, exactly like on a live site.
+  if (raw === 'theme_controls.sections' || raw.startsWith('theme_controls.sections.')) {
+    return setPath(base, raw.slice(14), value);
+  }
   if (raw === 'theme_controls.brand_color') return setPath(base, 'brand_color', value);
   if (raw === 'theme_controls.field_styles' || raw.startsWith('theme_controls.field_styles.')) {
     return setPath(base, raw.slice(14), value);
@@ -61,6 +66,9 @@ export function patchThemeContent(content, key, value) {
   // Gallery tiles the client deleted (by index) — theme grid, stock photos included.
   if (raw === 'theme_controls.hidden_tiles') return setPath(base, 'hidden_tiles', value);
   if (raw === 'theme_controls.hidden_gallery') return setPath(base, 'hidden_gallery', value);
+  // Elements / whole rows the client hid. Kept at the content root, the same
+  // shape a live site stores on its `theme_controls`.
+  if (raw === 'theme_controls.hidden_items') return setPath(base, 'hidden_items', value);
   if (raw.startsWith('theme_content.')) return setPath(base, raw.slice(14), value);
   if (raw.startsWith('theme_design.')) return base;
   const m = raw.match(/^(programs|courses|specialities|faqs|stats|highlights|reviews)\.(\d+)(?:\.([A-Za-z0-9_]+))?$/);
@@ -88,7 +96,7 @@ export function pruneThemeContent(content) {
   // NOTE: `collections` (live-site repeatable groups) is deliberately absent —
   // an empty array is meaningful there ("the client removed every card"), so it
   // must survive pruning instead of falling back to the theme defaults.
-  ['lists', 'nav', 'custom_nav', 'pages', 'blocks', 'icons', 'section_style', 'field_styles', 'photos', 'videos', 'hidden_tiles', 'hidden_gallery'].forEach((group) => {
+  ['lists', 'nav', 'custom_nav', 'pages', 'blocks', 'icons', 'section_style', 'field_styles', 'photos', 'videos', 'hidden_tiles', 'hidden_gallery', 'hidden_items', 'sections'].forEach((group) => {
     const rows = out[group];
     if (rows == null) return;
     if (Array.isArray(rows) && !rows.length) delete out[group];
@@ -128,6 +136,10 @@ export function themeControlsFromContent(content) {
       collections: pick(c.collections),
       hidden_tiles: Array.isArray(c.hidden_tiles) ? c.hidden_tiles : [],
       hidden_gallery: Array.isArray(c.hidden_gallery) ? c.hidden_gallery : [],
+      // Whole-row / whole-element hidden paths (index based, see siteCollections).
+      hidden_items: Array.isArray(c.hidden_items) ? c.hidden_items.map(String) : [],
+      // Section show/hide toggles — the announcement bar lives here.
+      sections: pick(c.sections),
       nav: Array.isArray(c.nav) ? c.nav : [],
       font: c.font && typeof c.font === 'object' ? c.font : { family: '', scope: 'all', weight: 'regular' },
       brand_color: typeof c.brand_color === 'string' ? c.brand_color : '',

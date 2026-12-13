@@ -141,8 +141,19 @@ export function restoreEntry(site, entry) {
   const kind = String(entry.kind);
   // A stale or unknown entry must never mutate the site — least of all wipe an
   // unrelated list because its path no longer parses.
-  if (!['element', 'image', 'icon', 'row', ...VALUE_KINDS].includes(kind)) return site;
+  if (!['element', 'image', 'icon', 'row', 'section', ...VALUE_KINDS].includes(kind)) return site;
   const next = withoutLedgerEntry(site, entry);
+
+  // A whole section was switched off (`theme_controls.sections[key] = false`).
+  // Bringing it back is a pure toggle — no copy was ever deleted.
+  if (kind === 'section') {
+    const key = String(entry.path || '').trim().toLowerCase();
+    if (!key) return next;
+    const controls = { ...(next.theme_controls || {}), sections: { ...((next.theme_controls || {}).sections || {}) } };
+    controls.sections[key] = true;
+    next.theme_controls = controls;
+    return next;
+  }
 
   // A hidden element only needs its path dropped from `hidden_items` — the copy
   // was never destroyed, the renderer just skips it.
@@ -280,6 +291,7 @@ export function describeRemoval(entry) {
     image: 'Photo',
     icon: 'Icon',
     row: 'Section row',
+    section: 'Section',
     photo: 'Gallery photo',
     tile: 'Gallery tile',
     list_item: 'List item',
