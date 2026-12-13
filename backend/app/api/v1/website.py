@@ -13396,8 +13396,15 @@ def _shell_description(*candidates: str) -> str:
 
 
 def _shell_image(site: SchoolWebsite) -> str:
-    """The client's own picture for the share card: hero, photo, gallery, logo."""
-    hero = _parse_theme_images(getattr(site, "theme_images_json", "")).get("hero_campus", "")
+    """The client's own picture for the share card: hero, photo, gallery, logo.
+
+    Every uploaded slot counts, not just the hero: a client whose only artwork is
+    a leader photo or a custom banner still deserves their own card instead of the
+    platform's.
+    """
+    slots = _parse_theme_images(getattr(site, "theme_images_json", ""))
+    hero = slots.get("hero_campus", "")
+    other_slots = [value for key, value in slots.items() if key != "hero_campus"]
     photos = _first_media_url(_list_from_json(getattr(site, "photos_json", "")))
     gallery = ""
     raw_gallery = getattr(site, "gallery_json", "")
@@ -13405,7 +13412,7 @@ def _shell_image(site: SchoolWebsite) -> str:
         gallery = _first_media_url(
             row.get("photo_url") for row in _parse_gallery(raw_gallery) if isinstance(row, dict)
         )
-    return _first_media_url([hero, photos, gallery, getattr(site, "logo_url", "")])
+    return _first_media_url([hero, *other_slots, photos, gallery, getattr(site, "logo_url", "")])
 
 
 def public_shell_meta(request: Request, db: Session) -> Optional[Dict[str, Any]]:

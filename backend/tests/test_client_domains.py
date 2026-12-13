@@ -1503,6 +1503,26 @@ def test_shell_meta_is_the_clients_own_brand_and_share_card():
     assert meta["icon"] == f"https://{domain}/uploads/brand/kumar.png"
 
 
+def test_shell_image_uses_any_uploaded_slot_not_only_the_hero():
+    """A client whose only artwork is a leader photo still gets their own card."""
+    from types import SimpleNamespace
+
+    from app.api.v1.website import _shell_image
+
+    site = SimpleNamespace(
+        theme_images_json=json.dumps({"leader_photo": "/uploads/site/leader.webp"}),
+        photos_json="[]",
+        gallery_json="[]",
+        logo_url="",
+    )
+    assert _shell_image(site) == "/uploads/site/leader.webp"
+    # The hero still wins when both exist.
+    site.theme_images_json = json.dumps(
+        {"hero_campus": "/uploads/site/hero.webp", "leader_photo": "/uploads/site/leader.webp"}
+    )
+    assert _shell_image(site) == "/uploads/site/hero.webp"
+
+
 def test_shell_meta_falls_back_to_uploads_photo_then_platform_card():
     from app.api.v1.website import public_shell_meta
     from app.db.database import SessionLocal
