@@ -53,6 +53,8 @@ env:
   IMAGE: ${{ vars.AR_HOST }}/${{ vars.GCP_PROJECT }}/${{ vars.AR_REPO }}/${{ vars.SERVICE_NAME }}
   MIGRATE_JOB: eduvault-migrate
   STAGING_MIGRATE_JOB: eduvault-migrate-staging
+  CATALOG_SYNC_JOB: eduvault-catalog-sync
+  STAGING_CATALOG_SYNC_JOB: eduvault-catalog-sync-staging
   BACKUP_JOB: eduvault-backup
   PROD_URL: ${{ vars.PROD_URL || 'https://smartweb.selectionaim.com' }}
   STAGING_URL: ${{ vars.STAGING_URL || '' }}
@@ -213,6 +215,23 @@ jobs:
           gcloud run jobs execute "$STAGING_MIGRATE_JOB" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" --wait --quiet
 
+      - name: Apply the pricing catalogue (staging)
+        # `backend/app/db/seed/plans.json` is the source of truth for the shipped
+        # tiers. The sync is additive by code: it updates those rows, never
+        # deletes, never touches a plan the desk created in the UI, and prints a
+        # field-by-field diff to the job log.
+        run: |
+          set -euo pipefail
+          gcloud run jobs deploy "$STAGING_CATALOG_SYNC_JOB" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --image="${{ needs.build-push.outputs.image }}" \
+            --command=python --args=scripts/sync_plan_catalogue.py \
+            --set-secrets=DATABASE_URL=STAGING_DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest \
+            --set-env-vars=ENVIRONMENT=staging,RUN_DB_SEED=0 \
+            --max-retries=1 --task-timeout=900 --quiet
+          gcloud run jobs execute "$STAGING_CATALOG_SYNC_JOB" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --wait --quiet
+
   staging-deploy:
     name: staging deploy
     needs: [build-push, staging-migrate]
@@ -319,6 +338,22 @@ jobs:
         run: |
           set -euo pipefail
           gcloud run jobs execute "$MIGRATE_JOB" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" --wait --quiet
+
+      - name: Apply the pricing catalogue (production)
+        # Runs before the new revision takes traffic, so the public pricing page
+        # can never serve a plan row the code no longer describes. Same script as
+        # staging; it only writes when a field actually differs.
+        run: |
+          set -euo pipefail
+          gcloud run jobs deploy "$CATALOG_SYNC_JOB" \
+            --project="$GCP_PROJECT" --region="$GCP_REGION" \
+            --image="${{ needs.build-push.outputs.image }}" \
+            --command=python --args=scripts/sync_plan_catalogue.py \
+            --set-secrets=DATABASE_URL=DATABASE_URL:latest,SECRET_KEY=SECRET_KEY:latest \
+            --set-env-vars=ENVIRONMENT=production,RUN_DB_SEED=0 \
+            --max-retries=1 --task-timeout=900 --quiet
+          gcloud run jobs execute "$CATALOG_SYNC_JOB" \
             --project="$GCP_PROJECT" --region="$GCP_REGION" --wait --quiet
 
       - name: Create/update backup job

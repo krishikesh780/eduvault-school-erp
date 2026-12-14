@@ -235,6 +235,19 @@ def test_withheld_bullet_explains_which_entitlement_is_missing(client):
     assert "Custom domain included" not in body["included_lines"]
 
 
+def test_custom_tier_card_sells_the_platform_edition(client):
+    """Custom is the public top tier: unlimited labels, nothing crossed out."""
+    from app.core import plans as P
+
+    custom = next(p for p in P.DEFAULT_PLANS if p["code"] == "custom")
+    card = P.plan_card(custom["limits"], custom["features"], custom["not_included"])
+    assert card["excluded"] == []
+    assert "Unlimited team seats" in card["included"]
+    assert "Unlimited custom domains" in card["included"]
+    assert not card["dropped"], card["dropped"]
+    assert not card["warnings"], card["warnings"]
+
+
 def test_preview_is_read_only_and_permission_gated(client):
     admin = _admin(client)
 

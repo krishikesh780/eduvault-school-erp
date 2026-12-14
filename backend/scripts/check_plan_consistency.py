@@ -106,6 +106,62 @@ def bullet_key(text: Any) -> str:
     return " ".join(low.split())
 
 
+def effective_cap(limits: Dict[str, Any], key: str, zero_none: Set[str]):
+    """A quota as a comparable number, `None` meaning "no limit worth naming".
+
+    `custom_domains` is the one quota where 0 means *none*, not unlimited. The
+    theme-edit quota is metered per distinct theme, so a cap at or above the
+    unlocked theme count binds nothing — that is how the free tier sells
+    "unlimited edits on your one theme" while Starter sells "5 themes, 5 edits".
+    """
+    cap = int(limits.get(key) or 0)
+    if key == "theme_edits_per_month":
+        themes = int(limits.get("themes_available") or 0)
+        if cap == 0 or themes == 0 or cap >= themes:
+            return None
+        return cap
+    if cap == 0 and key not in zero_none:
+        return None
+    return cap
+
+
+def ladder_errors(plans, quota_keys, feature_keys, zero_none) -> List[str]:
+    """A dearer public tier must never take a capability away from a cheaper one.
+
+    Sorted by (custom price last, price, sort order). Flags must be monotone and
+    no quota may shrink — the direction the per-bullet checks cannot see, and the
+    one that produced "the paid tier lost the editor the free tier has".
+    """
+    public = [p for p in plans if p.get("is_public", True)]
+    ladder = sorted(
+        public,
+        key=lambda p: (
+            bool(p.get("custom_price", False)),
+            int(p.get("price") or 0),
+            int(p.get("sort_order") or 0),
+        ),
+    )
+    errors: List[str] = []
+    for lower, higher in zip(ladder, ladder[1:]):
+        low = lower.get("limits") or {}
+        high = higher.get("limits") or {}
+        lost = [key for key in feature_keys if low.get(key) and not high.get(key)]
+        if lost:
+            errors.append(
+                f"{higher['code']} switches off {lost} that {lower['code']} includes"
+            )
+        for key in quota_keys:
+            before = effective_cap(low, key, zero_none)
+            after = effective_cap(high, key, zero_none)
+            if before is None or after is None:
+                continue
+            if after < before:
+                errors.append(
+                    f"{higher['code']} {key} is {after}, below {lower['code']}'s {before}"
+                )
+    return errors
+
+
 def main() -> int:
     quota_keys, feature_keys, zero_none, entry_code = read_module_constants()
     if not (quota_keys and feature_keys and entry_code):
@@ -236,6 +292,8 @@ def main() -> int:
     ]
     if len(featured) > 1:
         errors.append(f"only one public plan may be featured, found {featured}")
+
+    errors.extend(ladder_errors(plans, quota_keys, feature_keys, zero_none))
 
     if errors:
         print("pricing catalogue is inconsistent:", file=sys.stderr)
