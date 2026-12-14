@@ -2416,6 +2416,25 @@ def my_billing(
 
 
 # ── My Orders: the plans this tenant actually received ─────────────────────
+def _reject_quote_only_plan(db: Session, plan_id: int) -> None:
+    """A `custom_price` tier has no list price, so a client cannot self-serve it.
+
+    Custom / Enterprise is quoted by the platform desk (it is publicly listed as
+    "Talk to us"). Without this guard a tenant could post the Custom plan id to
+    /billing/me/plan-change, get a 0 total and hand itself plugins, API and white
+    label. The desk path (/admin/billing/clients/{id}/plan-change) stays open.
+    """
+    plan = db.query(BillingPlan).filter(BillingPlan.id == int(plan_id)).first()
+    if plan is not None and bool(getattr(plan, "custom_price", False)):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Custom plans are quoted by our team. Send an upgrade request and we will "
+                "activate it for your account."
+            ),
+        )
+
+
 @router.get("/billing/me/plan-change/quote")
 def my_plan_change_quote(
     plan_id: int = Query(..., ge=1),
@@ -2426,6 +2445,7 @@ def my_plan_change_quote(
     """What would this switch cost today? Pure read — safe on every keystroke."""
     from app.core import plan_changes as PC
 
+    _reject_quote_only_plan(db, plan_id)
     return PC.quote(db, school.id, plan_id, billing_cycle or None)
 
 
@@ -2449,6 +2469,7 @@ def my_plan_change(
         raise HTTPException(status_code=403, detail="Only client accounts change their plan.")
     if body.plan_id is None:
         raise HTTPException(status_code=400, detail="Choose a plan first.")
+    _reject_quote_only_plan(db, body.plan_id)
     can_change = "billing.change" in set(actor.get("perms") or ())
     if not can_change:
         raise HTTPException(status_code=403, detail="You are not allowed to change this plan.")

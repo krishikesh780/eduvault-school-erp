@@ -43,7 +43,9 @@ export default function UpgradeDialog({ open, onClose, defaultPlan = 'growth' })
       .then((data) => {
         if (!alive) return;
         const rows = (Array.isArray(data?.plans) ? data.plans : []).filter(
-          (plan) => plan && plan.code !== 'free',
+          // `custom_price` tiers are quoted by the desk, so they are not a
+          // self-serve option here: the backend rejects a plan-change to them.
+          (plan) => plan && plan.code !== 'free' && !plan.custom_price,
         );
         setPlans(rows);
         if (rows.length && !rows.some((plan) => plan.code === planCode)) {

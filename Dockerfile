@@ -43,6 +43,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY backend/app ./app
 COPY backend/run.py backend/alembic.ini ./
 COPY backend/alembic ./alembic
+# Operational scripts run as Cloud Run jobs against this same image (schema
+# migrations, the pricing-catalogue sync, backups), so they ship with it.
+COPY backend/scripts ./scripts
 COPY --from=web /web/dist ./static
 
 RUN useradd -m -u 10001 appuser \

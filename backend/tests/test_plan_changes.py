@@ -262,6 +262,44 @@ def test_change_is_tenant_scoped_and_permission_gated():
         assert bad.status_code == 404, bad.text
 
 
+def test_custom_tier_is_quoted_by_the_desk_not_self_served():
+    """A `custom_price` tier must not be reachable from a client account.
+
+    Custom is publicly listed ("Talk to us") but has no list price: a self-serve
+    switch would price at 0 and hand over plugins, API and white label.
+    """
+    with TestClient(app) as client:
+        headers, body = _register(client)
+        sid = _school_id(body)
+        _seed_paid(sid, "starter", days_in=10)
+        custom = _plan("custom")
+        assert custom.custom_price is True
+
+        quote = client.get(
+            f"/api/v1/billing/me/plan-change/quote?plan_id={custom.id}", headers=headers
+        )
+        assert quote.status_code == 400, quote.text
+        assert "quoted by our team" in quote.text
+
+        change = client.post(
+            "/api/v1/billing/me/plan-change",
+            json={"plan_id": custom.id, "confirm": True, "apply_now": True},
+            headers=headers,
+        )
+        assert change.status_code == 400, change.text
+        assert _sub(sid).plan_name == "Starter"
+
+        # The desk path stays open: platform staff may grant Custom.
+        admin = _admin(client)
+        granted = client.post(
+            "/api/v1/admin/billing/clients/%d/plan-change" % sid,
+            json={"plan_id": custom.id, "confirm": True, "apply_now": True},
+            headers=admin,
+        )
+        assert granted.status_code == 200, granted.text
+        assert _sub(sid).plan_name == "Custom"
+
+
 def test_pending_change_surfaces_on_the_subscription_payload():
     with TestClient(app) as client:
         headers, body = _register(client)

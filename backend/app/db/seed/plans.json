@@ -3,7 +3,7 @@
     {
       "code": "free",
       "name": "Free Trial",
-      "description": "A working website, any one theme from your industry to design, and the dashboard. Free forever, no card.",
+      "description": "A working website on one theme from your industry, with the dashboard. Free forever, no card.",
       "price": 0,
       "billing_cycle": "monthly",
       "sort_order": 5,
@@ -14,17 +14,16 @@
         "by_category": {}
       },
       "features": [
-        "Website builder for all categories",
-        "1 AI website build",
-        "Any 1 theme from your industry",
+        "1 theme from your industry",
         "Design editor with unlimited edits",
-        "Dashboard & notice board",
-        "1 team seat"
+        "1 AI page build a month",
+        "1 team seat",
+        "Website, dashboard and public notices"
       ],
       "not_included": [
         "No online enquiry form",
         "No custom domain",
-        "No team accounts"
+        "No advanced site editor"
       ],
       "limits": {
         "theme_edits_per_month": 0,
@@ -52,7 +51,7 @@
     {
       "code": "starter",
       "name": "Starter",
-      "description": "Design your own site on five themes, take enquiries online and connect your own domain.",
+      "description": "Your own domain, leads captured online and every page editable, across five themes of your industry.",
       "price": 499,
       "billing_cycle": "monthly",
       "sort_order": 10,
@@ -61,20 +60,25 @@
       "modules": {},
       "features": [
         "Everything in Free Trial",
-        "Design editor on 5 website themes",
-        "Online enquiry form with email alert",
-        "1 custom domain",
-        "1 team seat"
+        "1 custom domain with SSL",
+        "5 industry themes, 5 design edits a month",
+        "Online enquiry form with instant email alerts",
+        "Advanced site editor for every page",
+        "3 AI page builds a month",
+        "3 team seats",
+        "Setup support from our team"
       ],
       "not_included": [
         "No email marketing / automation",
-        "No team accounts"
+        "No appointment booking",
+        "No team roles",
+        "No AI studio"
       ],
       "limits": {
         "theme_edits_per_month": 5,
         "themes_available": 5,
         "ai_generations_per_month": 3,
-        "staff_seats": 1,
+        "staff_seats": 3,
         "custom_domains": 1,
         "email_automation": false,
         "appointment_booking": false,
@@ -85,7 +89,7 @@
         "priority_support": false,
         "white_label": false,
         "theme_editor": true,
-        "site_editor": false,
+        "site_editor": true,
         "email_scheduler": false,
         "setup_support": true,
         "email_send": true,
@@ -96,7 +100,7 @@
     {
       "code": "growth",
       "name": "Growth",
-      "description": "Every theme, unlimited design edits, email marketing and a real team on one account.",
+      "description": "Every theme with unlimited design edits, email marketing, booking and a real team on one account.",
       "price": 999,
       "billing_cycle": "monthly",
       "sort_order": 20,
@@ -106,15 +110,17 @@
       "features": [
         "Everything in Starter",
         "All themes, unlimited design edits",
-        "Advanced site editor & AI studio",
-        "Email marketing & email scheduler",
+        "AI studio + 25 AI page builds a month",
+        "Email marketing, automation and scheduler",
+        "Appointment booking calendar",
         "Team roles with 10 seats",
         "2 custom domains",
-        "Theme performance report"
+        "Theme performance reports + priority support"
       ],
       "not_included": [
         "No backend plugins",
-        "No API access / white label"
+        "No API access",
+        "No white label"
       ],
       "limits": {
         "theme_edits_per_month": 0,
@@ -152,11 +158,13 @@
       "modules": {},
       "features": [
         "Everything in Growth",
-        "Every theme, unlimited design edits",
-        "Custom modules for your workflow",
-        "Backend plugins & API access",
-        "White label & dedicated onboarding",
-        "Unlimited team seats & domains"
+        "Custom modules built for your workflow",
+        "Unlimited AI page builds",
+        "Backend plugins and API access",
+        "White label: your brand, our engine",
+        "Unlimited team seats",
+        "Unlimited custom domains",
+        "Dedicated onboarding and named support"
       ],
       "not_included": [],
       "limits": {
