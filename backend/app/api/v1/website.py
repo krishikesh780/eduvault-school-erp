@@ -79,7 +79,7 @@ from app.models.models import (
 )
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -7691,7 +7691,7 @@ def _merge_saas_content(saved: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         incoming = saved_websites if section_key == "websites" else saved.get(section_key)
         if isinstance(incoming, dict):
             for field_key, val in incoming.items():
-                if field_key in default_section and val is not None:
+                if val is not None:
                     default_section[field_key] = val
     return merged
 
@@ -7708,6 +7708,9 @@ def _load_saas_site_row(db: Session) -> tuple[Optional[SaasSiteContent], Dict[st
 
 
 class SaasSiteContentUpdateIn(BaseModel):
+    # Keep any section the admin UI sends, including future/new toggle maps.
+    model_config = ConfigDict(extra="allow")
+
     brand: Optional[Dict[str, Any]] = None
     home: Optional[Dict[str, Any]] = None
     features: Optional[Dict[str, Any]] = None
@@ -9434,8 +9437,12 @@ def admin_update_saas_site(
     row, current = _load_saas_site_row(db)
     incoming = body.model_dump(exclude_none=True)
     for section_key, section_data in incoming.items():
-        if section_key in current and isinstance(section_data, dict):
-            current[section_key].update(section_data)
+        if isinstance(section_data, dict):
+            target = current.get(section_key)
+            if not isinstance(target, dict):
+                target = {}
+            target.update(section_data)
+            current[section_key] = target
     if isinstance(current.get("brand"), dict):
         current["brand"]["theme"] = _normalize_platform_theme(current["brand"].get("theme"))
 
