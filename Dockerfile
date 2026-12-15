@@ -13,7 +13,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # ---------- stage 2: API + SPA in one image ----------
-FROM python:3.12-slim AS api
+FROM python:3.15-slim AS api
 # uv is a static binary: copy it in instead of pip-installing it.
 COPY --from=ghcr.io/astral-sh/uv:0.9.13 /uv /usr/local/bin/uv
 ENV PYTHONDONTWRITEBYTECODE=1 \
