@@ -1,20 +1,20 @@
-fastapi>=0.115.0
-uvicorn[standard]>=0.30.0
-sqlalchemy>=2.0.30
+fastapi>=0.168.0
+uvicorn[standard]>=0.56.0
+sqlalchemy>=2.1.10
 psycopg2-binary>=2.9.9
-httpx>=0.27.0
-google-cloud-storage>=2.18.0
-pydantic>=2.7.0
-pydantic-settings>=2.3.0
-python-multipart>=0.0.31
+httpx>=0.29.0
+google-cloud-storage>=3.18.1
+pydantic>=2.14.4
+pydantic-settings>=2.16.4
+python-multipart>=0.0.34
 pillow>=10.3.0
-firebase-admin>=6.5.0
+firebase-admin>=7.8.0
 argon2-cffi>=23.1.0
-cryptography>=50.0.0
+cryptography>=51.0.1
 # Pharmacy module: supplier bill PDFs + QR images
-pypdf>=6.21.4
+pypdf>=7.3.1
 pdfplumber>=0.11
-pymupdf>=1.26
+pymupdf>=2.2
 qrcode>=7.4
 # Transitive CVE floors (pip-audit). Keep in mind when re-resolving the lock:
 # starlette>=1.3.1, anyio>=4.14.2, requests>=2.33.0, urllib3>=2.8.0, idna>=3.15,
