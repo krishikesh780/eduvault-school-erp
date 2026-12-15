@@ -15,8 +15,8 @@
     .\scripts\setup-github-oidc.ps1
 #>
 param(
-    [string]$Project = "eduvault-school-erp",
-    [string]$Repo = "krishikesh780/eduvault-school-erp",
+    [string]$Project = "<your-gcp-project>",
+    [string]$Repo = "<github-owner>/<repo>",
     [string]$Pool = "github",
     [string]$Provider = "github-oidc",
     [string]$SaName = "github-deployer"

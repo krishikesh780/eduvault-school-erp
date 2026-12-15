@@ -1,6 +1,6 @@
 # Add a domain to Firebase Auth authorized domains (needed for continueUrl).
 param(
-    [string]$Project = "eduvault-school-erp",
+    [string]$Project = "<your-gcp-project>",
     [string]$Domain = "smartweb.selectionaim.com"
 )
 $ErrorActionPreference = "Stop"

@@ -1,5 +1,5 @@
 {
   "projects": {
-    "default": "eduvault-school-erp"
+    "default": "<your-gcp-project>"
   }
 }

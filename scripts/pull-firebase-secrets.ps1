@@ -3,7 +3,7 @@
 # so existing local values are never overwritten.
 # Written as ASCII (no BOM) - a UTF-8 BOM silently breaks the first key.
 param(
-    [string]$Project = "eduvault-school-erp"
+    [string]$Project = "<your-gcp-project>"
 )
 
 $ErrorActionPreference = "Stop"
