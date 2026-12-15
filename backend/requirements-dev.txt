@@ -1,6 +1,6 @@
 -r requirements.lock.txt
 ruff==0.14.4
-pytest==9.0.2
+pytest==9.0.3
 pytest-cov==7.0.0
 # Test-only: tests/test_pharmacy.py builds a PDF with PyMuPDF before importing it.
 pymupdf==1.26.3
