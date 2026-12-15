@@ -1,6 +1,6 @@
 # Check the smartweb.selectionaim.com custom-domain status (Firebase Hosting + DNS).
 param(
-    [string]$Project = "eduvault-school-erp",
+    [string]$Project = "<your-gcp-project>",
     [string]$Domain = "smartweb.selectionaim.com"
 )
 

@@ -26,9 +26,9 @@ Set in **GitHub → Settings → Secrets and variables → Actions**.
 
 | Kind | Name | Value |
 |---|---|---|
-| Secret | `GCP_WORKLOAD_IDENTITY_PROVIDER` | `projects/<num>/locations/global/workloadIdentityPools/github/providers/github-oidc` |
-| Secret | `GCP_SERVICE_ACCOUNT` | `github-deployer@eduvault-school-erp.iam.gserviceaccount.com` |
-| Variable | `GCP_PROJECT` | `eduvault-school-erp` |
+| Secret | `GCP_WORKLOAD_IDENTITY_PROVIDER` | `projects/<project-number>/locations/global/workloadIdentityPools/github/providers/github-oidc` |
+| Secret | `GCP_SERVICE_ACCOUNT` | `github-deployer@<your-gcp-project>.iam.gserviceaccount.com` |
+| Variable | `GCP_PROJECT` | `<your-gcp-project>` |
 | Variable | `GCP_REGION` | `asia-south1` |
 | Variable | `SERVICE_NAME` | `eduvault-api` |
 | Variable | `AR_REPO` | `eduvault` |
@@ -50,7 +50,7 @@ Generate the OIDC provider + service account (idempotent, no JSON keys):
 gh auth refresh -s workflow
 
 # 2. create the private repo and push the first commit
-gh repo create krishikesh780/eduvault-school-erp --private --source . --remote origin --push
+gh repo create <github-owner>/<repo> --private --source . --remote origin --push
 
 # 3. OIDC + paste the printed secrets/variables into GitHub
 .\scripts\setup-github-oidc.ps1
@@ -146,10 +146,10 @@ caused an outage) and no longer seeds demo data unless `RUN_DB_SEED=1`.
 
 | Item | Value |
 |---|---|
-| Repo | `github.com/krishikesh780/eduvault-school-erp` (private) |
-| WIF provider | `projects/542303252965/locations/global/workloadIdentityPools/github/providers/github-oidc` |
-| Deployer SA | `github-deployer@eduvault-school-erp.iam.gserviceaccount.com` |
-| Artifact Registry | `asia-south1-docker.pkg.dev/eduvault-school-erp/eduvault` (keep 10 newest, drop untagged >1d) |
+| Repo | `<github-owner>/<repo>` |
+| WIF provider | `projects/<project-number>/locations/global/workloadIdentityPools/github/providers/github-oidc` |
+| Deployer SA | `github-deployer@<your-gcp-project>.iam.gserviceaccount.com` |
+| Artifact Registry | `asia-south1-docker.pkg.dev/<your-gcp-project>/eduvault` (keep 10 newest, drop untagged >1d) |
 | Migration job | `eduvault-migrate` |
 | Backup job | `eduvault-backup` (redeployed on the current digest by every release) |
 | App | `https://smartweb.selectionaim.com` → `eduvault-api` (`asia-south1`) |
@@ -180,12 +180,12 @@ always cover the newest 10 revisions; the prune step keeps the two lists the sam
 ```powershell
 # Preview first: this must be a no-op on a healthy repo.
 gcloud artifacts repositories set-cleanup-policies eduvault `
-  --location=asia-south1 --project=eduvault-school-erp `
+  --location=asia-south1 --project=<your-gcp-project> `
   --policy=deploy/artifact-cleanup.json --dry-run
 
 # Then enforce for real.
 gcloud artifacts repositories set-cleanup-policies eduvault `
-  --location=asia-south1 --project=eduvault-school-erp `
+  --location=asia-south1 --project=<your-gcp-project> `
   --policy=deploy/artifact-cleanup.json --no-dry-run
 ```
 
@@ -229,7 +229,7 @@ One-time IAM + DNS prerequisites:
 1. Runtime service account needs `run.domainmappings.get|create|delete`
    (or `roles/run.admin`):
    ```bash
-   gcloud projects add-iam-policy-binding eduvault-school-erp \
+   gcloud projects add-iam-policy-binding <your-gcp-project> \
      --member="serviceAccount:<RUNTIME_SA>" --role="roles/run.admin"
    ```
 2. Cloud Run env (already set by `deploy.yml`):

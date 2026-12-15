@@ -5,10 +5,10 @@
 #   .\deploy-cloudrun.ps1 -Rollback <rev> -> shifts 100% traffic to an existing Cloud Run revision
 #   .\deploy-cloudrun.ps1 -Local          -> emergency local build + push + deploy (no CI)
 param(
-    [string]$Project = "eduvault-school-erp",
+    [string]$Project = "<your-gcp-project>",
     [string]$Service = "eduvault-api",
     [string]$Region = "asia-south1",
-    [string]$GitHubRepo = "krishikesh780/eduvault-school-erp",
+    [string]$GitHubRepo = "<github-owner>/<repo>",
     [string]$ArRepo = "eduvault",
     [string]$Bucket = "eduvault-uploads",
     [string]$CdnBase = "https://storage.googleapis.com/eduvault-uploads",

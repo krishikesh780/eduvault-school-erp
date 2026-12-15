@@ -8,6 +8,12 @@ backend/.secrets/
 
 # Local database & uploads
 backend/school_erp.db
+# Any SQLite dump anywhere in the repo (root, tools, tests) is local state,
+# never source. A root-level `_audit_unit.db` once slipped in and leaked data.
+*.db
+*.sqlite
+*.sqlite3
+*.db-*
 backend/uploads/
 backend/*.log
 *.log

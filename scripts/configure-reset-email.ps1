@@ -1,7 +1,7 @@
 # Configure Identity Platform password-reset emails for smartweb.selectionaim.com.
 # Sets: callbackUri (our own reset page), reply-to, APP_NAME and clean templates.
 param(
-    [string]$Project = "eduvault-school-erp",
+    [string]$Project = "<your-gcp-project>",
     [string]$BaseUrl = "https://smartweb.selectionaim.com",
     [string]$ReplyTo = "info.selectionaim@gmail.com"
 )

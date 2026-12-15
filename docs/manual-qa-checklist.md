@@ -22,7 +22,7 @@ Legend — **T** = tenant (school) user, **P** = platform (super admin) user.
 |---|---|---|---|---|
 |1.1|`/`|Load root while logged out|Executive landing renders, 4-theme live preview switches colors, pricing cards show plan quotas| |
 |1.2|`/site`|Open the marketing site|Landing page renders, no console errors| |
-|1.3|`/login`|Bad password on `dpia@eduvault.in`|Inline error, no token stored| |
+|1.3|`/login`|Bad password on a demo tenant login|Inline error, no token stored| |
 |1.4|`/login`|Correct password|Lands on `/dashboard`; sidebar shows 8 modules + Staff & Roles| |
 |1.5|`/reset-password`|Open link|Page renders; submitting an unknown email gives a neutral message (no account disclosure)| |
 |1.6|`/dashboard` → logout → reload|Logout then hit `/dashboard` directly|Redirected to `/login`| |
@@ -31,7 +31,7 @@ Legend — **T** = tenant (school) user, **P** = platform (super admin) user.
 
 | # | Route | Do this | Expected | Result |
 |---|---|---|---|---|
-|2.1|`/dashboard`|Load as `<qa-owner>@selectionaim.com` (Growth)|KPI cards, attendance donut, fee collection, admissions funnel all populate| |
+|2.1|`/dashboard`|Load as the Growth QA tenant owner|KPI cards, attendance donut, fee collection, admissions funnel all populate| |
 |2.2|`/dashboard`|Theme picker in the header|Switching royal/emerald/crimson/indigo repaints the whole shell| |
 |2.3|Sidebar|Click every nav item|Every item is gated by a real permission code; no dead link, no 403 page| |
 |2.4|`/dashboard`|Quick Tour button|Spotlight walkthrough steps through the real nav| |
@@ -146,7 +146,7 @@ Legend — **T** = tenant (school) user, **P** = platform (super admin) user.
 
 | # | Route | Do this | Expected | Result |
 |---|---|---|---|---|
-|13.1|`/admin/clients` as `admin@eduvault.in`|Load|All tenants listed with plan + status; search works| |
+|13.1|`/admin/clients` as Super Admin|Load|All tenants listed with plan + status; search works| |
 |13.2|`/admin/clients`|Open a QA tenant|Detail drawer shows plan, seats, modules, staff| |
 |13.3|`/admin/clients`|Impersonate a tenant|Enters the tenant shell; the impersonation is audit-logged| |
 |13.4|`/admin/website-requests`|Load|Pending design requests from tenants are listed| |
