@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # ---------- stage 1: build the React SPA ----------
-FROM node:22-alpine AS web
+FROM node:26-alpine AS web
 WORKDIR /web
 ENV NPM_CONFIG_AUDIT=false \
     NPM_CONFIG_FUND=false \
