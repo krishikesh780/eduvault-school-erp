@@ -17,11 +17,11 @@ npm run dev
 # ---------------------------------------------------------------------------
 # Login steps, credentials, roles, routes:  see documentation.txt
 # Live app (frontend + API, single origin, Mumbai)
-#   https://eduvault-api-<project-number>.asia-south1.run.app
+#   https://<service-url>
 # Health
-#   https://eduvault-api-<project-number>.asia-south1.run.app/health
-# GCP project: eduvault-school-erp (billing <billing-account-id>)
-# Supabase project: <your-supabase-project> -> <your-supabase-project> (ap-south-1 Mumbai)
+#   https://<service-url>/health
+# GCP project: <your-gcp-project> (billing <billing-account-id>)
+# Supabase project: <your-supabase-project> (ap-south-1 Mumbai)
 
 # Deploy (dispatches deploy.yml on GitHub: builds the SPA inside the Docker image,
 # runs migrations, deploys Cloud Run, then Firebase hosting)
@@ -61,10 +61,10 @@ $env:SMOKE_BASE="https://smartweb.selectionaim.com"; python scripts\smoke_test_u
 $env:SMOKE_BASE="https://smartweb.selectionaim.com"; python scripts\verify_website_requests.py
 
 # Logs
-gcloud run services logs read eduvault-api --project=eduvault-school-erp --region=asia-south1 --limit=50
+gcloud run services logs read eduvault-api --project=<your-gcp-project> --region=asia-south1 --limit=50
 
 # Manual backup now
-gcloud run jobs execute eduvault-backup --project=eduvault-school-erp --region=asia-south1 --wait
+gcloud run jobs execute eduvault-backup --project=<your-gcp-project> --region=asia-south1 --wait
 gcloud storage ls gs://eduvault-uploads/backups/
 
 # Sync local SQLite -> Supabase (only when local DB changed)
