@@ -8,11 +8,11 @@ Last updated: 2026-12-01
 1. URLS
 ------------------------------------------------------------------------------
 PRODUCTION (live, GCP Mumbai):
-  App          https://eduvault-api-542303252965.asia-south1.run.app
-  Login        https://eduvault-api-542303252965.asia-south1.run.app/login
-  Health       https://eduvault-api-542303252965.asia-south1.run.app/health
-  Super Admin  https://eduvault-api-542303252965.asia-south1.run.app/admin/clients
-  School site  https://eduvault-api-542303252965.asia-south1.run.app/school/<slug>
+  App          https://<service-url>
+  Login        https://<service-url>/login
+  Health       https://<service-url>/health
+  Super Admin  https://<service-url>/admin/clients
+  School site  https://<service-url>/school/<slug>
 
 LOCAL DEVELOPMENT:
   App          http://localhost:5176
@@ -25,14 +25,14 @@ OFFICIAL DOMAIN (pending): eduvault.in + *.eduvault.in (school sites)
 2. DEMO CREDENTIALS
 ------------------------------------------------------------------------------
 SUPER ADMIN (platform owner — EduVault team only)
-  Email     admin@eduvault.in
-  Password  admin123
+  Email     <platform-admin-email>
+  Password  <platform-admin-password>
   Role      super_admin
 
 CLIENT SCHOOLS (tenant accounts)
-  School A (CBSE · New Delhi)   dpia@eduvault.in       / demo123
-  School B (ICSE · Lucknow)     xaviers@eduvault.in    / demo123
-  School C (IB · Bengaluru)     greenwood@eduvault.in  / demo123
+  School A (CBSE · New Delhi)   <demo-school-a-email>  / <demo-password>
+  School B (ICSE · Lucknow)     <demo-school-b-email>  / <demo-password>
+  School C (IB · Bengaluru)     <demo-school-c-email>  / <demo-password>
 
   Tip: Login page par "Try Demo" button = 1 click school login (dpia).
 
@@ -45,7 +45,7 @@ SECURITY: production me ye demo passwords turant badalne hain.
 3. SUPER ADMIN — LOGIN STEPS
 ------------------------------------------------------------------------------
 STEP 1  Browser me kholen: <PROD URL>/login
-STEP 2  Email: admin@eduvault.in   Password: admin123
+STEP 2  Email: <platform-admin-email>   Password: <platform-admin-password>
 STEP 3  Sign In dabayen.
 
         Landing page auto-decide hota hai (permissions ke hisaab se):
@@ -86,7 +86,7 @@ DATA CONTROL
 5. CLIENT (SCHOOL) — LOGIN STEPS
 ------------------------------------------------------------------------------
 STEP 1  <PROD URL>/login
-STEP 2  Email: dpia@eduvault.in   Password: demo123
+STEP 2  Email: <demo-school-email>   Password: <demo-password>
 STEP 3  Sign In -> redirect to /dashboard
 
         Ya login page par "Try Demo" button se 1-click entry.
@@ -163,7 +163,7 @@ Backup chahiye                    -> gs://eduvault-uploads/backups/ (roz 2 AM IS
 ------------------------------------------------------------------------------
 10. INFRA (reference)
 ------------------------------------------------------------------------------
-  GCP project     eduvault-school-erp (billing <billing-account-id>)
+  GCP project     <your-gcp-project> (billing <billing-account-id>)
   Cloud Run       eduvault-api · asia-south1 · 0-5 instances · 512Mi
   Database        Supabase Postgres · ap-south-1 (Mumbai) · pooled 5432
   Uploads         gs://eduvault-uploads (served via /uploads/*)
@@ -171,7 +171,7 @@ Backup chahiye                    -> gs://eduvault-uploads/backups/ (roz 2 AM IS
                   FIREBASE_CREDENTIALS, FIREBASE_API_KEY, STAGING_DATABASE_URL
   Cron            eduvault-keepalive (6h) · eduvault-nightly-backup (20:30 UTC)
   Deploy          GitHub Actions (.github/workflows/deploy.yml) — see section 12
-  Routing         smartweb.selectionaim.com --CNAME--> eduvault-school-erp.web.app
+  Routing         smartweb.selectionaim.com --CNAME--> <your-gcp-project>.web.app
                   (Firebase Hosting) --rewrite--> Cloud Run eduvault-api
                   Client domains map directly to Cloud Run (separate path)
 ===============================================================================
