@@ -1,5 +1,6 @@
 import React from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { LANDING_BLOCKS } from '../lib/saasSiteDefaults';
 
 /**
  * Editor for the landing-page sections that are not part of the legacy tabs
@@ -89,6 +90,20 @@ export default function AdminSaasSectionsPanel({ content, setContent }) {
       [key]: { ...prev[key], [listKey]: (prev[key]?.[listKey] || []).filter((_, i) => i !== idx) },
     }));
 
+  const navSections = {
+    features: true,
+    product: true,
+    designs: true,
+    pricing: true,
+    faq: true,
+    contact: true,
+    ...section('nav_sections'),
+  };
+  const toggleNav = (key, checked) =>
+    patch('nav_sections', { ...navSections, [key]: checked });
+  const blockState = content?.landing_blocks || {};
+  const toggleBlock = (key, checked) =>
+    patch('landing_blocks', { ...blockState, [key]: checked });
   const announce = section('announce');
   const proof = section('proof');
   const product = section('product');
@@ -101,6 +116,66 @@ export default function AdminSaasSectionsPanel({ content, setContent }) {
 
   return (
     <div className="space-y-6">
+      <Card
+        title="Navbar Menu & Sections"
+        hint="Turn a menu link off to hide it from the navbar (desktop + mobile) and remove its section from the landing page. Save & Publish applies it live."
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {[
+            ['features', 'Platform'],
+            ['product', 'Dashboard'],
+            ['designs', 'Designs'],
+            ['pricing', 'Pricing'],
+            ['faq', 'FAQs'],
+            ['contact', 'Contact / Book a demo'],
+          ].map(([key, label]) => (
+            <label
+              key={key}
+              className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-semibold text-[#1D2B4F] cursor-pointer hover:bg-[#FFFDF9]"
+            >
+              <span>{label}</span>
+              <input
+                type="checkbox"
+                checked={navSections[key] !== false}
+                onChange={(e) => toggleNav(key, e.target.checked)}
+                className="h-4 w-4 rounded border-orange-200 text-[#EE6330]"
+              />
+            </label>
+          ))}
+        </div>
+
+        <div className="border-t border-slate-100 pt-4 space-y-4">
+          <p className="text-xs font-bold text-[#1D2B4F]">Subsections inside each section</p>
+          {LANDING_BLOCKS.map((group) => {
+            const sectionOn = navSections[group.section] !== false;
+            return (
+              <div key={group.section} className="rounded-xl border border-slate-200 p-3 space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-[#EE6330]">
+                  {group.label}
+                  {!sectionOn ? <span className="ml-2 text-slate-400 normal-case">(section is off)</span> : null}
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {group.items.map((item) => (
+                    <label
+                      key={item.key}
+                      className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-[11px] font-semibold text-[#1D2B4F] cursor-pointer hover:bg-[#FFFDF9]"
+                    >
+                      <span>{item.label}</span>
+                      <input
+                        type="checkbox"
+                        checked={blockState[item.key] !== false}
+                        onChange={(e) => toggleBlock(item.key, e.target.checked)}
+                        className="h-4 w-4 rounded border-orange-200 text-[#EE6330]"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
       <Card
         title="Announcement Bar"
         hint="Slim bar above the header on /site. Dismissal is remembered per copy string."

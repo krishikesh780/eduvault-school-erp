@@ -162,7 +162,8 @@ function InboxPanel() {
   );
 }
 
-export default function PlatformSteps({ features = {}, categories = [], onStart, startLabel = 'Start free', id = 'features' }) {
+export default function PlatformSteps({ features = {}, categories = [], onStart, startLabel = 'Start free', id = 'features', blocks = {} }) {
+  const on = (key) => blocks[key] !== false;
   const steps = Array.isArray(features?.steps) && features.steps.length ? features.steps : [];
   const [selected, setSelected] = useState(0);
 
@@ -208,16 +209,21 @@ export default function PlatformSteps({ features = {}, categories = [], onStart,
           {/* Heading + timeline share the left column: a full-width heading above a
               split left the left column half empty under the last step. */}
           <div className="lg:col-span-5 lg:col-start-1 lg:row-start-1">
-            <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#FBBF24]">
-              <Sparkles className="h-3.5 w-3.5" /> {features.eyebrow || 'The platform'}
-            </span>
-            <h2 className="mt-4 text-2xl font-bold leading-[1.15] sm:text-[32px]">
-              {features.heading || 'Live in 4 steps.'}
-            </h2>
-            <p className="mt-2 text-sm text-white/55">
-              {features.subtitle || 'No code · no developer · no separate host'}
-            </p>
+            {on('features.header') ? (
+              <>
+                <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#FBBF24]">
+                  <Sparkles className="h-3.5 w-3.5" /> {features.eyebrow || 'The platform'}
+                </span>
+                <h2 className="mt-4 text-2xl font-bold leading-[1.15] sm:text-[32px]">
+                  {features.heading || 'Live in 4 steps.'}
+                </h2>
+                <p className="mt-2 text-sm text-white/55">
+                  {features.subtitle || 'No code · no developer · no separate host'}
+                </p>
+              </>
+            ) : null}
 
+            {on('features.steps') ? (
             <div
               className="relative mt-7"
               role="tablist"
@@ -291,9 +297,11 @@ export default function PlatformSteps({ features = {}, categories = [], onStart,
                 })}
               </div>
             </div>
+            ) : null}
           </div>
 
           {/* Panel: min-height keeps the column from resizing as tabs change. */}
+          {on('features.panel') ? (
           <div className="lg:col-span-7 lg:col-start-6 lg:row-span-2 lg:row-start-1 lg:self-center">
             <div
               id="platform-panel"
@@ -353,8 +361,10 @@ export default function PlatformSteps({ features = {}, categories = [], onStart,
               </div>
             </div>
           </div>
+          ) : null}
 
           {/* Action sits under the steps on desktop, under the panel on phones. */}
+          {on('features.actions') ? (
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3 lg:col-span-5 lg:col-start-1 lg:row-start-2">
             {onStart ? (
               <button
@@ -373,6 +383,7 @@ export default function PlatformSteps({ features = {}, categories = [], onStart,
               <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
             </a>
           </div>
+          ) : null}
         </div>
       </div>
     </section>

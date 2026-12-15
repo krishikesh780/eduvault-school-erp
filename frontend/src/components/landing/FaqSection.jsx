@@ -2,20 +2,24 @@ import React from 'react';
 import { Mail, Plus } from 'lucide-react';
 import SectionHead from './SectionHead';
 
-export default function FaqSection({ copy = {}, openIndex = 0, onToggle, email = '' }) {
+export default function FaqSection({ copy = {}, openIndex = 0, onToggle, email = '', blocks = {} }) {
+  const on = (key) => blocks[key] !== false;
   const items = (copy.items || []).filter((item) => item?.question);
   if (!items.length) return null;
 
   return (
     <section id="faq" className="scroll-mt-24 border-y border-orange-100/70 bg-[#FFFDF9] py-14 sm:py-20">
       <div className="mx-auto max-w-3xl px-4 sm:px-6">
-        <SectionHead
-          eyebrow={copy.eyebrow}
-          heading={copy.heading}
-          subtitle={copy.subtitle}
-          align="center"
-        />
+        {on('faq.heading') ? (
+          <SectionHead
+            eyebrow={copy.eyebrow}
+            heading={copy.heading}
+            subtitle={copy.subtitle}
+            align="center"
+          />
+        ) : null}
 
+        {on('faq.items') ? (
         <div className="mt-6 space-y-2.5 sm:mt-8">
           {items.map((faq, idx) => {
             const open = openIndex === idx;
@@ -52,7 +56,9 @@ export default function FaqSection({ copy = {}, openIndex = 0, onToggle, email =
             );
           })}
         </div>
+        ) : null}
 
+        {on('faq.cta') ? (
         <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-orange-200/70 bg-gradient-to-r from-[#FFF7ED] to-[#FFEDD5] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
           <div>
             <p className="text-[13px] font-bold text-[#1D2B4F]">Still have a question?</p>
@@ -67,6 +73,7 @@ export default function FaqSection({ copy = {}, openIndex = 0, onToggle, email =
             </a>
           ) : null}
         </div>
+        ) : null}
       </div>
     </section>
   );

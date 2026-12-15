@@ -67,8 +67,10 @@ export default function PortfolioSection({
   expanded = false,
   onToggleExpand,
   onRequestWebsite,
+  blocks = {},
 }) {
   const desktop = useMinWidth();
+  const on = (key) => blocks[key] !== false;
 
   if (!categories.length) return null;
 
@@ -112,6 +114,7 @@ export default function PortfolioSection({
   return (
     <section id="designs" className="scroll-mt-24 border-y border-slate-100 bg-[#FFFDF9] py-14 sm:py-20">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
+        {on('designs.heading') ? (
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <SectionHead
             eyebrow={industries.eyebrow || copy.eyebrow}
@@ -126,8 +129,10 @@ export default function PortfolioSection({
             {copy.cta_label || 'Get my website'}
           </button>
         </div>
+        ) : null}
 
         {/* Industry picker — one chip per live category, with its design count. */}
+        {on('designs.industries') ? (
         <div className="no-scrollbar -mx-4 mt-5 flex gap-1.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:mt-7 sm:flex-wrap sm:px-0">
           {categories.map((cat) => {
             const on = (activeKey || '') === cat.key;
@@ -158,12 +163,13 @@ export default function PortfolioSection({
             );
           })}
         </div>
+        ) : null}
 
-        {activeCategory?.blurb ? (
+        {on('designs.industries') && activeCategory?.blurb ? (
           <p className="mt-3 max-w-2xl text-[11px] text-slate-500 sm:text-xs">{activeCategory.blurb}</p>
         ) : null}
 
-        {cards.length ? (
+        {on('designs.grid') ? (cards.length ? (
           <div className="no-scrollbar -mx-4 mt-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:snap-none sm:grid-cols-2 sm:gap-4 sm:overflow-visible sm:px-0 lg:grid-cols-4">
             {cards.map((card) => (
               <article
@@ -203,9 +209,9 @@ export default function PortfolioSection({
           <div className="mt-4 rounded-2xl border border-dashed border-orange-200 bg-white p-8 text-center text-xs font-semibold text-slate-500">
             This category is being designed — new themes appear here automatically.
           </div>
-        )}
+        )) : null}
 
-        {hiddenCount > 0 ? (
+        {on('designs.grid') && hiddenCount > 0 ? (
           <div className="mt-5 flex flex-col items-center gap-2 sm:flex-row sm:justify-center sm:gap-3">
             <p className="text-[11px] font-semibold text-slate-500">
               Showing {cards.length} of {total} {activeCategory?.label} designs
@@ -221,7 +227,7 @@ export default function PortfolioSection({
           </div>
         ) : null}
 
-        {industries.note ? (
+        {on('designs.note') && industries.note ? (
           <p className="mt-4 text-[10px] font-medium text-slate-400 sm:text-[11px]">{industries.note}</p>
         ) : null}
       </div>

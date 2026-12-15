@@ -140,7 +140,8 @@ function PanelVisual({ tabKey }) {
   );
 }
 
-export default function ProductTabs({ copy = {} }) {
+export default function ProductTabs({ copy = {}, blocks = {} }) {
+  const on = (key) => blocks[key] !== false;
   const tabs = (copy.tabs || []).filter((tab) => tab?.label);
   const [active, setActive] = useState(0);
   if (!tabs.length) return null;
@@ -150,8 +151,11 @@ export default function ProductTabs({ copy = {} }) {
   return (
     <section id="product" className="scroll-mt-24 bg-white py-14 sm:py-20">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
-        <SectionHead eyebrow={copy.eyebrow} heading={copy.heading} subtitle={copy.subtitle} />
+        {on('product.heading') ? (
+          <SectionHead eyebrow={copy.eyebrow} heading={copy.heading} subtitle={copy.subtitle} />
+        ) : null}
 
+        {on('product.tabs') ? (
         <div className="no-scrollbar -mx-4 mt-5 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:mt-7 sm:px-0">
           {tabs.map((item, idx) => {
             const Icon = TAB_ICONS[item.key] || LayoutTemplate;
@@ -174,9 +178,11 @@ export default function ProductTabs({ copy = {} }) {
             );
           })}
         </div>
+        ) : null}
 
         <div className="mt-3 overflow-hidden rounded-3xl bg-[#0B1226] text-white sm:mt-4">
           <div className="grid grid-cols-1 gap-5 p-4 sm:p-6 lg:grid-cols-2 lg:items-center lg:gap-8 lg:p-8">
+            {on('product.detail') ? (
             <div key={safe} className="animate-panel">
               <div className="flex items-center gap-1.5">
                 <BadgeCheck className="h-3.5 w-3.5 text-[#FBBF24]" />
@@ -195,7 +201,9 @@ export default function ProductTabs({ copy = {} }) {
                 ))}
               </ul>
             </div>
+            ) : null}
 
+            {on('product.visual') ? (
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
               <div className="mb-2.5 flex items-center gap-1.5">
                 <span className="h-1.5 w-1.5 rounded-full bg-[#EE6330]" />
@@ -207,14 +215,17 @@ export default function ProductTabs({ copy = {} }) {
               </div>
               <PanelVisual tabKey={tab.key} />
             </div>
+            ) : null}
           </div>
 
+          {on('product.footer') ? (
           <div className="flex items-center gap-2 border-t border-white/10 px-4 py-2.5 sm:px-6">
             <CheckCircle2 className="h-3 w-3 text-emerald-400" />
             <p className="truncate text-[10px] font-semibold text-white/40">
               Same login as the website — no second tool to learn.
             </p>
           </div>
+          ) : null}
         </div>
       </div>
     </section>

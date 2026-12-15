@@ -22,9 +22,11 @@ export default function LandingNav({
   school,
   homeHref,
   announce = null,
+  sections = {},
 }) {
   const [open, setOpen] = useState(false);
   const [announceOpen, setAnnounceOpen] = useState(false);
+  const links = NAV_LINKS.filter((item) => sections[item.id] !== false);
 
   const announceText = String(announce?.text || '');
   useEffect(() => {
@@ -113,7 +115,7 @@ export default function LandingNav({
           </a>
 
           <nav className="hidden items-center gap-5 text-[12px] font-semibold uppercase tracking-[0.08em] text-[#1D2B4F] lg:flex xl:gap-6">
-            {NAV_LINKS.map((item) => (
+            {links.map((item) => (
               <a
                 key={item.id}
                 href={`#${item.id}`}
@@ -201,7 +203,7 @@ export default function LandingNav({
             </div>
 
             <nav className="mt-4 flex flex-col gap-1">
-              {NAV_LINKS.map((item) => (
+              {links.map((item) => (
                 <a
                   key={item.id}
                   href={`#${item.id}`}
@@ -235,13 +237,15 @@ export default function LandingNav({
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
-            <a
-              href="#contact"
-              onClick={(e) => go(e, 'contact')}
-              className="mt-2 inline-flex min-h-[44px] items-center justify-center rounded-full border border-slate-200 px-3 text-xs font-semibold text-[#1D2B4F]"
-            >
-              Book a free demo
-            </a>
+            {sections.contact !== false ? (
+              <a
+                href="#contact"
+                onClick={(e) => go(e, 'contact')}
+                className="mt-2 inline-flex min-h-[44px] items-center justify-center rounded-full border border-slate-200 px-3 text-xs font-semibold text-[#1D2B4F]"
+              >
+                Book a free demo
+              </a>
+            ) : null}
           </div>
         </div>
       ) : null}

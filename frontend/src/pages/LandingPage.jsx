@@ -38,8 +38,6 @@ import StickyMobileCta from '../components/landing/StickyMobileCta';
  * Mobile order equals desktop order: the page is designed at 360 px first.
  */
 
-const SECTION_IDS = ['top', ...NAV_LINKS.map((item) => item.id), 'contact'];
-
 export default function LandingPage() {
   const { school } = useAuth();
   const navigate = useNavigate();
@@ -107,12 +105,23 @@ export default function LandingPage() {
     };
   }, []);
 
+  const navSections = useMemo(
+    () => ({ ...DEFAULT_SAAS_SITE_CONTENT.nav_sections, ...(site?.nav_sections || {}) }),
+    [site]
+  );
+  const visible = (id) => navSections[id] !== false;
+  const blocks = useMemo(
+    () => ({ ...DEFAULT_SAAS_SITE_CONTENT.landing_blocks, ...(site?.landing_blocks || {}) }),
+    [site]
+  );
+
   // Which nav item is in view. One scroll listener, no per-section observers.
   useEffect(() => {
+    const ids = ['top', ...NAV_LINKS.filter((item) => visible(item.id)).map((item) => item.id), 'contact'];
     function onScroll() {
       const y = window.scrollY + 140;
       let current = 'top';
-      for (const id of SECTION_IDS) {
+      for (const id of ids) {
         if (id === 'top') continue;
         const el = document.getElementById(id);
         if (el && el.offsetTop <= y) current = id;
@@ -122,7 +131,7 @@ export default function LandingPage() {
     window.addEventListener('scroll', onScroll, { passive: true });
     onScroll();
     return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+  }, [navSections]);
 
   function navigateSection(id) {
     if (id === 'top') {
@@ -298,6 +307,7 @@ export default function LandingPage() {
         school={school}
         homeHref={homeHref}
         announce={announce}
+        sections={navSections}
       />
 
       <main id="main" className="flex-1">
@@ -312,31 +322,37 @@ export default function LandingPage() {
 
         <ProofStrip copy={proof} items={proofItems} />
 
-        <PlatformSteps
-          features={features}
-          categories={heroCategories}
-          startLabel={home.primary_cta}
-          onStart={() => navigate(startHref)}
-        />
+        {visible('features') ? (
+          <PlatformSteps
+            features={features}
+            categories={heroCategories}
+            startLabel={home.primary_cta}
+            onStart={() => navigate(startHref)}
+            blocks={blocks}
+          />
+        ) : null}
 
-        <ProductTabs copy={product} />
+        {visible('product') ? <ProductTabs copy={product} blocks={blocks} /> : null}
 
-        <PortfolioSection
-          copy={websites}
-          industries={industries}
-          categories={portfolioCategories}
-          activeCategory={activeCategory}
-          activeKey={activeCategory?.key || ''}
-          onSelectCategory={(key) => {
-            setPortfolioCat(key);
-            setExpandedCat('');
-          }}
-          expanded={expandedCat === activeCategory?.key}
-          onToggleExpand={() =>
-            setExpandedCat((prev) => (prev === activeCategory?.key ? '' : activeCategory?.key || ''))
-          }
-          onRequestWebsite={() => navigateSection('contact')}
-        />
+        {visible('designs') ? (
+          <PortfolioSection
+            copy={websites}
+            industries={industries}
+            categories={portfolioCategories}
+            activeCategory={activeCategory}
+            activeKey={activeCategory?.key || ''}
+            onSelectCategory={(key) => {
+              setPortfolioCat(key);
+              setExpandedCat('');
+            }}
+            expanded={expandedCat === activeCategory?.key}
+            onToggleExpand={() =>
+              setExpandedCat((prev) => (prev === activeCategory?.key ? '' : activeCategory?.key || ''))
+            }
+            onRequestWebsite={() => navigateSection('contact')}
+            blocks={blocks}
+          />
+        ) : null}
 
         <TestimonialsSection copy={testimonials} />
 
@@ -344,25 +360,39 @@ export default function LandingPage() {
 
         <TrustSection trust={trust} integrations={integrations} />
 
-        <PricingSection
-          copy={pricing}
-          plans={plans}
-          onFree={() => navigate('/login?mode=register&plan=free')}
-          onChoose={choosePlan}
-        />
+        {visible('pricing') ? (
+          <PricingSection
+            copy={pricing}
+            plans={plans}
+            onFree={() => navigate('/login?mode=register&plan=free')}
+            onChoose={choosePlan}
+            blocks={blocks}
+          />
+        ) : null}
 
-        <FaqSection copy={faqs} openIndex={openFaq} onToggle={setOpenFaq} email={primaryEmail} />
+        {visible('faq') ? (
+          <FaqSection
+            copy={faqs}
+            openIndex={openFaq}
+            onToggle={setOpenFaq}
+            email={primaryEmail}
+            blocks={blocks}
+          />
+        ) : null}
 
-        <ContactSection
-          copy={contact}
-          enquiry={enquiry}
-          setEnquiry={setEnquiry}
-          onSubmit={handleDemoSubmit}
-          submitting={submittingDemo}
-          catalogItems={catalogItems}
-          primaryEmail={primaryEmail}
-          telHref={telHref}
-        />
+        {visible('contact') ? (
+          <ContactSection
+            copy={contact}
+            enquiry={enquiry}
+            setEnquiry={setEnquiry}
+            onSubmit={handleDemoSubmit}
+            submitting={submittingDemo}
+            catalogItems={catalogItems}
+            primaryEmail={primaryEmail}
+            telHref={telHref}
+            blocks={blocks}
+          />
+        ) : null}
       </main>
 
       <LandingFooter

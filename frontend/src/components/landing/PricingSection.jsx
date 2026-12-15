@@ -10,19 +10,23 @@ import { priceView } from '../../lib/planCard';
  * Phones: a snap carousel — four stacked plans would be 2000 px of scrolling
  * before the FAQ. `sm` and up: a grid.
  */
-export default function PricingSection({ copy = {}, plans = [], onFree, onChoose }) {
+export default function PricingSection({ copy = {}, plans = [], onFree, onChoose, blocks = {} }) {
+  const on = (key) => blocks[key] !== false;
   if (!plans.length) return null;
 
   return (
     <section id="pricing" className="scroll-mt-24 bg-white py-14 sm:py-20">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
-        <SectionHead
-          eyebrow={copy.eyebrow}
-          heading={copy.heading}
-          subtitle={copy.subtitle}
-          align="center"
-        />
+        {on('pricing.heading') ? (
+          <SectionHead
+            eyebrow={copy.eyebrow}
+            heading={copy.heading}
+            subtitle={copy.subtitle}
+            align="center"
+          />
+        ) : null}
 
+        {on('pricing.plans') ? (
         <div
           className={`no-scrollbar -mx-4 mt-6 flex snap-x snap-mandatory items-stretch gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:grid sm:snap-none sm:grid-cols-2 sm:gap-4 sm:overflow-visible sm:px-0 ${
             plans.length > 3 ? 'xl:grid-cols-4' : 'md:grid-cols-3'
@@ -58,8 +62,9 @@ export default function PricingSection({ copy = {}, plans = [], onFree, onChoose
             );
           })}
         </div>
+        ) : null}
 
-        {copy.note ? (
+        {on('pricing.note') && copy.note ? (
           <p className="mt-4 text-center text-[10px] font-medium text-slate-400 sm:text-[11px]">{copy.note}</p>
         ) : null}
       </div>

@@ -30,12 +30,15 @@ export default function ContactSection({
   catalogItems = [],
   primaryEmail = '',
   telHref = '',
+  blocks = {},
 }) {
+  const on = (key) => blocks[key] !== false;
   return (
     <section id="contact" className="scroll-mt-24 bg-white pb-14 pt-2 sm:pb-20 sm:pt-4">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <div className="overflow-hidden rounded-3xl border border-slate-200 bg-[#FCFCFD]">
           <div className="grid grid-cols-1 gap-0 lg:grid-cols-12">
+            {on('contact.info') ? (
             <div className="bg-gradient-to-br from-[#1D2B4F] to-[#263B6B] p-5 text-white sm:p-7 lg:col-span-5">
               <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#FBBF24] sm:text-[11px]">
                 {copy.eyebrow || 'Talk to us'}
@@ -74,8 +77,10 @@ export default function ContactSection({
                 ) : null}
               </div>
             </div>
+            ) : null}
 
-            <div className="p-5 sm:p-7 lg:col-span-7">
+            {on('contact.form') ? (
+            <div className={`p-5 sm:p-7 ${on('contact.info') ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
               <h3 className="text-[15px] font-bold text-[#1D2B4F] sm:text-base">
                 {copy.form_title || 'Book a Free Demo'}
               </h3>
@@ -185,6 +190,7 @@ export default function ContactSection({
                 </p>
               </form>
             </div>
+            ) : null}
           </div>
         </div>
       </div>

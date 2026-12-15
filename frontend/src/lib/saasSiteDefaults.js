@@ -37,6 +37,39 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
     },
     trust_strip: [],
   },
+  // Navbar links and the landing sections they point at. `false` hides both.
+  nav_sections: {
+    features: true,
+    product: true,
+    designs: true,
+    pricing: true,
+    faq: true,
+    contact: true,
+  },
+  // Sub-blocks inside each landing section. `false` hides just that block.
+  landing_blocks: {
+    'features.header': true,
+    'features.steps': true,
+    'features.panel': true,
+    'features.actions': true,
+    'product.heading': true,
+    'product.tabs': true,
+    'product.detail': true,
+    'product.visual': true,
+    'product.footer': true,
+    'designs.heading': true,
+    'designs.industries': true,
+    'designs.grid': true,
+    'designs.note': true,
+    'pricing.heading': true,
+    'pricing.plans': true,
+    'pricing.note': true,
+    'faq.heading': true,
+    'faq.items': true,
+    'faq.cta': true,
+    'contact.info': true,
+    'contact.form': true,
+  },
   // Slim bar above the header. `enabled: false` hides it without losing the copy.
   announce: {
     enabled: true,
@@ -414,6 +447,67 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
     copyright_text: 'SmartWeb · Powered by SELECTION AIM.',
   },
 };
+
+// Admin catalog for the blocks toggled under `landing_blocks`.
+export const LANDING_BLOCKS = [
+  {
+    section: 'features',
+    label: 'Platform',
+    items: [
+      { key: 'features.header', label: 'Heading & subtitle' },
+      { key: 'features.steps', label: '4-step timeline' },
+      { key: 'features.panel', label: 'Interactive preview panel' },
+      { key: 'features.actions', label: 'CTA row (Start free / See live websites)' },
+    ],
+  },
+  {
+    section: 'product',
+    label: 'Dashboard',
+    items: [
+      { key: 'product.heading', label: 'Heading & subtitle' },
+      { key: 'product.tabs', label: 'Module tabs' },
+      { key: 'product.detail', label: 'Tab copy & bullet points' },
+      { key: 'product.visual', label: 'Dashboard mockup' },
+      { key: 'product.footer', label: 'Bottom note' },
+    ],
+  },
+  {
+    section: 'designs',
+    label: 'Designs',
+    items: [
+      { key: 'designs.heading', label: 'Heading & CTA button' },
+      { key: 'designs.industries', label: 'Industry chips' },
+      { key: 'designs.grid', label: 'Design cards grid' },
+      { key: 'designs.note', label: 'Bottom note' },
+    ],
+  },
+  {
+    section: 'pricing',
+    label: 'Pricing',
+    items: [
+      { key: 'pricing.heading', label: 'Heading & subtitle' },
+      { key: 'pricing.plans', label: 'Plan cards' },
+      { key: 'pricing.note', label: 'Bottom note' },
+    ],
+  },
+  {
+    section: 'faq',
+    label: 'FAQs',
+    items: [
+      { key: 'faq.heading', label: 'Heading & subtitle' },
+      { key: 'faq.items', label: 'Question list' },
+      { key: 'faq.cta', label: 'Still have a question box' },
+    ],
+  },
+  {
+    section: 'contact',
+    label: 'Contact',
+    items: [
+      { key: 'contact.info', label: 'Left info panel' },
+      { key: 'contact.form', label: 'Demo form' },
+    ],
+  },
+];
 
 export function mergeSaasSiteContent(saved) {
   const base = JSON.parse(JSON.stringify(DEFAULT_SAAS_SITE_CONTENT));

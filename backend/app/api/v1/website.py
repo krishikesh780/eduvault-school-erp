@@ -7213,6 +7213,39 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
         ],
         "trust_strip": [],
     },
+    # Navbar links and the landing sections they point at. False hides both.
+    "nav_sections": {
+        "features": True,
+        "product": True,
+        "designs": True,
+        "pricing": True,
+        "faq": True,
+        "contact": True,
+    },
+    # Sub-blocks inside each landing section. False hides just that block.
+    "landing_blocks": {
+        "features.header": True,
+        "features.steps": True,
+        "features.panel": True,
+        "features.actions": True,
+        "product.heading": True,
+        "product.tabs": True,
+        "product.detail": True,
+        "product.visual": True,
+        "product.footer": True,
+        "designs.heading": True,
+        "designs.industries": True,
+        "designs.grid": True,
+        "designs.note": True,
+        "pricing.heading": True,
+        "pricing.plans": True,
+        "pricing.note": True,
+        "faq.heading": True,
+        "faq.items": True,
+        "faq.cta": True,
+        "contact.info": True,
+        "contact.form": True,
+    },
     # Slim bar above the header. "enabled": False hides it without losing the copy.
     "announce": {
         "enabled": True,
@@ -7688,6 +7721,8 @@ class SaasSiteContentUpdateIn(BaseModel):
     # Landing sections added with the mobile-first redesign. They must be listed
     # here or the PUT below silently drops them.
     announce: Optional[Dict[str, Any]] = None
+    nav_sections: Optional[Dict[str, Any]] = None
+    landing_blocks: Optional[Dict[str, Any]] = None
     proof: Optional[Dict[str, Any]] = None
     why: Optional[Dict[str, Any]] = None
     bento: Optional[Dict[str, Any]] = None
