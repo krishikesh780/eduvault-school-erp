@@ -199,7 +199,7 @@ def instant_ack_message(category: str, ctx: Dict[str, Any]) -> tuple[str, str]:
     subject = f"Enquiry received — {brand}"
     parts = [
         f"Dear {name},",
-        f"Thank you for contacting {brand}. We have received your enquiry and will reply shortly.",
+        "Thank you for your enquiry. Our team will call you back shortly at the number you shared.",
     ]
     if note:
         parts.append(f"Your message:\n{note[:500]}")

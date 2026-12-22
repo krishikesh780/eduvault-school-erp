@@ -13,7 +13,9 @@ import { nextIconName } from '../../lib/siteIcons';
 import SiteIconPicker, { IconGlyph } from './SiteIconPicker';
 import { SECTION_COLOR_TOKENS, SECTION_FONT_TOKENS, sectionStyle } from '../../lib/siteFonts';
 import { bandColor, ensureText, readableOn } from '../../lib/colorSafe';
+import { toast } from 'sonner';
 import { enquiryFieldAttrs, validateEnquiryLead } from '../../lib/enquiryFormValidation';
+import { showEnquiryReceivedToast } from '../../lib/enquiryUiCopy';
 import EnquirySubmitSuccess, { EnquirySubmitErrorBanner } from './EnquiryFormFeedback';
 
 // Client-added sections ("Add section" in the visual editor). Rendered by every
@@ -494,6 +496,7 @@ function LeadFormBlock({
   editMode,
   ink,
   slug,
+  brandName = '',
   controls = null,
   newsletter = false,
   buttonText = '#ffffff',
@@ -545,9 +548,15 @@ function LeadFormBlock({
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      setStatus('done');
-      setNote(res?.message || 'Thank you — we will be in touch.');
       setForm({ name: '', phone: '', email: '', message: '' });
+      if (newsletter) {
+        setStatus('done');
+        setNote(res?.message || 'Thank you — we will be in touch.');
+      } else {
+        setStatus('idle');
+        setNote('');
+        showEnquiryReceivedToast(toast, res, brandName);
+      }
     } catch (err) {
       setStatus('error');
       setNote(err?.message || 'Could not send that. Please try again.');
@@ -1782,6 +1791,7 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
                     editMode={editMode}
                     ink={ink}
                     slug={w.slug || ''}
+                    brandName={w.brand_name || ''}
                     controls={getThemeControls(w)}
                   />
                 </div>

@@ -126,7 +126,11 @@ def test_public_inquiry_requires_email_and_acks_with_tenant_reply_to(client, mon
         },
     )
     assert posted.status_code == 200, posted.text
-    assert visitor in posted.json()["message"]
+    ack = posted.json()["message"]
+    assert "Dear Riya" in ack
+    assert "Kind regards" in ack
+    assert brand in ack
+    assert "9999900000" in ack
     inquiry_id = posted.json()["inquiry_id"]
 
     db = SessionLocal()
