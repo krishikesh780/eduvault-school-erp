@@ -4123,7 +4123,6 @@ async def client_ai_generate_website(
     api_key, base_url, model = _resolve_ai_call(conf)
 
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
-    created = False
     if not site:
         brand = (body.school_name or current.school_name or "").strip()
         if not brand:
@@ -4137,7 +4136,6 @@ async def client_ai_generate_website(
         )
         db.add(site)
         db.flush()
-        created = True
 
     brief = _brief_from_school(current, site)
     incoming = body.model_dump()
