@@ -44,6 +44,7 @@ import { getThemeImages } from '../../lib/themeImages';
 import EnquirySubmitSuccess, { EnquirySubmitErrorBanner } from './EnquiryFormFeedback';
 import ContactLeadForm from './ContactLeadForm';
 import { enquiryFieldAttrs, sanitizePhoneInput, validateEnquiryLead } from '../../lib/enquiryFormValidation';
+import { showEnquiryReceivedToast } from '../../lib/enquiryUiCopy';
 
 const CLASSES = [
   'Nursery', 'LKG', 'UKG', 'Class I', 'Class II', 'Class III', 'Class IV', 'Class V',
@@ -129,8 +130,8 @@ export default function OrchidsThemeView({
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Submission failed');
       setAdmInquiry({ name: '', phone: '', email: '', message: '' });
-      setQuickDoneMessage(json.message || 'Thank you — our team will contact you shortly.');
-      setQuickDone(true);
+      setQuickDone(false);
+      showEnquiryReceivedToast(toast, json, w?.brand_name);
     } catch (err) {
       setQuickFormError(err.message);
       setQuickDone(false);

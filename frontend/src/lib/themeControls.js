@@ -229,13 +229,16 @@ export function localize(category, text) {
 // Highest-signal defaults that need real marketing copy, not word swaps.
 const CATEGORY_DEFAULTS = {
   school: {
-    form_inquiry_placeholder: 'Class, session, fee structure or anything you want to ask…',
+    form_inquiry_placeholder:
+      'Admission, class, fees, transport, visit timing, phone callback or documents you need…',
   },
   coaching: {
-    form_inquiry_placeholder: 'Course, batch, fees or your exam target — ask anything…',
+    form_inquiry_placeholder:
+      'Course, batch, demo class, fees, exam target or preferred call-back time…',
   },
   university: {
-    form_inquiry_placeholder: 'Programme, intake, fees or admission requirements you want to ask…',
+    form_inquiry_placeholder:
+      'Programme, intake, fees, scholarship, campus visit or documents required…',
   },
   gym: {
     hero_kicker: 'Train With Coaches Who Notice',
@@ -303,7 +306,8 @@ const CATEGORY_DEFAULTS = {
     programmes_title: 'Services We Handle',
     principal_message_title: "Managing Partner's Message",
     badge_label: 'Tax, Bookkeeping & Advisory',
-    form_inquiry_placeholder: 'ITR, GST, notices, filing year or documents you need help with…',
+    form_inquiry_placeholder:
+      'ITR, GST, TDS, notice, refund, filing year, documents, quote or appointment time…',
   },
   it_consultancy: {
     hero_cta_primary: 'Book a Discovery Call',
@@ -342,7 +346,8 @@ const CATEGORY_DEFAULTS = {
     sip_title: 'SERVICES & PACKAGES',
     sip_sub: 'WALK-IN | BOOKING | HOME SERVICE',
     badge_label: 'Local Business & Services',
-    form_inquiry_placeholder: 'Service you need, timing, location or pricing questions…',
+    form_inquiry_placeholder:
+      'Service, quote, home visit, timing, location, phone or daily-use pricing questions…',
   },
 };
 
@@ -1368,7 +1373,12 @@ export const TEXT_CATALOG = [
       { key: 'form_child_name', label: 'Child name', def: 'Child Name *' },
       { key: 'form_mobile_short', label: 'Mobile (short form)', def: 'Mobile No. *' },
       { key: 'form_grade_select', label: 'Select grade', def: 'Select Grade *' },
-      { key: 'adm_success_note', label: 'Application success note', def: 'Our admissions office will contact you shortly.' },
+      {
+        key: 'adm_success_note',
+        label: 'Enquiry success note (email / fallback)',
+        def: 'Our team will contact you shortly. Kind regards.',
+      },
+      { key: 'adm_success_title', label: 'Enquiry success title', def: 'Enquiry received' },
       { key: 'adm_closed_note', label: 'Admissions closed note', def: 'Admissions are currently closed.' },
     ],
   },

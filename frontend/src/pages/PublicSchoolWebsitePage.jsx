@@ -25,6 +25,7 @@ import { getThemeImages } from '../lib/themeImages';
 import { mapEmbedUrl } from '../lib/mapEmbed';
 import { getThemeControls, inquiryPlaceholder, requiredMark } from '../lib/themeControls';
 import { enquiryFieldAttrs, sanitizePhoneInput, validateEnquiryLead } from '../lib/enquiryFormValidation';
+import { showEnquiryReceivedToast } from '../lib/enquiryUiCopy';
 import { siteNav, themeNavItems } from '../lib/siteNav';
 import { findPage } from '../lib/sitePages';
 import InlineEditLayer from '../components/themes/InlineEditLayer';
@@ -416,11 +417,8 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Unable to send enquiry');
       setAdmInquiry({ name: '', phone: '', email: '', message: '' });
-      setAdmInquiryDoneMessage(json.message || 'Thank you — our team will contact you shortly.');
-      setAdmInquiryDone(true);
-      window.setTimeout(() => {
-        document.getElementById('enquiry-form')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }, 60);
+      setAdmInquiryDone(false);
+      showEnquiryReceivedToast(toast, json, data?.website?.brand_name);
     } catch (err) {
       setAdmInquiryFormError(err.message || 'Unable to send enquiry');
       setAdmInquiryDone(false);
@@ -460,11 +458,8 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Unable to send');
       setContact({ name: '', phone: '', email: '', message: '' });
-      setContactDoneMessage(json.message || 'Thank you — our team will be in touch shortly.');
-      setContactDone(true);
-      window.setTimeout(() => {
-        document.getElementById('contact-form')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }, 60);
+      setContactDone(false);
+      showEnquiryReceivedToast(toast, json, data?.website?.brand_name);
     } catch (err) {
       setContactFormError(err.message || 'Unable to send your message.');
       setContactDone(false);

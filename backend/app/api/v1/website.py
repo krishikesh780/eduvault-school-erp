@@ -14033,8 +14033,8 @@ def submit_public_school_inquiry(
             f"You are subscribed! Updates from {site.brand_name} will arrive at {lead_email}."
             if is_newsletter
             else (
-                f"Thank you {lead_name}! {site.brand_name} will call you on {lead_phone} shortly. "
-                f"A confirmation has been sent to {lead_email}."
+                f"Dear {lead_name}, thank you! {site.brand_name} will call you on {lead_phone} shortly. "
+                f"Kind regards, {site.brand_name}."
             )
         ),
     }
