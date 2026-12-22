@@ -4,6 +4,7 @@ import {
   Clock,
   Filter,
   Inbox,
+  Mail,
   MessageSquare,
   Phone,
   RefreshCw,
@@ -262,6 +263,20 @@ export default function WebsiteInquiriesPanel() {
                           <Phone className="w-3 h-3" /> {r.phone}
                         </a>
                         {r.email && <span className="truncate">{r.email}</span>}
+                        <span className="inline-flex items-center gap-1">
+                          <Mail className="w-3 h-3" />
+                          {r.email_sent
+                            ? 'Email sent'
+                            : r.email_status === 'failed'
+                              ? 'Email failed'
+                              : 'Email not sent'}
+                          {r.email_from ? ` · ${r.email_from}` : ''}
+                          {r.email_transport === 'tenant_smtp'
+                            ? ' · Client SMTP'
+                            : r.email_transport === 'platform'
+                              ? ' · SmartWeb Brevo'
+                              : ''}
+                        </span>
                       </div>
                       {r.message && (
                         <p

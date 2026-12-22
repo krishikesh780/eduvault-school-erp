@@ -4118,6 +4118,8 @@ async def client_ai_generate_website(
     current: School = Depends(get_current_school),
 ):
     conf = _get_ai_config(db)
+    build = _guard_generation(db, current, conf)
+    _spend_plan_ai_build(db, current)
     api_key, base_url, model = _resolve_ai_call(conf)
 
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
@@ -4149,11 +4151,15 @@ async def client_ai_generate_website(
     try:
         data = await generate_site_content(api_key, base_url, model, brief)
     except Exception as exc:  # noqa: BLE001
-        if created:
-            db.rollback()
+        db.rollback()
         raise HTTPException(status_code=502, detail=str(exc)[:400])
 
     _apply_ai_content(site, data, brief, db)
+    build.generations_used = int(build.generations_used or 0) + 1
+    build.total_generations = int(build.total_generations or 0) + 1
+    build.usage_date = _utc_day()
+    build.status = "draft"
+    build.last_generated_at = datetime.now(timezone.utc)
     if not site.is_published:
         site.request_status = "requested"
     db.commit()
@@ -4378,6 +4384,7 @@ def _refund_plan_ai_build(db: Session, school: School) -> None:
     from app.core import plans as _P
 
     try:
+        db.flush()
         _P.release_ai_build(db, school.id)
         db.commit()
     except Exception:  # noqa: BLE001 - a refund failure must not mask the 502
@@ -5047,6 +5054,7 @@ async def client_ai_builder_generate(
     try:
         data = await generate_site_content(api_key, base_url, model, brief)
     except Exception as exc:  # noqa: BLE001
+        _refund_plan_ai_build(db, current)
         raise HTTPException(status_code=502, detail=str(exc)[:400])
 
     if isinstance(data, dict):
@@ -5586,6 +5594,7 @@ async def client_ai_builder_quick_generate(
     try:
         data = await generate_site_content(api_key, base_url, model, brief)
     except Exception as exc:  # noqa: BLE001
+        _refund_plan_ai_build(db, current)
         raise HTTPException(status_code=502, detail=str(exc)[:400])
 
     # Resolve the final theme: AI suggestion → explicit pick → existing site theme.
@@ -5718,6 +5727,7 @@ async def client_ai_builder_rewrite_section(
     if not current_text:
         raise HTTPException(status_code=400, detail="Nothing to rewrite in this section yet.")
 
+    _plan_ai_gate(db, current)
     api_key, base_url, model = _resolve_ai_call(conf)
     brief = _dict_from_json(build.brief_json)
     try:
@@ -6115,6 +6125,90 @@ def admin_ai_builder_overview(
             "planless": sum(1 for r in rows if not r.get("plan_assigned")),
         },
     }
+
+
+class PlanAiQuotaItemIn(BaseModel):
+    code: str
+    ai_generations_per_month: int
+
+
+class PlanAiQuotasIn(BaseModel):
+    plans: List[PlanAiQuotaItemIn]
+
+
+def _ai_quota_bullet(quota: int) -> str:
+    return _P.ai_quota_bullet(quota)
+
+
+@router.get("/website/admin/ai-builder/plan-quotas")
+def admin_ai_plan_quotas(
+    db: Session = Depends(get_db),
+    _: dict = Depends(require_admin_perm("manage_ai_studio")),
+):
+    from app.models.models import BillingPlan
+
+    rows = db.query(BillingPlan).order_by(BillingPlan.sort_order.asc(), BillingPlan.id.asc()).all()
+    plans = []
+    for row in rows:
+        try:
+            limits = _P.normalize_limits(json.loads(row.limits_json or "{}"))
+        except Exception:
+            limits = _P.normalize_limits({})
+        plans.append(
+            {
+                "code": row.code,
+                "name": row.name,
+                "price": round(float(row.price_minor or 0) / 100.0, 2),
+                "custom_price": bool(row.custom_price),
+                "ai_generations_per_month": int(limits.get("ai_generations_per_month") or 0),
+            }
+        )
+    return {"plans": plans}
+
+
+@router.put("/website/admin/ai-builder/plan-quotas")
+def admin_ai_plan_quotas_update(
+    body: PlanAiQuotasIn,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(require_admin_perm("manage_ai_studio")),
+):
+    from app.models.models import BillingPlan
+
+    changed = []
+    for item in body.plans:
+        code = (item.code or "").strip().lower()
+        if not code:
+            continue
+        row = db.query(BillingPlan).filter(BillingPlan.code == code).first()
+        if not row:
+            continue
+        quota = max(0, min(int(item.ai_generations_per_month or 0), 10000))
+        try:
+            limits = _P.normalize_limits(json.loads(row.limits_json or "{}"))
+        except Exception:
+            limits = _P.normalize_limits({})
+        previous = int(limits.get("ai_generations_per_month") or 0)
+        if previous == quota:
+            continue
+        limits["ai_generations_per_month"] = quota
+        row.limits_json = _P.dump_limits(limits)
+        try:
+            features = [str(x).strip() for x in json.loads(row.features_json or "[]") if str(x).strip()]
+        except Exception:
+            features = []
+        features = _P.sync_ai_quota_bullet(features, quota, append=True)
+        row.features_json = json.dumps(features, ensure_ascii=False)
+        changed.append({"code": code, "previous": previous, "next": quota})
+    if changed:
+        write_audit(
+            db,
+            "ai.plan_quota.updated",
+            actor_user_id=getattr(actor.get("user"), "id", None),
+            target="billing_plans",
+            meta={"plans": changed},
+        )
+        db.commit()
+    return {"message": "Plan AI quotas updated.", "changed": changed}
 
 
 @router.put("/website/admin/ai-builder/settings")
@@ -7215,6 +7309,7 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
     },
     # Navbar links and the landing sections they point at. False hides both.
     "nav_sections": {
+        "home": True,
         "features": True,
         "product": True,
         "designs": True,
@@ -7222,6 +7317,8 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
         "faq": True,
         "contact": True,
     },
+    # Order of the navbar links and their landing sections.
+    "nav_order": ["home", "features", "product", "designs", "pricing", "faq", "contact"],
     # Sub-blocks inside each landing section. False hides just that block.
     "landing_blocks": {
         "features.header": True,
@@ -7374,25 +7471,6 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
         "cta_label": "Browse designs",
         "note": "New categories are added from the admin console — no deploy.",
     },
-    # Comparison against the three real alternatives, kept generic on purpose.
-    "comparison": {
-        "eyebrow": "Compare",
-        "heading": "A different shape of project.",
-        "subtitle": "The same outcome — a live website and a way to handle enquiries — without the handoffs.",
-        "columns": {
-            "smartweb": "SmartWeb",
-            "diy": "DIY builder",
-            "agency": "Freelancer / agency",
-        },
-        "rows": [
-            {"label": "Time to first draft", "smartweb": "Same day", "diy": "Days of setup", "agency": "1-3 weeks"},
-            {"label": "Pages written for you", "smartweb": "Nine, industry specific", "diy": "You write everything", "agency": "Yes, after briefing"},
-            {"label": "Design included", "smartweb": "40+ themes", "diy": "Template you tune", "agency": "Custom, billed"},
-            {"label": "Enquiry inbox", "smartweb": "Included", "diy": "Plugin or third party", "agency": "Separate quote"},
-            {"label": "Editing later", "smartweb": "From your phone", "diy": "You, in the builder", "agency": "Back to the agency"},
-            {"label": "Ongoing cost", "smartweb": "One monthly plan", "diy": "Subscription + plugins", "agency": "Monthly retainer"},
-        ],
-    },
     # Integrations + platform trust. Two columns of one section.
     "integrations": {
         "eyebrow": "Connects to what you already use",
@@ -7443,7 +7521,6 @@ DEFAULT_SAAS_SITE_CONTENT: Dict[str, Any] = {
                 "links": [
                     {"label": "Dashboard tour", "href": "#product"},
                     {"label": "Security and integrations", "href": "#trust"},
-                    {"label": "Compare", "href": "#compare"},
                     {"label": "FAQ", "href": "#faq"},
                 ],
             },
@@ -7652,7 +7729,6 @@ def _merge_saas_content(saved: Optional[Dict[str, Any]]) -> Dict[str, Any]:
             "bento",
             "product",
             "industries",
-            "comparison",
             "integrations",
             "trust",
             "final_cta",
@@ -7689,6 +7765,22 @@ def _merge_saas_content(saved: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         }}
     for section_key, default_section in merged.items():
         incoming = saved_websites if section_key == "websites" else saved.get(section_key)
+        if section_key == "nav_order":
+            if isinstance(incoming, list):
+                valid = set(merged.get("nav_sections", {}).keys())
+                order = []
+                for item in incoming:
+                    if isinstance(item, str) and item in valid and item not in order:
+                        order.append(item)
+                for key in merged.get("nav_sections", {}):
+                    if key not in order:
+                        if key == "home":
+                            order.insert(0, key)
+                        else:
+                            order.append(key)
+                if order:
+                    merged["nav_order"] = order
+            continue
         if isinstance(incoming, dict):
             for field_key, val in incoming.items():
                 if val is not None:
@@ -7725,13 +7817,13 @@ class SaasSiteContentUpdateIn(BaseModel):
     # here or the PUT below silently drops them.
     announce: Optional[Dict[str, Any]] = None
     nav_sections: Optional[Dict[str, Any]] = None
+    nav_order: Optional[List[str]] = None
     landing_blocks: Optional[Dict[str, Any]] = None
     proof: Optional[Dict[str, Any]] = None
     why: Optional[Dict[str, Any]] = None
     bento: Optional[Dict[str, Any]] = None
     product: Optional[Dict[str, Any]] = None
     industries: Optional[Dict[str, Any]] = None
-    comparison: Optional[Dict[str, Any]] = None
     integrations: Optional[Dict[str, Any]] = None
     trust: Optional[Dict[str, Any]] = None
     final_cta: Optional[Dict[str, Any]] = None
@@ -7784,6 +7876,8 @@ def get_public_website_samples(db: Session = Depends(get_db)):
     an unauthenticated endpoint.
     """
     demo_logins = str(getattr(get_settings(), "ENVIRONMENT", "development")).lower() != "production"
+    demo_password = (os.getenv("SEED_DEMO_PASSWORD") or "").strip()
+    admin_password = (os.getenv("SEED_ADMIN_PASSWORD") or "").strip()
     schools = (
         db.query(School)
         .filter(School.role != "super_admin", School.is_active.is_(True))
@@ -7796,13 +7890,13 @@ def get_public_website_samples(db: Session = Depends(get_db)):
                 "tag": f"{s.board or 'CBSE'} · {s.city or 'India'}",
                 "name": s.school_name,
                 "email": s.email,
-                "pass": "demo123",
+                "pass": demo_password,
                 "role": "school",
             }
             for s in schools
             if (s.email or "").lower().endswith(DEMO_ACCOUNT_DOMAIN)
         ]
-        if demo_logins
+        if demo_logins and demo_password
         else []
     )
     admin = (
@@ -7810,13 +7904,13 @@ def get_public_website_samples(db: Session = Depends(get_db)):
         .filter(School.role == "super_admin", School.is_active.is_(True))
         .first()
     )
-    if demo_logins and admin and (admin.email or "").lower().endswith(DEMO_ACCOUNT_DOMAIN):
+    if demo_logins and admin_password and admin and (admin.email or "").lower().endswith(DEMO_ACCOUNT_DOMAIN):
         portals.append(
             {
                 "tag": "Super Admin",
                 "name": "Campus & Domain Desk",
                 "email": admin.email,
-                "pass": "admin123",
+                "pass": admin_password,
                 "role": "super_admin",
             }
         )
@@ -8917,6 +9011,14 @@ async def client_site_ai_text(
     if mode not in ("rewrite", "generate", "fill"):
         mode = "rewrite"
     conf = _get_ai_config(db)
+    build = _get_build_row(db, current.id)
+    _roll_quota(build)
+    if int(build.rewrites_used or 0) >= AI_REWRITE_DAILY_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily AI edit limit reached ({AI_REWRITE_DAILY_LIMIT} per day). Try again tomorrow.",
+        )
+    _plan_ai_gate(db, current)
     api_key, base_url, model = _resolve_ai_call(conf)
     payload = {
         "category": category,
@@ -8937,6 +9039,9 @@ async def client_site_ai_text(
         raise HTTPException(status_code=502, detail=str(exc)[:400])
     if not values:
         raise HTTPException(status_code=502, detail="AI returned no usable text. Try again.")
+    build.rewrites_used = int(build.rewrites_used or 0) + 1
+    build.rewrite_date = _utc_day()
+    db.commit()
     return {"mode": mode, "values": values}
 
 
@@ -9443,6 +9548,8 @@ def admin_update_saas_site(
                 target = {}
             target.update(section_data)
             current[section_key] = target
+        elif section_key == "nav_order" and isinstance(section_data, list):
+            current["nav_order"] = [item for item in section_data if isinstance(item, str)]
     if isinstance(current.get("brand"), dict):
         current["brand"]["theme"] = _normalize_platform_theme(current["brand"].get("theme"))
 
@@ -13866,17 +13973,25 @@ def submit_public_school_inquiry(
     # An enquiry form needs a name + phone (it is a callback request). A
     # newsletter signup only has an email, so it is validated on email instead —
     # otherwise a "Subscribe" box could never submit.
+    from app.core.enquiry_validation import validate_public_inquiry_lead
+
+    is_newsletter = (body.source_page or "").strip().lower() == "newsletter"
     lead_name = body.name.strip()
     lead_phone = body.phone.strip()
-    lead_email = (body.email or "").strip()[:160]
-    is_newsletter = (body.source_page or "").strip().lower() == "newsletter"
-    if is_newsletter:
-        if not lead_name and lead_email:
-            lead_name = lead_email.split("@")[0][:140]
-        if not lead_email:
-            raise HTTPException(status_code=400, detail="Please enter your email address.")
-    elif not lead_name or not lead_phone:
-        raise HTTPException(status_code=400, detail="Name and phone are required.")
+    lead_email = (body.email or "").strip()
+    lead_message = (body.message or "").strip()
+    if is_newsletter and not lead_name and lead_email:
+        lead_name = lead_email.split("@")[0][:140]
+    err = validate_public_inquiry_lead(
+        name=lead_name,
+        phone=lead_phone,
+        email=lead_email,
+        message=lead_message,
+        is_newsletter=is_newsletter,
+    )
+    if err:
+        raise HTTPException(status_code=400, detail=err)
+    lead_email = lead_email[:160]
 
     # Persist every enquiry so the school sees it in its dashboard inbox.
     row = WebsiteInquiry(
@@ -13886,7 +14001,7 @@ def submit_public_school_inquiry(
         name=lead_name[:140],
         phone=lead_phone[:40],
         email=lead_email,
-        message=(body.message or "").strip(),
+        message=lead_message[:5000],
         source_page=(body.source_page or "school_website").strip()[:60] or "school_website",
         status="new",
     )
@@ -13919,8 +14034,127 @@ def submit_public_school_inquiry(
         "message": (
             f"You are subscribed! Updates from {site.brand_name} will arrive at {lead_email}."
             if is_newsletter
-            else f"Thank you {lead_name}! {site.brand_name} will call you on {lead_phone} shortly."
+            else (
+                f"Thank you {lead_name}! {site.brand_name} will call you on {lead_phone} shortly. "
+                f"A confirmation has been sent to {lead_email}."
+            )
         ),
+    }
+
+
+class TenantSmtpIn(BaseModel):
+    is_enabled: bool = False
+    host: Optional[str] = ""
+    port: Optional[int] = 587
+    smtp_user: Optional[str] = ""
+    password: Optional[str] = ""
+    from_email: Optional[str] = ""
+    from_name: Optional[str] = ""
+
+
+def _smtp_row(db: Session, school_id: int):
+    from app.models.models import TenantSmtpConfig
+
+    row = db.query(TenantSmtpConfig).filter(TenantSmtpConfig.school_id == school_id).first()
+    if row is None:
+        row = TenantSmtpConfig(school_id=school_id)
+        db.add(row)
+        db.flush()
+    return row
+
+
+def _smtp_out(db: Session, school: School) -> dict:
+    from app.core.mailer import is_configured, settings_for_school
+    from app.models.models import TenantSmtpConfig
+
+    row = db.query(TenantSmtpConfig).filter(TenantSmtpConfig.school_id == school.id).first()
+    cfg, transport = settings_for_school(db, school.id)
+    return {
+        "is_enabled": bool(row.is_enabled) if row else False,
+        "host": (row.host or "") if row else "",
+        "port": int(row.port or 587) if row else 587,
+        "smtp_user": (row.smtp_user or "") if row else "",
+        "from_email": (row.from_email or "") if row else "",
+        "from_name": (row.from_name or "") if row else "",
+        "has_password": bool(row and (row.password_enc or "").strip()),
+        "transport": transport,
+        "platform_ready": bool(is_configured(cfg)) if transport == "platform" else True,
+        "ready": bool(is_configured(cfg)),
+    }
+
+
+@router.get(
+    "/website/email-smtp",
+    dependencies=[Depends(_P.require_entitlement("email_send"))],
+)
+def get_website_email_smtp(
+    db: Session = Depends(get_db),
+    current: School = Depends(require_school_perm_school("website.manage")),
+):
+    return _smtp_out(db, current)
+
+
+@router.put(
+    "/website/email-smtp",
+    dependencies=[Depends(_P.require_entitlement("email_send"))],
+)
+def save_website_email_smtp(
+    body: TenantSmtpIn,
+    db: Session = Depends(get_db),
+    current: School = Depends(require_school_perm_school("website.manage")),
+):
+    from app.core.secrets_store import encrypt_secret
+
+    row = _smtp_row(db, current.id)
+    row.is_enabled = bool(body.is_enabled)
+    row.host = (body.host or "").strip()[:180]
+    row.port = int(body.port or 587)
+    row.smtp_user = (body.smtp_user or "").strip()[:180]
+    row.from_email = (body.from_email or "").strip()[:160]
+    row.from_name = (body.from_name or "").strip()[:120]
+    password = (body.password or "").strip()
+    if password:
+        row.password_enc = encrypt_secret(password)
+    if row.is_enabled and not (row.host and row.smtp_user and row.password_enc and row.from_email):
+        raise HTTPException(
+            status_code=400,
+            detail="SMTP host, login, password and from address are required to enable your mailbox.",
+        )
+    db.commit()
+    return _smtp_out(db, current)
+
+
+@router.post(
+    "/website/email-smtp/test",
+    dependencies=[Depends(_P.require_entitlement("email_send"))],
+)
+def test_website_email_smtp(
+    db: Session = Depends(get_db),
+    current: School = Depends(require_school_perm_school("website.manage")),
+):
+    from app.core.mailer import is_configured, send_email, settings_for_school
+
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == current.id).first()
+    to_email = ((site.email if site else "") or current.email or "").strip()
+    if not to_email or "@" not in to_email:
+        raise HTTPException(status_code=400, detail="Add a website or account email to receive the test message.")
+    cfg, transport = settings_for_school(db, current.id)
+    brand = ((site.brand_name if site else "") or current.school_name or "SmartWeb").strip()
+    ok, detail = send_email(
+        to_email,
+        f"SMTP test — {brand}",
+        f"This is a test message from {brand}. Enquiry mail will use {transport.replace('_', ' ')}.",
+        from_name=brand,
+        reply_to=to_email,
+        cfg=cfg,
+    )
+    live = is_configured(cfg)
+    return {
+        "ok": bool(ok),
+        "transport": transport,
+        "to_email": to_email,
+        "status": "sent" if ok else ("test_mode" if not live else "failed"),
+        "detail": detail,
     }
 
 
@@ -13945,7 +14179,51 @@ class InquiryConvertIn(BaseModel):
 INQUIRY_STATUSES = {"new", "contacted", "admitted", "closed"}
 
 
-def _inquiry_out(r: WebsiteInquiry, site: Optional[SchoolWebsite] = None) -> dict:
+def _inquiry_mail_fallback_from(db: Session, school_id: int, transport: str) -> str:
+    from app.core.mailer import sender_address, settings_for_school
+    from app.models.models import TenantSmtpConfig
+
+    if (transport or "") == "tenant_smtp":
+        row = db.query(TenantSmtpConfig).filter(TenantSmtpConfig.school_id == school_id).first()
+        if row and (row.from_email or "").strip():
+            return (row.from_email or "").strip()
+    cfg, _transport = settings_for_school(db, school_id)
+    return sender_address(cfg)
+
+
+def _inquiry_mail_map(db: Session, school_id: int, inquiry_ids: list[int]) -> dict:
+    from app.models.models import EnquiryMailLog
+
+    if not inquiry_ids:
+        return {}
+    rows = (
+        db.query(EnquiryMailLog)
+        .filter(
+            EnquiryMailLog.school_id == school_id,
+            EnquiryMailLog.inquiry_id.in_(inquiry_ids),
+            EnquiryMailLog.role == "customer",
+        )
+        .order_by(EnquiryMailLog.id.desc())
+        .all()
+    )
+    latest = {}
+    for row in rows:
+        if row.inquiry_id not in latest:
+            latest[row.inquiry_id] = row
+    return latest
+
+
+def _inquiry_out(
+    r: WebsiteInquiry,
+    site: Optional[SchoolWebsite] = None,
+    mail=None,
+    fallback_from: str = "",
+) -> dict:
+    status = (getattr(mail, "status", None) or "").strip() if mail is not None else ""
+    transport = (getattr(mail, "transport", None) or "").strip() if mail is not None else ""
+    from_email = (getattr(mail, "from_email", None) or "").strip() if mail is not None else ""
+    if mail is not None and not from_email:
+        from_email = fallback_from
     return {
         "id": r.id,
         "name": r.name or "",
@@ -13957,6 +14235,10 @@ def _inquiry_out(r: WebsiteInquiry, site: Optional[SchoolWebsite] = None) -> dic
         "theme_key": r.theme_key or (site.theme_color if site else "") or "",
         "follow_up_notes": r.follow_up_notes or "",
         "created_at": r.created_at.isoformat() if r.created_at else None,
+        "email_sent": status == "sent",
+        "email_status": status or "not_sent",
+        "email_from": from_email,
+        "email_transport": transport,
     }
 
 
@@ -13979,7 +14261,18 @@ def list_my_website_inquiries(
         .order_by(WebsiteInquiry.created_at.desc())
         .all()
     )
-    out = [_inquiry_out(r) for r in rows]
+    mail_map = _inquiry_mail_map(db, current.id, [r.id for r in rows])
+    fallback_by_transport = {}
+    out = []
+    for r in rows:
+        mail = mail_map.get(r.id)
+        fallback = ""
+        if mail is not None and not (mail.from_email or "").strip():
+            key = mail.transport or "platform"
+            if key not in fallback_by_transport:
+                fallback_by_transport[key] = _inquiry_mail_fallback_from(db, current.id, key)
+            fallback = fallback_by_transport[key]
+        out.append(_inquiry_out(r, mail=mail, fallback_from=fallback))
     summary = {
         "total": len(out),
         "new": sum(1 for x in out if x["status"] == "new"),

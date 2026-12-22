@@ -23,7 +23,12 @@ export default function LandingFooter({
   school,
   homeHref = '/login',
 }) {
-  const columns = (copy.columns || []).filter((col) => col?.title);
+  const columns = (copy.columns || [])
+    .map((col) => ({
+      ...col,
+      links: (col?.links || []).filter((link) => link?.href !== '#compare'),
+    }))
+    .filter((col) => col?.title);
   const linkFor = (link) => {
     if (isInternal(link.href)) return <Link to={link.href} className="hover:text-white">{link.label}</Link>;
     return (

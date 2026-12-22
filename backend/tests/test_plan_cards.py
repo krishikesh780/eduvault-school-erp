@@ -114,7 +114,7 @@ def test_free_card_order_is_server_order(client):
     assert body["included_lines"] == [
         "1 theme unlocked",
         "Unlimited theme edits / month",
-        "1 AI page build / month",
+        "1 AI writing quota / month (all pages)",
         "1 team seat",
         "Website & theme editor",
         "Advanced site editor",
@@ -242,8 +242,9 @@ def test_custom_tier_card_sells_the_platform_edition(client):
     custom = next(p for p in P.DEFAULT_PLANS if p["code"] == "custom")
     card = P.plan_card(custom["limits"], custom["features"], custom["not_included"])
     assert card["excluded"] == []
-    assert "Unlimited team seats" in card["included"]
-    assert "Unlimited custom domains" in card["included"]
+    joined = " ".join(card["included"])
+    assert "Unlimited team seats" in joined
+    assert "Unlimited custom domains" in joined
     assert not card["dropped"], card["dropped"]
     assert not card["warnings"], card["warnings"]
 

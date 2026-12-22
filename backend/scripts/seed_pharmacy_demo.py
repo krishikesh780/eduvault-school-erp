@@ -18,6 +18,7 @@ Usage (from backend/):
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import sys
 from datetime import datetime, timezone
@@ -49,7 +50,7 @@ from app.models.models import (  # noqa: E402
 )
 
 EMAIL = "jagdamba@eduvault.in"
-PASSWORD = "demo123"
+PASSWORD = (os.environ.get("SEED_PHARMACY_PASSWORD") or "").strip()
 SLUG = "jagdamba-medical-store"
 PHONE = "+91 85744 11585"
 ADDRESS = "CHC Hospital Road, Partawal Bazar, District Maharajganj, Uttar Pradesh - 273301"
@@ -330,6 +331,8 @@ def _ensure_catalog(db, school: School, site: SchoolWebsite) -> bool:
 
 
 def main() -> None:
+    if not PASSWORD:
+        raise SystemExit("SEED_PHARMACY_PASSWORD must be set in the environment.")
     init_db()
     db = SessionLocal()
     try:
@@ -353,7 +356,7 @@ def main() -> None:
         print("\nJagdamba Medical Store — pharmacy tenant seed")
         print(f"  changes           : {changes} ({'created' if created else 'already existed'})")
         print(f"  tenant id         : {school.id}")
-        print(f"  login             : {EMAIL} / {PASSWORD}")
+        print(f"  login             : {EMAIL} (password from SEED_PHARMACY_PASSWORD)")
         print(f"  public site       : {base}/pharmacy/{site.slug}")
         print(f"  compliance page   : {base}/pharmacy/{site.slug}/compliance")
         print(f"  price list        : {base}/pharmacy/{site.slug}/catalog")

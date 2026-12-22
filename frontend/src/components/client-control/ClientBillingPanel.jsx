@@ -305,7 +305,7 @@ export default function ClientBillingPanel({ schoolId }) {
         <div className="mt-1.5 flex flex-wrap gap-1">
           {(ent.modules || []).map((key) => (
             <span key={key} className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-              {key}
+              {ent.module_labels?.[key] || key.replace(/_/g, ' ')}
             </span>
           ))}
           {!(ent.modules || []).length && (
@@ -318,7 +318,7 @@ export default function ClientBillingPanel({ schoolId }) {
           <div className="mt-2 space-y-1 border-t border-orange-50 pt-2">
             {Object.entries(ent.module_limits || plan?.module_limits || {}).map(([module, caps]) => (
               <div key={module} className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-600">
-                <span className="font-bold uppercase tracking-wide text-slate-400">{module}</span>
+                <span className="font-bold uppercase tracking-wide text-slate-400">{ent.module_labels?.[module] || module}</span>
                 {Object.entries(caps || {}).map(([capKey, capValue]) => (
                   <span key={capKey} className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-700">
                     {limitText(capKey, capValue, quotaByKey[capKey])}

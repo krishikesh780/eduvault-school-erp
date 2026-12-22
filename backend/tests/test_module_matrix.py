@@ -79,6 +79,50 @@ def test_feature_gated_module_is_dropped_without_its_flag():
     assert gated not in without
 
 
+def test_staff_parent_module_is_seeded_and_healed():
+    """Live DBs must pick up Staff & Roles and the aligned parent labels."""
+    from app.main import app
+    from fastapi.testclient import TestClient
+
+    assert "staff" in BASE_MODULES
+    assert "staff" in PLUGIN_MANIFESTS
+    with TestClient(app) as client:
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"email": "admin@eduvault.in", "password": "admin123"},
+        )
+        assert login.status_code == 200, login.text
+        auth = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        res = client.get("/api/v1/features/admin/modules", headers=auth)
+        assert res.status_code == 200, res.text
+        by_key = {row["module_key"]: row for row in res.json()["modules"]}
+        assert "staff" in by_key, "staff module missing after seed/heal"
+        assert by_key["staff"]["label"] == "Staff & Roles"
+        assert by_key["website"]["label"] == "My Website"
+        assert by_key["notices"]["label"] == "Announcement / Update"
+        assert by_key["inquiries"]["label"] == "Lead / Enquiry"
+        assert "live notices" not in (by_key["students"]["description"] or "").lower()
+
+
+def test_plan_modules_cannot_leak_across_categories():
+    leaked = P.plan_modules_for_category(
+        _Plan('{"all":["overview","website","notices","staff","fees","inventory","attendance"]}'),
+        "tax",
+    )
+    assert "fees" not in leaked
+    assert "inventory" not in leaked
+    assert "attendance" not in leaked
+    pharmacy = P.plan_modules_for_category(
+        _Plan('{"all":["overview","website","staff","inventory","attendance","fees"]}'),
+        "pharmacy",
+    )
+    assert "inventory" in pharmacy
+    assert "attendance" not in pharmacy
+    marketing = P.plan_modules_for_category(_Plan(""), "digital_marketing")
+    assert "admissions" not in marketing
+    assert "inventory" not in marketing
+
+
 @pytest.mark.parametrize(
     "email",
     ["dpia@eduvault.in", "xaviers@eduvault.in", "greenwood@eduvault.in"],

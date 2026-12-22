@@ -6,7 +6,8 @@ import { SkeletonPanel } from '../ui/Loading';
 import { resolveFeatureIcon } from '../../lib/featureIcons';
 
 // Stable section order for the plugin grid — unknown groups keep DB sort order.
-const GROUP_ORDER = ['Campus', 'Operations', 'Members', 'Finance', 'Growth', 'Communication', 'Business'];
+const GROUP_ORDER = ['Platform', 'Campus', 'Operations', 'Members', 'Finance', 'Growth', 'Communication', 'Business'];
+const PARENT_KEYS = new Set(['overview', 'website', 'notices', 'inquiries', 'staff']);
 
 // Quotas where 0 means "not included" instead of "unlimited" (mirrors the backend).
 const ZERO_MEANS_NONE = new Set(['custom_domains']);
@@ -151,8 +152,15 @@ export default function ClientAccessPanel({ schoolId, mode = 'full' }) {
     [catalogLimits],
   );
   // Built-in plugins = platform modules that ship for this business category.
-  const builtinRows = useMemo(() => moduleRows.filter((m) => m.builtin), [moduleRows]);
-  const otherRows = useMemo(() => moduleRows.filter((m) => !m.builtin), [moduleRows]);
+  const parentRows = useMemo(() => moduleRows.filter((m) => PARENT_KEYS.has(m.module_key)), [moduleRows]);
+  const builtinRows = useMemo(
+    () => moduleRows.filter((m) => m.builtin && !PARENT_KEYS.has(m.module_key)),
+    [moduleRows],
+  );
+  const otherRows = useMemo(
+    () => moduleRows.filter((m) => !m.builtin && !PARENT_KEYS.has(m.module_key)),
+    [moduleRows],
+  );
   const toggleModule = (key, on) =>
     setModules((prev) => (on ? [...prev, key] : prev.filter((k) => k !== key)));
   const enabledCount = moduleRows.filter((m) => modules.includes(m.module_key)).length;
@@ -298,14 +306,32 @@ export default function ClientAccessPanel({ schoolId, mode = 'full' }) {
             <p className="text-[10px] text-gray-500">{category.blurb}</p>
           )}
 
+          {parentRows.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400">
+                Parent modules
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                {parentRows.map((m) => (
+                  <ModuleCard
+                    key={m.module_key}
+                    m={m}
+                    checked={modules.includes(m.module_key)}
+                    onToggle={toggleModule}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* ── 1. Built-in plugins for this business category ── */}
           <div className="space-y-2">
             <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400">
-              Built-in for {category.label || 'this category'}
+              Category modules · {category.label || 'this category'}
             </div>
             {builtinRows.length === 0 ? (
               <p className="text-[11px] text-gray-500">
-                This category has no vertical modules yet — only platform modules are available below.
+                This category has no vertical modules yet — only parent modules are listed above.
               </p>
             ) : (
               groupByLabel(builtinRows).map(([group, rows]) => (
@@ -326,30 +352,10 @@ export default function ClientAccessPanel({ schoolId, mode = 'full' }) {
             )}
           </div>
 
-          {/* ── 2. Platform-wide plugins this vertical does not ship ── */}
           {otherRows.length > 0 && (
-            <details className="rounded-md border border-orange-200/60 bg-[#FFFDF9] px-2 py-1.5">
-              <summary className="cursor-pointer text-[10px] font-bold uppercase tracking-wide text-gray-500">
-                Also available ({otherRows.length}) — not built for this category
-              </summary>
-              <div className="mt-1.5 space-y-2">
-                {groupByLabel(otherRows).map(([group, rows]) => (
-                  <div key={group}>
-                    <div className="text-[9px] font-bold uppercase tracking-wide text-gray-400 mb-1">{group}</div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
-                      {rows.map((m) => (
-                        <ModuleCard
-                          key={m.module_key}
-                          m={m}
-                          checked={modules.includes(m.module_key)}
-                          onToggle={toggleModule}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </details>
+            <p className="text-[10px] text-gray-400">
+              Unrelated plugins stay off this category. Assign them from Plugins → All verticals if a client later changes industry.
+            </p>
           )}
 
           {/* ── 3. Plugin slot reserved for future modules ── */}

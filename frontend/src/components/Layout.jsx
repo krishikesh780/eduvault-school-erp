@@ -16,7 +16,6 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
-  UserCog,
   Workflow,
   X,
   RefreshCw,
@@ -315,20 +314,7 @@ export default function Layout({ children }) {
               })
             : fallbackSchoolNav),
           ...(syncNavItem ? [syncNavItem] : []),
-          // Staff is not a feature module: it is an Administration surface gated
-          // by the `manage_staff` permission, so the sidebar follows the codes.
-          {
-            key: 'staff',
-            sortOrder: 9990,
-            to: '/staff',
-            label: 'Staff & Roles',
-            icon: UserCog,
-            perm: 'manage_staff',
-            code: 'staff.read',
-            tour: 'nav-staff',
-            group: 'Administration',
-          },
-          // Billing is not a feature module either: "My Orders" is the client's own
+          // Billing is not a feature module: "My Orders" is the client's own
           // purchase history, gated by the `billing.read` code (owner-only by default).
           {
             key: 'orders',

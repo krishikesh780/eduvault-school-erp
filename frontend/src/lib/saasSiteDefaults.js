@@ -39,6 +39,7 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
   },
   // Navbar links and the landing sections they point at. `false` hides both.
   nav_sections: {
+    home: true,
     features: true,
     product: true,
     designs: true,
@@ -46,6 +47,8 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
     faq: true,
     contact: true,
   },
+  // Order of the navbar links and their landing sections.
+  nav_order: ['home', 'features', 'product', 'designs', 'pricing', 'faq', 'contact'],
   // Sub-blocks inside each landing section. `false` hides just that block.
   landing_blocks: {
     'features.header': true,
@@ -196,25 +199,6 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
     cta_label: 'Browse designs',
     note: 'New categories are added from the admin console — no deploy.',
   },
-  // Comparison against the three real alternatives, kept generic on purpose.
-  comparison: {
-    eyebrow: 'Compare',
-    heading: 'A different shape of project.',
-    subtitle: 'The same outcome — a live website and a way to handle enquiries — without the handoffs.',
-    columns: {
-      smartweb: 'SmartWeb',
-      diy: 'DIY builder',
-      agency: 'Freelancer / agency',
-    },
-    rows: [
-      { label: 'Time to first draft', smartweb: 'Same day', diy: 'Days of setup', agency: '1–3 weeks' },
-      { label: 'Pages written for you', smartweb: 'Nine, industry specific', diy: 'You write everything', agency: 'Yes, after briefing' },
-      { label: 'Design included', smartweb: '40+ themes', diy: 'Template you tune', agency: 'Custom, billed' },
-      { label: 'Enquiry inbox', smartweb: 'Included', diy: 'Plugin or third party', agency: 'Separate quote' },
-      { label: 'Editing later', smartweb: 'From your phone', diy: 'You, in the builder', agency: 'Back to the agency' },
-      { label: 'Ongoing cost', smartweb: 'One monthly plan', diy: 'Subscription + plugins', agency: 'Monthly retainer' },
-    ],
-  },
   // Integrations + platform trust. Two columns of one section.
   integrations: {
     eyebrow: 'Connects to what you already use',
@@ -265,7 +249,6 @@ export const DEFAULT_SAAS_SITE_CONTENT = {
         links: [
           { label: 'Dashboard tour', href: '#product' },
           { label: 'Security and integrations', href: '#trust' },
-          { label: 'Compare', href: '#compare' },
           { label: 'FAQ', href: '#faq' },
         ],
       },
@@ -529,7 +512,6 @@ export function mergeSaasSiteContent(saved) {
     'bento',
     'product',
     'industries',
-    'comparison',
     'integrations',
     'trust',
     'final_cta',
@@ -537,6 +519,27 @@ export function mergeSaasSiteContent(saved) {
     'sticky_cta',
   ];
   Object.keys(base).forEach((sec) => {
+    if (saved[sec] === undefined || saved[sec] === null) return;
+    if (sec === 'nav_order') {
+      const valid = Object.keys(base.nav_sections || {});
+      const order = [];
+      if (Array.isArray(saved.nav_order)) {
+        saved.nav_order.forEach((id) => {
+          if (valid.includes(id) && !order.includes(id)) order.push(id);
+        });
+      }
+      valid.forEach((id) => {
+        if (order.includes(id)) return;
+        if (id === 'home') order.unshift(id);
+        else order.push(id);
+      });
+      if (order.length) base.nav_order = order;
+      return;
+    }
+    if (Array.isArray(base[sec])) {
+      if (Array.isArray(saved[sec])) base[sec] = [...saved[sec]];
+      return;
+    }
     if (!saved[sec] || typeof saved[sec] !== 'object') return;
     if (savedVersion < Number(base.home.copy_version || 1) && STALE_SECTIONS.includes(sec)) {
       base[sec] = { ...base[sec] };

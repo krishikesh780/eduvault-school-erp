@@ -32,7 +32,7 @@ from app.api.v1.catalog import seed_categories
 from app.api.v1.features import seed_feature_modules
 from app.core.audit import write_audit
 from app.core.auth import hash_password, require_admin_perm
-from app.core.catalog import catalog_map
+from app.core.catalog import BASE_MODULES, catalog_map
 from app.core.plugin_registry import (
     PROBES,
     SANDBOX_EMAIL_PREFIX,
@@ -84,7 +84,8 @@ def _categories(db: Session) -> List[Dict[str, Any]]:
                 "key": key,
                 "label": row.get("label") or key,
                 "emoji": row.get("emoji") or "",
-                "module_keys": list(row.get("modules") or row.get("module_keys") or []),
+                "module_keys": list(row.get("modules") or []),
+                "related_keys": list(row.get("module_keys") or []),
                 "module_labels": dict(row.get("module_labels") or {}),
                 "module_groups": dict(row.get("module_groups") or {}),
             }
@@ -94,7 +95,39 @@ def _categories(db: Session) -> List[Dict[str, Any]]:
 
 
 def _categories_for(module_key: str, categories: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    if module_key in BASE_MODULES:
+        return list(categories)
     return [c for c in categories if module_key in c["module_keys"]]
+
+
+def _category_row(categories: List[Dict[str, Any]], category: str) -> Dict[str, Any]:
+    key = (category or "").strip().lower()
+    row = next((c for c in categories if c["key"] == key), None)
+    if not row:
+        raise HTTPException(status_code=400, detail="Unknown business category.")
+    return row
+
+
+def _pick_plugin_category(
+    module_key: str,
+    categories: List[Dict[str, Any]],
+    requested: str = "",
+) -> Dict[str, Any]:
+    cats = _categories_for(module_key, categories)
+    if not cats:
+        raise HTTPException(status_code=400, detail="This plugin is not shipped in any business category yet.")
+    wanted = (requested or "").strip().lower()
+    if not wanted:
+        return cats[0]
+    match = next((c for c in cats if c["key"] == wanted), None)
+    if not match:
+        raise HTTPException(status_code=400, detail="This plugin is not shipped for that business category.")
+    return match
+
+
+def _sandbox_site_slug(db: Session, school: School, category: str) -> str:
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    return (site.slug if site and site.slug else f"sandbox-{category}")[:90]
 
 
 def _cfg(module: FeatureModule) -> Dict[str, Any]:
@@ -281,8 +314,11 @@ def _ensure_sandbox_locked(db: Session, category: str, label: str) -> tuple:
                 slug=slug,
                 brand_name=f"{label} Sandbox",
                 theme_color="royal",
+                is_published=True,
             )
         )
+    elif not site.is_published:
+        site.is_published = True
     db.commit()
     db.refresh(school)
 
@@ -351,7 +387,8 @@ def plugin_registry(category: str = "", q: str = "", db: Session = Depends(get_d
         cats = _categories_for(module.module_key, categories)
         cfg = _cfg(module)
         last_test = cfg.get("last_test") if isinstance(cfg.get("last_test"), dict) else None
-        primary = cats[0] if cats else None
+        selected = next((c for c in cats if c["key"] == wanted_category), None) if wanted_category else None
+        primary = selected or (cats[0] if cats else None)
         label = (primary or {}).get("module_labels", {}).get(module.module_key) or module.label
         group = (primary or {}).get("module_groups", {}).get(module.module_key) or module.group_label
         enabled_count = sum(
@@ -359,7 +396,12 @@ def plugin_registry(category: str = "", q: str = "", db: Session = Depends(get_d
             for c in clients
             if enabled.get(c.id, {}).get(module.module_key, bool(module.default_enabled))
         )
-        sandbox = db.query(School).filter(School.email == _sandbox_email(cats[0]["key"])).first() if cats else None
+        sandbox_cat = selected or (cats[0] if cats else None)
+        sandbox = (
+            db.query(School).filter(School.email == _sandbox_email(sandbox_cat["key"])).first()
+            if sandbox_cat
+            else None
+        )
         all_items.append(
             {
                 "module_key": module.module_key,
@@ -373,6 +415,7 @@ def plugin_registry(category: str = "", q: str = "", db: Session = Depends(get_d
                 "summary": manifest.get("summary") or module.description or "",
                 "is_active": bool(module.is_active),
                 "is_core": bool(module.is_core),
+                "is_parent": module.module_key in BASE_MODULES,
                 "default_enabled": bool(module.default_enabled),
                 "stage": stage_of(module.module_key, bool(module.is_core), cfg),
                 "has_manifest": bool(manifest),
@@ -409,7 +452,11 @@ def plugin_registry(category: str = "", q: str = "", db: Session = Depends(get_d
     category_meta = []
     for c in categories:
         members = [
-            {"module_key": i["module_key"], "label": i["label"], "has_form": i["has_form"]}
+            {
+                "module_key": i["module_key"],
+                "label": (c.get("module_labels") or {}).get(i["module_key"]) or i["label_global"] or i["label"],
+                "has_form": i["has_form"],
+            }
             for i in all_items
             if c["key"] in {x["key"] for x in i["categories"]}
         ]
@@ -430,12 +477,13 @@ def plugin_registry(category: str = "", q: str = "", db: Session = Depends(get_d
 
 
 @router.get("/admin/registry/{module_key}", dependencies=MANAGE)
-def plugin_detail(module_key: str, db: Session = Depends(get_db)):
+def plugin_detail(module_key: str, category: str = "", db: Session = Depends(get_db)):
     _seed(db)
     module = _module_or_404(db, module_key)
     manifest = manifest_for(module_key) or {}
     categories = _categories(db)
     cats = _categories_for(module_key, categories)
+    primary = _pick_plugin_category(module_key, categories, category) if cats else None
     cfg = _cfg(module)
     clients = [c for c in _client_rows(db) if not is_sandbox(c)]
     enabled = _enabled_map(db)
@@ -458,12 +506,13 @@ def plugin_detail(module_key: str, db: Session = Depends(get_db)):
     rows.sort(key=lambda r: (not r["category_match"], r["name"].lower()))
 
     sandbox = (
-        db.query(School).filter(School.email == _sandbox_email(cats[0]["key"])).first() if cats else None
+        db.query(School).filter(School.email == _sandbox_email(primary["key"])).first() if primary else None
     )
+    label_source = primary or (cats[0] if cats else None)
     return {
         "plugin": {
             "module_key": module.module_key,
-            "label": (cats[0]["module_labels"].get(module_key) if cats else "") or module.label,
+            "label": (label_source["module_labels"].get(module_key) if label_source else "") or module.label,
             "label_global": module.label,
             "description": module.description or "",
             "summary": manifest.get("summary") or module.description or "",
@@ -496,11 +545,13 @@ def plugin_detail(module_key: str, db: Session = Depends(get_db)):
                 "name": sandbox.school_name,
                 "email": sandbox.email,
                 "category": sandbox.business_category,
+                "website_slug": _sandbox_site_slug(db, sandbox, sandbox.business_category or ""),
                 "exists": True,
             }
             if sandbox
             else None
         ),
+        "active_category": primary["key"] if primary else "",
     }
 
 
@@ -550,20 +601,43 @@ _STAGE_NOTE = {
 }
 
 
+def _preview_token_payload(
+    db: Session,
+    school: School,
+    primary: Dict[str, Any],
+    issued: Dict[str, Any],
+    module_key: str,
+    tenant_path: str,
+    form: Any = None,
+) -> Dict[str, Any]:
+    slug = _sandbox_site_slug(db, school, primary["key"])
+    return {
+        **issued,
+        "category": primary["key"],
+        "category_label": primary["label"],
+        "school_name": school.school_name,
+        "module_key": module_key,
+        "module_path": tenant_path,
+        "tenant_path": tenant_path,
+        "website_slug": slug,
+        "public_path": f"/school/{slug}",
+        "form": form,
+        "notice": "Preview token is scoped to this sandbox tenant only; writes never reach a real client.",
+    }
+
+
 @router.post("/admin/registry/{module_key}/sandbox", dependencies=MANAGE)
 def open_plugin_sandbox(
     module_key: str,
     request: Request,
+    category: str = "",
     db: Session = Depends(get_db),
     actor: dict = Depends(require_admin_perm("manage_schools")),
 ):
-    """Test tenant for this plugin's primary category, with its modules enabled."""
+    """Test tenant for this plugin's chosen category, with its modules enabled."""
     module = _module_or_404(db, module_key)
     categories = _categories(db)
-    cats = _categories_for(module_key, categories)
-    if not cats:
-        raise HTTPException(status_code=400, detail="This plugin is not shipped in any business category yet.")
-    primary = cats[0]
+    primary = _pick_plugin_category(module_key, categories, category)
     school, password = _ensure_sandbox(db, primary["key"], primary["label"])
     _enable_all(db, school, [module_key], primary["module_keys"])
     write_audit(
@@ -575,6 +649,7 @@ def open_plugin_sandbox(
         meta={"category": primary["key"]},
     )
     base = str(getattr(request.base_url, "replace", lambda *a: "")() or "").rstrip("/")
+    slug = _sandbox_site_slug(db, school, primary["key"])
     return {
         "sandbox": {
             "school_id": school.id,
@@ -585,7 +660,8 @@ def open_plugin_sandbox(
             "category_label": primary["label"],
             "login_url": "/login",
             "module_path": manifest_for(module_key).get("page") or module.path or "",
-            "website_slug": f"sandbox-{primary['key']}",
+            "website_slug": slug,
+            "public_path": f"/school/{slug}",
         },
         "notice": "Sandbox credentials are shown once. Opening the sandbox again rotates the password.",
         "base_url": base,
@@ -596,6 +672,7 @@ def open_plugin_sandbox(
 def sandbox_preview_token(
     module_key: str,
     request: Request,
+    category: str = "",
     db: Session = Depends(get_db),
     actor: dict = Depends(require_admin_perm("manage_schools")),
 ):
@@ -605,10 +682,7 @@ def sandbox_preview_token(
 
     module = _module_or_404(db, module_key)
     categories = _categories(db)
-    cats = _categories_for(module_key, categories)
-    if not cats:
-        raise HTTPException(status_code=400, detail="This plugin is not shipped in any business category yet.")
-    primary = cats[0]
+    primary = _pick_plugin_category(module_key, categories, category)
     school, _password = _ensure_sandbox(db, primary["key"], primary["label"])
     _enable_all(db, school, [module_key], primary["module_keys"])
     issued = issue_sandbox_token(db, school, request)
@@ -624,17 +698,34 @@ def sandbox_preview_token(
     tenant_path = (manifest_for(module_key) or {}).get("page") or module.path or ""
     if not tenant_path:
         tenant_path = f"/module/{module_key}"
-    return {
-        **issued,
-        "category": primary["key"],
-        "category_label": primary["label"],
-        "school_name": school.school_name,
-        "module_path": tenant_path,
-        # The real client route the console opens in a preview tab.
-        "tenant_path": tenant_path,
-        "form": form,
-        "notice": "Preview token is scoped to this sandbox tenant only; writes never reach a real client.",
-    }
+    return _preview_token_payload(db, school, primary, issued, module_key, tenant_path, form)
+
+
+@router.post("/admin/sandbox/{category}/token", dependencies=MANAGE)
+def vertical_sandbox_token(
+    category: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: dict = Depends(require_admin_perm("manage_schools")),
+):
+    """Open the whole vertical: sandbox tenant with exactly that category's modules."""
+    from app.api.v1.auth import issue_sandbox_token
+
+    _seed(db)
+    categories = _categories(db)
+    primary = _category_row(categories, category)
+    school, _password = _ensure_sandbox(db, primary["key"], primary["label"])
+    _enable_all(db, school, [], primary["module_keys"])
+    issued = issue_sandbox_token(db, school, request)
+    write_audit(
+        db,
+        "plugin.sandbox.token",
+        actor_user_id=_audit_meta(actor),
+        school_id=school.id,
+        target=primary["key"],
+        meta={"category": primary["key"], "vertical": True, "expires_in": issued["expires_in"]},
+    )
+    return _preview_token_payload(db, school, primary, issued, "overview", "/dashboard")
 
 
 # Tables that define the sandbox tenant itself (site, theme, catalog setup).
@@ -677,6 +768,7 @@ def _reset_tables_for(module_key: str, cats: List[dict]) -> List[str]:
 @router.post("/admin/registry/{module_key}/sandbox/reset", dependencies=MANAGE)
 def sandbox_reset_data(
     module_key: str,
+    category: str = "",
     db: Session = Depends(get_db),
     actor: dict = Depends(require_admin_perm("manage_schools")),
 ):
@@ -688,14 +780,12 @@ def sandbox_reset_data(
     _module_or_404(db, module_key)
     categories = _categories(db)
     cats = _categories_for(module_key, categories)
-    if not cats:
-        raise HTTPException(status_code=400, detail="This plugin is not shipped in any business category yet.")
-    primary = cats[0]
+    primary = _pick_plugin_category(module_key, categories, category)
     school = db.query(School).filter(School.email == _sandbox_email(primary["key"])).first()
     if school is None or not is_sandbox_school(school):
         return {"deleted": 0, "tables": [], "school_id": None, "message": "No sandbox data yet."}
 
-    tables = _reset_tables_for(module_key, cats)
+    tables = _reset_tables_for(module_key, [primary] if (category or "").strip() else cats)
     inspector = inspect(engine)
     deleted_total = 0
     cleared: List[Dict[str, Any]] = []

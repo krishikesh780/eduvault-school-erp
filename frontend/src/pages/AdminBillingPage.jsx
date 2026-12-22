@@ -6,7 +6,9 @@ import {
   BadgeIndianRupee,
   BellRing,
   CalendarClock,
+  Check,
   CheckCircle2,
+  ChevronLeft,
   ChevronRight,
   Copy,
   CreditCard,
@@ -76,6 +78,49 @@ const STATUS_LABEL = {
   expired: 'Expired',
 };
 
+const PLAN_STEPS = [
+  { id: 1, label: 'Basics & Pricing', hint: 'Name, price, cycle & visibility' },
+  { id: 2, label: 'Features & AI Quota', hint: 'AI quota, quotas & feature toggles' },
+  { id: 3, label: 'Modules Included', hint: 'Which modules & caps this plan unlocks' },
+  { id: 4, label: 'Card Copy & Review', hint: 'Included / not included lines & preview' },
+];
+
+const MODULE_FEATURE_MAP = {
+  automation: 'email_automation',
+  inquiries: 'inquiry_dashboard',
+};
+const FEATURE_MODULE_MAP = {
+  email_automation: 'automation',
+  inquiry_dashboard: 'inquiries',
+};
+
+const FEATURE_GROUPS = [
+  {
+    title: 'AI Writing',
+    description: 'AI writes content on all pages; one write drafts the whole website.',
+    quotaKeys: ['ai_generations_per_month'],
+    featureKeys: ['ai_studio'],
+  },
+  {
+    title: 'Website & Design',
+    description: 'Theme editor, page editing and theme analytics.',
+    quotaKeys: [],
+    featureKeys: ['theme_editor', 'site_editor', 'theme_reports'],
+  },
+  {
+    title: 'Team & Access',
+    description: 'Seats, domains, integrations and white label.',
+    quotaKeys: ['staff_seats', 'custom_domains'],
+    featureKeys: ['team_roles', 'api_access', 'white_label', 'plugins', 'priority_support', 'setup_support'],
+  },
+  {
+    title: 'Communication & Marketing',
+    description: 'Enquiries, email and booking capabilities.',
+    quotaKeys: [],
+    featureKeys: ['email_send', 'email_automation', 'email_scheduler', 'appointment_booking', 'inquiry_dashboard'],
+  },
+];
+
 const CYCLES = [
   { id: 'monthly', label: 'Monthly' },
   { id: 'quarterly', label: 'Quarterly' },
@@ -119,7 +164,7 @@ function Chip({ status, children }) {
   );
 }
 
-function Modal({ open, onClose, title, subtitle, children, wide = false, footer = null }) {
+function Modal({ open, onClose, title, subtitle, children, wide = false, footer = null, bodyId = undefined }) {
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 sm:p-6">
@@ -140,7 +185,7 @@ function Modal({ open, onClose, title, subtitle, children, wide = false, footer 
             <X className="h-4 w-4" />
           </button>
         </div>
-        <div className="max-h-[74vh] overflow-y-auto px-5 py-4">{children}</div>
+        <div id={bodyId} className="max-h-[74vh] overflow-y-auto px-5 py-4">{children}</div>
         {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-orange-100 px-5 py-3">{footer}</div>}
       </div>
     </div>
@@ -239,6 +284,9 @@ export default function AdminBillingPage() {
   const [payTarget, setPayTarget] = useState(null);
   const [payForm, setPayForm] = useState({ amount: '', method: 'upi', reference: '', paid_on: todayIso(), note: '' });
   const [planEditor, setPlanEditor] = useState(null);
+  const [planStep, setPlanStep] = useState(1);
+  const [planMaxStep, setPlanMaxStep] = useState(1);
+  const [planError, setPlanError] = useState('');
   // Card lines for the unsaved draft, straight from the same server helper the
   // saved plan and `/public/plans` use — the preview cannot invent its own list.
   const [planPreview, setPlanPreview] = useState(null);
@@ -275,6 +323,8 @@ export default function AdminBillingPage() {
           .map((line) => line.trim())
           .filter(Boolean),
         limits: planEditor.limits || {},
+        modules: planEditor.modules || [],
+        modules_by_category: planEditor.modules_by_category || {},
       }
     : null;
   const previewKey = previewDraft ? JSON.stringify(previewDraft) : '';
@@ -988,51 +1038,216 @@ export default function AdminBillingPage() {
   }
 
   // Module entitlement editor: "all" categories or one vertical at a time.
-  function activeModules(editor) {
+  function activeModulesFor(editor, tab) {
     if (!editor) return [];
-    if (editor.moduleTab === 'all') return editor.modules || [];
-    return (editor.modules_by_category || {})[editor.moduleTab] || [];
+    if (tab === 'all') return editor.modules || [];
+    const byCat = editor.modules_by_category || {};
+    if (Object.prototype.hasOwnProperty.call(byCat, tab)) return byCat[tab] || [];
+    return editor.modules || [];
+  }
+
+  function activeModules(editor) {
+    return activeModulesFor(editor, editor?.moduleTab || 'all');
+  }
+
+  function moduleDefaultsForTab(tab, limits = {}) {
+    const categories = catalog?.categories || [];
+    const raw = tab === 'all'
+      ? [...new Set(categories.flatMap((c) => c.modules || []))]
+      : [...(categories.find((c) => c.key === tab)?.modules || [])];
+    const out = raw.filter((key) => {
+      const flag = MODULE_FEATURE_MAP[key];
+      return !flag || Boolean(limits?.[flag]);
+    });
+    Object.entries(MODULE_FEATURE_MAP).forEach(([mod, flag]) => {
+      if (limits?.[flag] && !out.includes(mod)) out.push(mod);
+    });
+    return [...new Set(out)];
+  }
+
+  function moduleActivatedByDefault(editor, key, tab) {
+    const flag = MODULE_FEATURE_MAP[key];
+    if (flag) return Boolean(editor?.limits?.[flag]);
+    const categories = catalog?.categories || [];
+    if (tab === 'all') {
+      return categories.length > 0 && categories.every((c) => (c.modules || []).includes(key));
+    }
+    return Boolean((categories.find((c) => c.key === tab)?.modules || []).includes(key));
+  }
+
+  function isModulePicked(editor, key) {
+    if (!editor) return false;
+    const tab = editor.moduleTab || 'all';
+    const byCat = editor.modules_by_category || {};
+    const hasExplicit = tab === 'all'
+      ? (editor.modules || []).length > 0
+      : Object.prototype.hasOwnProperty.call(byCat, tab) || (editor.modules || []).length > 0;
+    if (hasExplicit) return activeModulesFor(editor, tab).includes(key);
+    return moduleActivatedByDefault(editor, key, tab);
+  }
+
+  function withModuleInExplicitLists(editor, mod, on) {
+    const modules = [...(editor.modules || [])];
+    const byCat = {};
+    let changed = false;
+    if (modules.length > 0) {
+      const idx = modules.indexOf(mod);
+      if (on && idx < 0) { modules.push(mod); changed = true; }
+      if (!on && idx >= 0) { modules.splice(idx, 1); changed = true; }
+    }
+    Object.entries(editor.modules_by_category || {}).forEach(([cat, list]) => {
+      const next = [...(list || [])];
+      const idx = next.indexOf(mod);
+      if (on && idx < 0) { next.push(mod); changed = true; }
+      if (!on && idx >= 0) { next.splice(idx, 1); changed = true; }
+      byCat[cat] = next;
+    });
+    if (!changed) return editor;
+    return { ...editor, modules, modules_by_category: byCat };
   }
 
   function toggleModule(key) {
     setPlanEditor((prev) => {
       if (!prev) return prev;
       const tab = prev.moduleTab || 'all';
-      const current = tab === 'all'
-        ? [...(prev.modules || [])]
-        : [...((prev.modules_by_category || {})[tab] || [])];
-      const index = current.indexOf(key);
-      if (index >= 0) current.splice(index, 1);
-      else current.push(key);
-      if (tab === 'all') return { ...prev, modules: current };
-      return { ...prev, modules_by_category: { ...(prev.modules_by_category || {}), [tab]: current } };
+      const nextValue = !isModulePicked(prev, key);
+      const featureKey = MODULE_FEATURE_MAP[key];
+      if (featureKey) {
+        const limits = { ...(prev.limits || {}), [featureKey]: nextValue };
+        if (featureKey === 'email_automation' && !nextValue) limits.email_scheduler = false;
+        let next = { ...prev, limits };
+        const hasExplicit = (next.modules || []).length > 0
+          || Object.keys(next.modules_by_category || {}).length > 0;
+        if (hasExplicit) next = withModuleInExplicitLists(next, key, nextValue);
+        return next;
+      }
+      const categories = catalog?.categories || [];
+      const byCat = { ...(prev.modules_by_category || {}) };
+      const globalModules = [...(prev.modules || [])];
+      const anyExplicit = globalModules.length > 0 || Object.keys(byCat).length > 0;
+      if (tab === 'all') {
+        if (!anyExplicit) {
+          categories.forEach((cat) => {
+            const list = moduleDefaultsForTab(cat.key, prev.limits);
+            const idx = list.indexOf(key);
+            if (nextValue && idx < 0) list.push(key);
+            if (!nextValue && idx >= 0) list.splice(idx, 1);
+            byCat[cat.key] = list;
+          });
+          return { ...prev, modules_by_category: byCat };
+        }
+        if (globalModules.length > 0) {
+          const idx = globalModules.indexOf(key);
+          if (nextValue && idx < 0) globalModules.push(key);
+          if (!nextValue && idx >= 0) globalModules.splice(idx, 1);
+        }
+        const globalStill = globalModules.length > 0;
+        categories.forEach((cat) => {
+          const hasOverride = Object.prototype.hasOwnProperty.call(byCat, cat.key);
+          if (!hasOverride && globalStill) return;
+          const list = hasOverride ? [...(byCat[cat.key] || [])] : moduleDefaultsForTab(cat.key, prev.limits);
+          const idx = list.indexOf(key);
+          if (nextValue && idx < 0) list.push(key);
+          if (!nextValue && idx >= 0) list.splice(idx, 1);
+          byCat[cat.key] = list;
+        });
+        return { ...prev, modules: globalModules, modules_by_category: byCat };
+      }
+      let current;
+      if (Object.prototype.hasOwnProperty.call(byCat, tab)) {
+        current = [...(byCat[tab] || [])];
+      } else if (globalModules.length > 0) {
+        current = [...globalModules];
+      } else {
+        current = moduleDefaultsForTab(tab, prev.limits);
+      }
+      const idx = current.indexOf(key);
+      if (nextValue && idx < 0) current.push(key);
+      if (!nextValue && idx >= 0) current.splice(idx, 1);
+      byCat[tab] = current;
+      return { ...prev, modules_by_category: byCat };
     });
   }
 
   function presetCategoryModules(tab) {
-    const categories = catalog?.categories || [];
-    const keys = tab === 'all'
-      ? [...new Set(categories.flatMap((c) => c.modules || []))]
-      : [...(categories.find((c) => c.key === tab)?.modules || [])];
-    setPlanEditor((prev) => (prev ? { ...prev, moduleTab: tab, modules: tab === 'all' ? keys : prev.modules, modules_by_category: tab === 'all' ? prev.modules_by_category : { ...(prev.modules_by_category || {}), [tab]: keys } } : prev));
-  }
-
-  // The free-tier floor: overview, website and notices. Inquiries are sold
-  // with the paid plans, so they are deliberately not part of this bundle.
-  function presetBaseModules(tab) {
-    const base = ['overview', 'website', 'notices'];
     setPlanEditor((prev) => {
       if (!prev) return prev;
-      if (tab === 'all') return { ...prev, moduleTab: tab, modules: base, modules_by_category: {} };
+      const categories = catalog?.categories || [];
+      if (tab === 'all') {
+        const byCat = {};
+        categories.forEach((cat) => {
+          byCat[cat.key] = moduleDefaultsForTab(cat.key, prev.limits);
+        });
+        return { ...prev, moduleTab: tab, modules: [], modules_by_category: byCat };
+      }
       return {
         ...prev,
+        moduleTab: tab,
+        modules_by_category: { ...(prev.modules_by_category || {}), [tab]: moduleDefaultsForTab(tab, prev.limits) },
+      };
+    });
+  }
+
+  // The free-tier floor: overview, website, announcements and staff. Inquiries
+  // are sold with the paid plans, so they are deliberately not part of this bundle.
+  function presetBaseModules(tab) {
+    const base = ['overview', 'website', 'notices', 'staff'];
+    setPlanEditor((prev) => {
+      if (!prev) return prev;
+      const limits = {
+        ...(prev.limits || {}),
+        inquiry_dashboard: false,
+        email_automation: false,
+        email_scheduler: false,
+      };
+      if (tab === 'all') return { ...prev, limits, moduleTab: tab, modules: base, modules_by_category: {} };
+      return {
+        ...prev,
+        limits,
         moduleTab: tab,
         modules_by_category: { ...(prev.modules_by_category || {}), [tab]: base },
       };
     });
   }
 
+  function resetPlanSteps() {
+    setPlanStep(1);
+    setPlanMaxStep(1);
+    setPlanError('');
+  }
+
+  function goPlanStep(step) {
+    if (step < 1 || step > PLAN_STEPS.length) return;
+    if (step > planMaxStep) return;
+    setPlanStep(step);
+    const body = document.getElementById('plan-editor-body');
+    if (body) body.scrollTop = 0;
+  }
+
+  function nextPlanStep() {
+    if (planStep === 1) {
+      if (!String(planEditor?.name || '').trim()) {
+        setPlanError('Plan name is required before continuing.');
+        return;
+      }
+      setPlanError('');
+    }
+    const next = Math.min(PLAN_STEPS.length, planStep + 1);
+    setPlanStep(next);
+    setPlanMaxStep((prev) => Math.max(prev, next));
+    const body = document.getElementById('plan-editor-body');
+    if (body) body.scrollTop = 0;
+  }
+
+  function prevPlanStep() {
+    setPlanError('');
+    setPlanStep((prev) => Math.max(1, prev - 1));
+    const body = document.getElementById('plan-editor-body');
+    if (body) body.scrollTop = 0;
+  }
+
   function newPlan() {
+    resetPlanSteps();
     setPlanEditor({
       id: null,
       code: '',
@@ -1054,6 +1269,7 @@ export default function AdminBillingPage() {
   }
 
   function editPlan(plan) {
+    resetPlanSteps();
     setPlanEditor({
       ...plan,
       features_text: (plan.features || []).join('\n'),
@@ -1061,13 +1277,32 @@ export default function AdminBillingPage() {
       limits: { ...defaultLimits(), ...(plan.limits || {}) },
       modules: [...(plan.modules || [])],
       modules_by_category: { ...(plan.modules_by_category || {}) },
-      moduleTab: 'all',
+      moduleTab: ((plan.modules || []).length || Object.keys(plan.modules_by_category || {}).length)
+        ? 'all'
+        : ((catalog?.categories || [])[0]?.key || 'all'),
       custom_price: Boolean(plan.custom_price),
     });
   }
 
   function setLimit(key, value) {
-    setPlanEditor((prev) => ({ ...prev, limits: { ...(prev.limits || {}), [key]: value } }));
+    setPlanEditor((prev) => {
+      if (!prev) return prev;
+      const limits = { ...(prev.limits || {}), [key]: value };
+      if (key === 'email_scheduler' && value) limits.email_automation = true;
+      if (key === 'email_automation' && !value) limits.email_scheduler = false;
+      let next = { ...prev, limits };
+      const hasExplicit = (next.modules || []).length > 0
+        || Object.keys(next.modules_by_category || {}).length > 0;
+      if (hasExplicit) {
+        if (key === 'inquiry_dashboard') {
+          next = withModuleInExplicitLists(next, FEATURE_MODULE_MAP.inquiry_dashboard, Boolean(value));
+        }
+        if (key === 'email_automation' || (key === 'email_scheduler' && value)) {
+          next = withModuleInExplicitLists(next, FEATURE_MODULE_MAP.email_automation, Boolean(limits.email_automation));
+        }
+      }
+      return next;
+    });
   }
 
   // Rewrite the marketing bullets from the limits the backend enforces, using
@@ -2455,6 +2690,17 @@ export default function AdminBillingPage() {
                 ))}
               </div>
               <p className="mt-2 text-[10px] text-slate-400">These values override the plan for this client only. 0 = unlimited.</p>
+              <div className="mt-3 flex flex-wrap gap-1">
+                {(clientDetail.entitlements?.modules || []).map((key) => {
+                  const cat = (catalog?.categories || []).find((c) => c.key === clientDetail.client?.category);
+                  const global = (catalog?.modules || []).find((row) => row.key === key);
+                  return (
+                    <span key={key} className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                      {clientDetail.entitlements?.module_labels?.[key] || cat?.module_labels?.[key] || global?.label || key}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="rounded-xl border border-orange-100 p-4">
@@ -2983,121 +3229,280 @@ export default function AdminBillingPage() {
       <Modal
         open={Boolean(planEditor)}
         onClose={() => setPlanEditor(null)}
-        title={planEditor?.id ? 'Edit plan' : 'New plan'}
-        subtitle="Plans are the top of the billing funnel"
+        wide
+        bodyId="plan-editor-body"
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            <span>{planEditor?.id ? 'Edit plan' : 'New plan'}</span>
+            {planEditor?.name ? <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">{planEditor.name}</span> : null}
+            <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold text-[#EE6330]">
+              {planEditor?.custom_price ? 'Custom' : `₹${Number(planEditor?.price || 0)}`}
+            </span>
+            {planEditor?.is_active ? (
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">Active</span>
+            ) : (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">Inactive</span>
+            )}
+            {planEditor?.is_public ? (
+              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700">Public</span>
+            ) : (
+              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-500">Hidden</span>
+            )}
+          </span>
+        }
+        subtitle={`Step ${planStep} of ${PLAN_STEPS.length} — ${PLAN_STEPS[planStep - 1].hint}`}
         footer={
           <>
             <button type="button" onClick={() => setPlanEditor(null)} className="rounded-full border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600">
               Cancel
             </button>
-            <button
-              type="button"
-              onClick={savePlan}
-              disabled={busy === 'plan'}
-              className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#F59E0B] to-[#EE6330] px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
-            >
-              {busy === 'plan' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-              Save plan
-            </button>
+            <span className="mr-auto text-[10px] text-slate-400">
+              {planStep > 1 ? `Step ${planStep} of ${PLAN_STEPS.length}` : 'All changes apply after Save plan'}
+            </span>
+            {planStep > 1 && (
+              <button
+                type="button"
+                onClick={prevPlanStep}
+                className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" /> Back
+              </button>
+            )}
+            {planStep < PLAN_STEPS.length ? (
+              <button
+                type="button"
+                onClick={nextPlanStep}
+                className="inline-flex items-center gap-1 rounded-full bg-[#1D2B4F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#EE6330]"
+              >
+                Next <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={savePlan}
+                disabled={busy === 'plan'}
+                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#F59E0B] to-[#EE6330] px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
+              >
+                {busy === 'plan' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                Save plan
+              </button>
+            )}
           </>
         }
       >
         {planEditor && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Plan name">
-              <input value={planEditor.name} onChange={(event) => setPlanEditor((prev) => ({ ...prev, name: event.target.value }))} className={inputClass} />
-            </Field>
-            <Field label="Code" hint="Leave blank to derive from the name.">
-              <input value={planEditor.code} onChange={(event) => setPlanEditor((prev) => ({ ...prev, code: event.target.value }))} className={inputClass} />
-            </Field>
-            <Field label="Price (₹)">
-              <input type="number" value={planEditor.price ?? ''} onChange={(event) => setPlanEditor((prev) => ({ ...prev, price: event.target.value }))} className={inputClass} />
-            </Field>
-            <Field label="Billing cycle">
-              <select value={planEditor.billing_cycle} onChange={(event) => setPlanEditor((prev) => ({ ...prev, billing_cycle: event.target.value }))} className={inputClass}>
-                {CYCLES.map((cycle) => (
-                  <option key={cycle.id} value={cycle.id}>{cycle.label}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="Proration on a plan switch" hint="Empty = follow Billing → Settings.">
-              <select
-                value={planEditor.proration_policy || ''}
-                onChange={(event) => setPlanEditor((prev) => ({ ...prev, proration_policy: event.target.value }))}
-                className={inputClass}
-              >
-                <option value="">Inherit platform default</option>
-                <option value="prorate">Prorate this plan</option>
-                <option value="none">Never prorate</option>
-              </select>
-            </Field>
-            <Field label="Description" className="sm:col-span-2">
-              <textarea rows={2} value={planEditor.description} onChange={(event) => setPlanEditor((prev) => ({ ...prev, description: event.target.value }))} className={inputClass} />
-            </Field>
-            <Field label="Features (one per line)" className="sm:col-span-2">
-              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[10px] text-slate-400">
-                  Shown in this order. The card tops the list up from the entitlements below.
-                </span>
-                <button
-                  type="button"
-                  onClick={generateBullets}
-                  className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-white px-2.5 py-1 text-[10px] font-bold text-[#EE6330] hover:bg-orange-50"
-                >
-                  <Sparkles className="h-3 w-3" /> Generate from entitlements
-                </button>
-              </div>
-              <textarea rows={5} value={planEditor.features_text} onChange={(event) => setPlanEditor((prev) => ({ ...prev, features_text: event.target.value }))} className={inputClass} />
-            </Field>
-            <Field
-              label="Not included (one per line — shown struck through on the card)"
-              hint="Shown exactly as typed, in this order. Leave empty to derive the crossed-out list from the entitlements."
-              className="sm:col-span-2"
-            >
-              <textarea rows={3} value={planEditor.not_included_text || ''} onChange={(event) => setPlanEditor((prev) => ({ ...prev, not_included_text: event.target.value }))} className={inputClass} />
-            </Field>
-            <div className="sm:col-span-2 rounded-xl border border-orange-100 bg-[#FFF9F5] p-3">
-              <div className="flex items-center gap-2">
-                <Settings2 className="h-3.5 w-3.5 text-[#EE6330]" />
-                <div className="text-xs font-bold text-[#1D2B4F]">Plan entitlements</div>
-                <span className="text-[10px] text-slate-400">0 = unlimited · enforced by the backend · theme caps live under the Website module</span>
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {(catalog?.quotas || []).filter((row) => !moduleBoundQuotaKeys().has(row.key)).map((row) => (
-                  <label key={row.key} className="block">
-                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{row.label}</span>
-                    <input
-                      type="number"
-                      min="0"
-                      value={planEditor.limits?.[row.key] ?? 0}
-                      onChange={(event) => setLimit(row.key, Math.max(0, Number(event.target.value || 0)))}
-                      className={`${inputClass} mt-1`}
-                    />
-                  </label>
-                ))}
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {(catalog?.features || []).map((row) => (
-                  <label key={row.key} className="inline-flex items-center gap-2 rounded-lg bg-white px-2 py-1.5 text-[11px] font-semibold text-slate-600" title={row.hint}>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(planEditor.limits?.[row.key])}
-                      onChange={(event) => setLimit(row.key, event.target.checked)}
-                      className="h-3.5 w-3.5 accent-[#EE6330]"
-                    />
-                    {row.label}
-                  </label>
-                ))}
-              </div>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {PLAN_STEPS.map((step) => {
+                const active = planStep === step.id;
+                const done = step.id < planStep;
+                const reachable = step.id <= planMaxStep;
+                return (
+                  <button
+                    key={step.id}
+                    type="button"
+                    onClick={() => goPlanStep(step.id)}
+                    disabled={!reachable}
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                      active
+                        ? 'border-[#EE6330] bg-[#FFF7ED] text-[#1D2B4F]'
+                        : done
+                          ? 'border-emerald-200 bg-emerald-50/60 text-[#1D2B4F]'
+                          : reachable
+                            ? 'border-slate-200 bg-white text-slate-600'
+                            : 'border-slate-100 bg-slate-50 text-slate-300'
+                    }`}
+                  >
+                    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${active ? 'bg-[#EE6330] text-white' : done ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'}`}>
+                      {done ? <Check className="h-3 w-3" /> : step.id}
+                    </span>
+                    <span>
+                      <span className="block text-[11px] font-bold">{step.label}</span>
+                      <span className="block text-[9px] text-slate-400">{step.hint}</span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-            <div className="sm:col-span-2 rounded-xl border border-orange-100 bg-[#FFF9F5] p-3">
+
+            {planStep === 1 && (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-orange-100 bg-[#FFF9F5] p-3">
+                  <div className="text-xs font-bold text-[#1D2B4F]">Plan basics</div>
+                  <p className="mt-0.5 text-[10px] text-slate-400">Name and describe the plan. The code is used internally and in URLs.</p>
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field label="Plan name *">
+                      <input
+                        value={planEditor.name}
+                        onChange={(event) => {
+                          setPlanError('');
+                          setPlanEditor((prev) => ({ ...prev, name: event.target.value }));
+                        }}
+                        className={inputClass}
+                      />
+                      {planError ? <span className="mt-1 block text-[10px] font-semibold text-rose-600">{planError}</span> : null}
+                    </Field>
+                    <Field label="Code" hint="Leave blank to derive from the name.">
+                      <input value={planEditor.code} onChange={(event) => setPlanEditor((prev) => ({ ...prev, code: event.target.value }))} className={inputClass} />
+                    </Field>
+                    <Field label="Description" className="sm:col-span-2">
+                      <textarea rows={2} value={planEditor.description} onChange={(event) => setPlanEditor((prev) => ({ ...prev, description: event.target.value }))} className={inputClass} />
+                    </Field>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-orange-100 bg-white p-3">
+                  <div className="text-xs font-bold text-[#1D2B4F]">Pricing &amp; billing</div>
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field label="Price (₹)" hint={planEditor.custom_price ? 'Disabled while Custom pricing is on.' : '0 = free plan.'}>
+                      <input
+                        type="number"
+                        min="0"
+                        disabled={Boolean(planEditor.custom_price)}
+                        value={planEditor.price ?? ''}
+                        onChange={(event) => setPlanEditor((prev) => ({ ...prev, price: event.target.value }))}
+                        className={`${inputClass} disabled:bg-slate-100 disabled:text-slate-400`}
+                      />
+                    </Field>
+                    <Field label="Billing cycle">
+                      <select value={planEditor.billing_cycle} onChange={(event) => setPlanEditor((prev) => ({ ...prev, billing_cycle: event.target.value }))} className={inputClass}>
+                        {CYCLES.map((cycle) => (
+                          <option key={cycle.id} value={cycle.id}>{cycle.label}</option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="Proration on a plan switch" hint="Empty = follow Billing → Settings.">
+                      <select
+                        value={planEditor.proration_policy || ''}
+                        onChange={(event) => setPlanEditor((prev) => ({ ...prev, proration_policy: event.target.value }))}
+                        className={inputClass}
+                      >
+                        <option value="">Inherit platform default</option>
+                        <option value="prorate">Prorate this plan</option>
+                        <option value="none">Never prorate</option>
+                      </select>
+                    </Field>
+                    <Field label="Sort order" hint="Lower numbers appear first on the pricing page.">
+                      <input type="number" value={planEditor.sort_order} onChange={(event) => setPlanEditor((prev) => ({ ...prev, sort_order: event.target.value }))} className={inputClass} />
+                    </Field>
+                  </div>
+                  <label className="mt-3 inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
+                    <input type="checkbox" checked={Boolean(planEditor.custom_price)} onChange={(event) => setPlanEditor((prev) => ({ ...prev, custom_price: event.target.checked }))} className="h-4 w-4 accent-[#EE6330]" />
+                    Custom pricing (show “Custom” instead of a price)
+                  </label>
+                </div>
+
+                <div className="rounded-xl border border-orange-100 bg-white p-3">
+                  <div className="text-xs font-bold text-[#1D2B4F]">Visibility on pricing page</div>
+                  <div className="mt-3 flex flex-wrap gap-4">
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
+                      <input type="checkbox" checked={Boolean(planEditor.is_active)} onChange={(event) => setPlanEditor((prev) => ({ ...prev, is_active: event.target.checked }))} className="h-4 w-4 accent-[#EE6330]" />
+                      Active
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
+                      <input type="checkbox" checked={Boolean(planEditor.is_public)} onChange={(event) => setPlanEditor((prev) => ({ ...prev, is_public: event.target.checked }))} className="h-4 w-4 accent-[#EE6330]" />
+                      Public
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
+                      <input type="checkbox" checked={Boolean(planEditor.is_featured)} onChange={(event) => setPlanEditor((prev) => ({ ...prev, is_featured: event.target.checked }))} className="h-4 w-4 accent-[#EE6330]" />
+                      Mark as “Most popular” on the pricing page
+                    </label>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {planStep === 2 && (
+              <div className="space-y-4">
+                {(() => {
+                  const knownFeatureKeys = new Set(FEATURE_GROUPS.flatMap((g) => g.featureKeys));
+                  const otherFeatures = (catalog?.features || []).filter((row) => !knownFeatureKeys.has(row.key));
+                  const quotaByKey = Object.fromEntries((catalog?.quotas || []).map((row) => [row.key, row]));
+                  const featureByKey = Object.fromEntries((catalog?.features || []).map((row) => [row.key, row]));
+                  const renderQuota = (row) => {
+                    if (!row) return null;
+                    const value = planEditor.limits?.[row.key] ?? 0;
+                    const hint =
+                      row.key === 'ai_generations_per_month'
+                        ? 'AI writes content on all pages; one write drafts the whole website. 0 = unlimited. Applied automatically to every client assigned this plan.'
+                        : row.key === 'custom_domains'
+                          ? 'Own .com / .in domains connected to the website. 0 = no custom domain (not unlimited).'
+                          : row.hint;
+                    return (
+                      <label key={row.key} className="block rounded-lg border border-slate-200 bg-white p-2.5">
+                        <span className="block text-[11px] font-semibold text-[#1D2B4F]">{row.label}</span>
+                        <input
+                          type="number"
+                          min="0"
+                          value={value}
+                          onChange={(event) => setLimit(row.key, Math.max(0, Number(event.target.value || 0)))}
+                          className={`${inputClass} mt-1`}
+                        />
+                        {row.key === 'ai_generations_per_month' && (
+                          <span className="mt-1 block text-[10px] font-semibold text-[#EE6330]">
+                            {Number(value) > 0 ? `${Number(value)} full-site write${Number(value) === 1 ? '' : 's'} / month` : 'Unlimited writes / month'}
+                          </span>
+                        )}
+                        <span className="mt-1 block text-[10px] leading-snug text-slate-400">{hint}</span>
+                      </label>
+                    );
+                  };
+                  const renderFeature = (row) => {
+                    if (!row) return null;
+                    return (
+                      <label key={row.key} className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white p-2.5">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(planEditor.limits?.[row.key])}
+                          onChange={(event) => setLimit(row.key, event.target.checked)}
+                          className="mt-0.5 h-3.5 w-3.5 accent-[#EE6330]"
+                        />
+                        <span>
+                          <span className="block text-[11px] font-semibold text-[#1D2B4F]">{row.label}</span>
+                          <span className="block text-[10px] leading-snug text-slate-400">{row.hint}</span>
+                        </span>
+                      </label>
+                    );
+                  };
+                  return (
+                    <>
+                      {FEATURE_GROUPS.map((group) => (
+                        <div key={group.title} className="rounded-xl border border-orange-100 bg-[#FFF9F5] p-3">
+                          <div className="text-xs font-bold text-[#1D2B4F]">{group.title}</div>
+                          <p className="mt-0.5 text-[10px] text-slate-400">{group.description}</p>
+                          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            {group.quotaKeys.map((key) => renderQuota(quotaByKey[key]))}
+                            {group.featureKeys.map((key) => renderFeature(featureByKey[key]))}
+                          </div>
+                        </div>
+                      ))}
+                      {otherFeatures.length > 0 && (
+                        <div className="rounded-xl border border-orange-100 bg-white p-3">
+                          <div className="text-xs font-bold text-[#1D2B4F]">Other features</div>
+                          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            {otherFeatures.map((row) => renderFeature(row))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            )}
+
+            {planStep === 3 && (
+              <div className="space-y-4">
+            <div className="rounded-xl border border-orange-100 bg-[#FFF9F5] p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <Plug className="h-3.5 w-3.5 text-[#EE6330]" />
                 <div className="text-xs font-bold text-[#1D2B4F]">Modules this plan includes</div>
                 <span className="text-[10px] text-slate-400">
-                  Empty = the category&apos;s built-in modules · overview + website always included
+                  Unchecked modules are hidden from clients on this plan.
                 </span>
               </div>
+              <p className="mt-1 text-[10px] text-slate-400">
+                Parent modules apply to every category. Lead / Enquiry stays in sync with Inquiry dashboard in Step 2 — Free Trial keeps it off; Starter and above turn it on. Leave empty to use the category&apos;s default modules. Overview and My Website are always included.
+              </p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -3107,7 +3512,8 @@ export default function AdminBillingPage() {
                   All categories
                 </button>
                 {(catalog?.categories || []).map((cat) => {
-                  const count = (planEditor.modules_by_category || {})[cat.key]?.length || 0;
+                  const allowed = new Set(cat.modules || []);
+                  const count = (catalog?.modules || []).filter((row) => allowed.has(row.key) && isModulePicked({ ...planEditor, moduleTab: cat.key }, row.key)).length;
                   return (
                     <button
                       key={cat.key}
@@ -3132,14 +3538,31 @@ export default function AdminBillingPage() {
                   type="button"
                   onClick={() => presetBaseModules(planEditor.moduleTab || 'all')}
                   className="rounded-full border border-orange-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-[#1D2B4F]"
-                  title="Overview, Website and Notices — the free-tier bundle."
+                  title="Overview, My Website, Announcement / Update and Staff & Roles — the free-tier bundle. Lead / Enquiry stays off."
                 >
                   Use the free-tier modules
                 </button>
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {(catalog?.modules || []).map((row) => {
-                  const picked = activeModules(planEditor).includes(row.key);
+              {['Parent modules', 'Category modules'].map((section) => {
+                const parentKeys = new Set(['overview', 'website', 'notices', 'inquiries', 'staff']);
+                const tab = planEditor.moduleTab || 'all';
+                const allowed = new Set(
+                  tab === 'all'
+                    ? (catalog?.modules || []).map((row) => row.key)
+                    : ((catalog?.categories || []).find((c) => c.key === tab)?.modules || []),
+                );
+                const rows = (catalog?.modules || []).filter((row) => {
+                  if (section === 'Parent modules') return parentKeys.has(row.key);
+                  if (parentKeys.has(row.key)) return false;
+                  return tab === 'all' || allowed.has(row.key);
+                });
+                if (!rows.length) return null;
+                return (
+                  <div key={section} className="mt-3 space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">{section}</div>
+                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {rows.map((row) => {
+                  const picked = isModulePicked(planEditor, row.key);
                   const builtinRow = (catalog?.categories || [])
                     .filter((c) => c.key === planEditor.moduleTab)
                     .some((c) => (c.modules || []).includes(row.key));
@@ -3159,8 +3582,13 @@ export default function AdminBillingPage() {
                           onChange={() => toggleModule(row.key)}
                           className="h-3.5 w-3.5 accent-[#EE6330]"
                         />
-                        {row.label}
-                        {builtinRow && <span className="rounded bg-emerald-50 px-1 text-[8px] font-black uppercase text-emerald-600">MVP</span>}
+                        {((catalog?.categories || []).find((c) => c.key === (planEditor.moduleTab || 'all'))?.module_labels || {})[row.key] || row.label}
+                        {row.key === 'inquiries' && (
+                          <span className="rounded bg-indigo-50 px-1 text-[8px] font-black uppercase text-indigo-600">
+                            {planEditor.limits?.inquiry_dashboard ? 'Starter+' : 'needs Inquiry dashboard'}
+                          </span>
+                        )}
+                        {builtinRow && row.key !== 'inquiries' && <span className="rounded bg-emerald-50 px-1 text-[8px] font-black uppercase text-emerald-600">MVP</span>}
                       </label>
                       {picked && caps.length > 0 && (
                         <div className="mt-1 space-y-1 border-t border-orange-100 pt-1">
@@ -3182,85 +3610,193 @@ export default function AdminBillingPage() {
                     </div>
                   );
                 })}
-              </div>
-            </div>
-            <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
-              <input type="checkbox" checked={Boolean(planEditor.is_featured)} onChange={(event) => setPlanEditor((prev) => ({ ...prev, is_featured: event.target.checked }))} className="h-4 w-4 accent-[#EE6330]" />
-              Mark as “Most popular” on the pricing page
-            </label>
-            <label className="sm:col-span-2 inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
-              <input type="checkbox" checked={Boolean(planEditor.custom_price)} onChange={(event) => setPlanEditor((prev) => ({ ...prev, custom_price: event.target.checked }))} className="h-4 w-4 accent-[#EE6330]" />
-              Custom pricing (show “Custom” instead of a price)
-            </label>
-            <Field label="Sort order">
-              <input type="number" value={planEditor.sort_order} onChange={(event) => setPlanEditor((prev) => ({ ...prev, sort_order: event.target.value }))} className={inputClass} />
-            </Field>
-            <div className="flex items-end gap-4">
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
-                <input type="checkbox" checked={Boolean(planEditor.is_active)} onChange={(event) => setPlanEditor((prev) => ({ ...prev, is_active: event.target.checked }))} className="h-4 w-4 accent-[#EE6330]" />
-                Active
-              </label>
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
-                <input type="checkbox" checked={Boolean(planEditor.is_public)} onChange={(event) => setPlanEditor((prev) => ({ ...prev, is_public: event.target.checked }))} className="h-4 w-4 accent-[#EE6330]" />
-                Public
-              </label>
-            </div>
-            <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-white p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-bold text-[#1D2B4F]">Public card preview</div>
-                <span className="text-[10px] text-slate-400">
-                  {planPreviewBusy ? 'updating…' : 'server card — same lines as /site#pricing'}
-                </span>
-              </div>
-              <div className="mt-2">
-                <PlanCard
-                  variant="preview"
-                  plan={previewPlan(
-                    {
-                      name: planEditor.name,
-                      description: planEditor.description,
-                      price: Number(planEditor.price || 0),
-                      custom_price: planEditor.custom_price,
-                      billing_cycle: planEditor.billing_cycle,
-                      billing_cycle_label:
-                        CYCLES.find((c) => c.id === planEditor.billing_cycle)?.label || 'Monthly',
-                      is_featured: planEditor.is_featured,
-                      is_active: planEditor.is_active,
-                    },
-                    planPreview,
-                  )}
-                />
-              </div>
-              {(() => {
-                const warnings = planPreview?.warnings || [];
-                const dropped = planPreview?.dropped_lines || [];
-                if (!warnings.length && !dropped.length) return null;
-                return (
-                  <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
-                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-amber-800">
-                      <AlertTriangle className="h-3 w-3" /> Copy contradicts the plan
                     </div>
-                    <ul className="mt-1 space-y-0.5 text-[10px] text-amber-800">
-                      {warnings.map((note) => (
-                        <li key={note}>• {note}</li>
-                      ))}
-                    </ul>
-                    {dropped.length ? (
-                      <>
-                        <div className="mt-2 text-[10px] font-bold uppercase tracking-wide text-amber-800">
-                          Not on the card
-                        </div>
-                        <ul className="mt-1 space-y-0.5 text-[10px] text-amber-800">
-                          {dropped.map((row) => (
-                            <li key={`${row.line}-${row.reason}`}>• {row.line} — {row.reason}</li>
-                          ))}
-                        </ul>
-                      </>
-                    ) : null}
                   </div>
                 );
-              })()}
+              })}
             </div>
+              </div>
+            )}
+
+            {planStep === 4 && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                  <div className="space-y-3">
+                    <div className="rounded-xl border border-orange-100 bg-[#FFF9F5] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-[#1D2B4F]">Included features (one per line)</div>
+                          <p className="mt-0.5 text-[10px] text-slate-400">Shown with a tick on the pricing card. Leave empty to auto-fill from entitlements.</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={generateBullets}
+                          disabled={busy === 'bullets'}
+                          className="inline-flex items-center gap-1 rounded-full border border-orange-200 bg-white px-2.5 py-1 text-[10px] font-bold text-[#EE6330] hover:bg-orange-50 disabled:opacity-60"
+                        >
+                          {busy === 'bullets' ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />} Generate from entitlements
+                        </button>
+                      </div>
+                      <textarea rows={6} value={planEditor.features_text} onChange={(event) => setPlanEditor((prev) => ({ ...prev, features_text: event.target.value }))} className={`${inputClass} mt-2`} />
+                    </div>
+                    <div className="rounded-xl border border-orange-100 bg-white p-3">
+                      <div className="text-xs font-bold text-[#1D2B4F]">Not included (one per line — shown struck through)</div>
+                      <p className="mt-0.5 text-[10px] text-slate-400">Shown exactly as typed, in this order. Leave empty to derive the crossed-out list from the entitlements.</p>
+                      <textarea rows={4} value={planEditor.not_included_text || ''} onChange={(event) => setPlanEditor((prev) => ({ ...prev, not_included_text: event.target.value }))} className={`${inputClass} mt-2`} />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-white p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-[#1D2B4F]">Public card preview</div>
+                      <span className="text-[10px] text-slate-400">
+                        {planPreviewBusy ? 'updating…' : 'server card — same lines as /site#pricing'}
+                      </span>
+                    </div>
+                    <div className="mt-2">
+                      <PlanCard
+                        variant="preview"
+                        plan={previewPlan(
+                          {
+                            name: planEditor.name,
+                            description: planEditor.description,
+                            price: Number(planEditor.price || 0),
+                            custom_price: planEditor.custom_price,
+                            billing_cycle: planEditor.billing_cycle,
+                            billing_cycle_label:
+                              CYCLES.find((c) => c.id === planEditor.billing_cycle)?.label || 'Monthly',
+                            is_featured: planEditor.is_featured,
+                            is_active: planEditor.is_active,
+                          },
+                          planPreview,
+                        )}
+                      />
+                    </div>
+                    {(() => {
+                      const warnings = planPreview?.warnings || [];
+                      const dropped = planPreview?.dropped_lines || [];
+                      if (!warnings.length && !dropped.length) return null;
+                      return (
+                        <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
+                          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                            <AlertTriangle className="h-3 w-3" /> Copy contradicts the plan
+                          </div>
+                          <ul className="mt-1 space-y-0.5 text-[10px] text-amber-800">
+                            {warnings.map((note) => (
+                              <li key={note}>• {note}</li>
+                            ))}
+                          </ul>
+                          {dropped.length ? (
+                            <>
+                              <div className="mt-2 text-[10px] font-bold uppercase tracking-wide text-amber-800">
+                                Not on the card
+                              </div>
+                              <ul className="mt-1 space-y-0.5 text-[10px] text-amber-800">
+                                {dropped.map((row) => (
+                                  <li key={`${row.line}-${row.reason}`}>• {row.line} — {row.reason}</li>
+                                ))}
+                              </ul>
+                            </>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
+                    <div className="mt-2 rounded-lg border border-orange-100 bg-[#FFF9F5] p-2">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-[#1D2B4F]">
+                          Access enforced for this plan
+                        </span>
+                        <span className="text-[9px] text-slate-400">
+                          {planPreview?.uses_category_defaults
+                            ? 'Category defaults + enabled feature modules'
+                            : 'Resolved from modules & feature toggles'}
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {(planPreview?.resolved_modules || []).map((moduleKey) => (
+                          <span
+                            key={moduleKey}
+                            className="rounded-full border border-orange-200 bg-white px-2 py-0.5 text-[9px] font-bold text-[#1D2B4F]"
+                          >
+                            {planPreview?.module_labels?.[moduleKey] || moduleKey}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {(catalog?.features || [])
+                          .filter((row) => Boolean((planPreview?.limits || planEditor.limits || {})[row.key]))
+                          .map((row) => (
+                            <span
+                              key={row.key}
+                              className="rounded-full bg-emerald-50 px-2 py-0.5 text-[9px] font-semibold text-emerald-700"
+                            >
+                              {row.label}
+                            </span>
+                          ))}
+                      </div>
+                      {planPreview?.limits?.ai_generations_per_month !== undefined && (
+                        <div className="mt-1.5 text-[9px] font-semibold text-slate-500">
+                          AI quota:{' '}
+                          {Number(planPreview.limits.ai_generations_per_month) > 0
+                            ? `${Number(planPreview.limits.ai_generations_per_month)} full-site writes / month`
+                            : 'Unlimited writes / month'}
+                          {' · '}Theme edits / month:{' '}
+                          {Number(planPreview.limits.theme_edits_per_month) > 0
+                            ? Number(planPreview.limits.theme_edits_per_month)
+                            : 'Unlimited'}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-orange-100 bg-[#FFF9F5] p-3">
+                  <div className="text-xs font-bold text-[#1D2B4F]">Summary before saving</div>
+                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                    <div className="rounded-lg bg-white p-2">
+                      <div className="text-[9px] font-bold uppercase tracking-wide text-slate-400">Price</div>
+                      <div className="mt-0.5 text-xs font-bold text-[#1D2B4F]">
+                        {planEditor.custom_price ? 'Custom' : `₹${Number(planEditor.price || 0)}`}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white p-2">
+                      <div className="text-[9px] font-bold uppercase tracking-wide text-slate-400">AI quota / month</div>
+                      <div className="mt-0.5 text-xs font-bold text-[#1D2B4F]">
+                        {Number(planEditor.limits?.ai_generations_per_month || 0) > 0
+                          ? `${Number(planEditor.limits?.ai_generations_per_month)} full-site writes`
+                          : 'Unlimited'}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white p-2">
+                      <div className="text-[9px] font-bold uppercase tracking-wide text-slate-400">Team seats</div>
+                      <div className="mt-0.5 text-xs font-bold text-[#1D2B4F]">
+                        {Number(planEditor.limits?.staff_seats || 0) > 0 ? Number(planEditor.limits?.staff_seats) : 'Unlimited'}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white p-2">
+                      <div className="text-[9px] font-bold uppercase tracking-wide text-slate-400">Custom domains</div>
+                      <div className="mt-0.5 text-xs font-bold text-[#1D2B4F]">
+                        {Number(planEditor.limits?.custom_domains || 0) > 0 ? Number(planEditor.limits?.custom_domains) : 'None'}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white p-2">
+                      <div className="text-[9px] font-bold uppercase tracking-wide text-slate-400">Modules</div>
+                      <div className="mt-0.5 text-xs font-bold text-[#1D2B4F]">
+                        {planPreview?.uses_category_defaults
+                          ? `${(planPreview?.resolved_modules || []).length || 0}+ defaults`
+                          : `${(planPreview?.resolved_modules || []).length || 0}`}
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-white p-2">
+                      <div className="text-[9px] font-bold uppercase tracking-wide text-slate-400">Status</div>
+                      <div className="mt-0.5 text-xs font-bold text-[#1D2B4F]">
+                        {planEditor.is_active ? 'Active' : 'Inactive'} · {planEditor.is_public ? 'Public' : 'Hidden'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Modal>

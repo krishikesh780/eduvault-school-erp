@@ -7,7 +7,16 @@ import NavLoginButton from './NavLoginButton';
 import ReviewsSection from './ReviewsSection';
 import { admissionSession } from '../../lib/session';
 import { onMediaError } from '../../lib/mediaFallback';
-import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
+import {
+  getThemeControls,
+  inquiryPlaceholder,
+  plainGallery,
+  requiredMark,
+  sectionOn,
+  sectionTitle,
+  txt,
+  visibleGallery,
+} from '../../lib/themeControls';
 import { siteNav } from '../../lib/siteNav';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -40,6 +49,9 @@ import CustomBlocks, { PageBlocks } from './CustomBlocks';
 import CustomPageView from './CustomPageView';
 import useSiteInlineEdit from './useSiteInlineEdit';
 import { getThemeImages } from '../../lib/themeImages';
+import EnquirySubmitSuccess, { EnquirySubmitErrorBanner } from './EnquiryFormFeedback';
+import ContactLeadForm from './ContactLeadForm';
+import { enquiryFieldAttrs, sanitizePhoneInput, validateEnquiryLead } from '../../lib/enquiryFormValidation';
 
 const CLASSES = [
   'Nursery', 'LKG', 'UKG', 'Class I', 'Class II', 'Class III', 'Class IV', 'Class V',
@@ -69,10 +81,19 @@ export default function GoenkaThemeView({
   setContact,
   handleContactSubmit,
   sendingContact,
+  contactDone = false,
+  contactDoneMessage = '',
+  contactFormError = '',
+  resetContactForm,
+  leadFormsEnabled = true,
   admInquiry,
   setAdmInquiry,
   handleAdmissionInquirySubmit,
   sendingAdmInquiry,
+  admInquiryDone = false,
+  admInquiryDoneMessage = '',
+  admInquiryFormError = '',
+  resetAdmInquiryForm,
   mapUrl,
 }) {
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -88,6 +109,8 @@ export default function GoenkaThemeView({
   // Hero enquiry card (Name + Phone + Inquiry) — same lead flow as every theme.
   const [sendingEnq, setSendingEnq] = useState(false);
   const [enqDone, setEnqDone] = useState(false);
+  const [enqDoneMessage, setEnqDoneMessage] = useState('');
+  const [enqFormError, setEnqFormError] = useState('');
 
   async function submitHeroEnquiry(e) {
     e.preventDefault();
@@ -95,10 +118,13 @@ export default function GoenkaThemeView({
       toast.info('This is a sample preview — demo enquiries are disabled.');
       return;
     }
-    if (!admInquiry?.name?.trim() || !admInquiry?.phone?.trim()) {
-      toast.error('Please add your name and phone number.');
+    const check = validateEnquiryLead(admInquiry);
+    if (!check.ok) {
+      setEnqFormError(check.error);
+      setEnqDone(false);
       return;
     }
+    setEnqFormError('');
     setSendingEnq(true);
     try {
       const res = await fetch(`/api/v1/public/school/${slug}/inquiry`, {
@@ -107,17 +133,19 @@ export default function GoenkaThemeView({
         body: JSON.stringify({
           name: admInquiry.name,
           phone: admInquiry.phone,
+          email: admInquiry.email,
           message: admInquiry.message,
           source_page: 'admission',
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Submission failed');
-      toast.success(json.message);
-      setAdmInquiry({ name: '', phone: '', message: '' });
+      setAdmInquiry({ name: '', phone: '', email: '', message: '' });
+      setEnqDoneMessage(json.message || 'Thank you — our team will contact you shortly.');
       setEnqDone(true);
     } catch (err) {
-      toast.error(err.message);
+      setEnqFormError(err.message);
+      setEnqDone(false);
     } finally {
       setSendingEnq(false);
     }
@@ -407,36 +435,52 @@ export default function GoenkaThemeView({
                     </div>
                     <div className="p-5">
                       {enqDone ? (
-                        <div className="bg-emerald-50 border border-emerald-200 p-4 space-y-1.5 text-center">
-                          <CheckCircle2 className="w-6 h-6 text-emerald-600 mx-auto" />
-                          <p className="text-xs font-bold text-emerald-900">{t(controls, 'adm_success_title', 'Enquiry Submitted')}</p>
-                          <button type="button" onClick={() => setEnqDone(false)} className="text-[11px] font-bold underline text-[#0b3c63]">
-                            {t(controls, 'btn_submit_another', 'New Enquiry')}
-                          </button>
-                        </div>
+                        <EnquirySubmitSuccess
+                          title={t(controls, 'adm_success_title', 'Enquiry received')}
+                          message={enqDoneMessage}
+                          note={t(controls, 'adm_success_note', 'Our team will reach out to you shortly.')}
+                          primaryColor={pal.s600}
+                          onSendAnother={() => {
+                            setEnqDone(false);
+                            setEnqDoneMessage('');
+                          }}
+                          sendAnotherLabel={t(controls, 'btn_submit_another', 'Submit another enquiry')}
+                        />
                       ) : (
-                        <form onSubmit={submitHeroEnquiry} className="space-y-3">
+                        <form noValidate onSubmit={submitHeroEnquiry} className="lead-form-surface space-y-3 text-slate-900">
+                          <EnquirySubmitErrorBanner message={enqFormError} />
                           <input
-                            required
+                            {...enquiryFieldAttrs.name}
                             placeholder={t(controls, 'form_name', 'Your Name *')}
                             value={admInquiry?.name || ''}
                             onChange={(e) => setAdmInquiry?.({ ...admInquiry, name: e.target.value })}
                             className="w-full px-3 py-2 text-xs border border-neutral-200 focus:outline-none focus:border-[#0b3c63]"
                           />
                           <input
-                            required
-                            type="tel"
+                            {...enquiryFieldAttrs.phone}
                             placeholder={t(controls, 'form_phone', 'Phone / Mobile Number *')}
                             value={admInquiry?.phone || ''}
-                            onChange={(e) => setAdmInquiry?.({ ...admInquiry, phone: e.target.value })}
-                            className="w-full px-3 py-2 text-xs border border-neutral-200 focus:outline-none focus:border-[#0b3c63]"
+                            onChange={(e) =>
+                              setAdmInquiry?.({ ...admInquiry, phone: sanitizePhoneInput(e.target.value) })
+                            }
+                            className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-neutral-200 focus:outline-none focus:border-[#0b3c63]"
+                          />
+                          <input
+                            {...enquiryFieldAttrs.email}
+                            placeholder={requiredMark(t(controls, 'form_email', 'Email *'))}
+                            value={admInquiry?.email || ''}
+                            onChange={(e) => setAdmInquiry?.({ ...admInquiry, email: e.target.value })}
+                            className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-neutral-200 focus:outline-none focus:border-[#0b3c63]"
                           />
                           <textarea
+                            {...enquiryFieldAttrs.message}
                             rows={3}
-                            placeholder={t(controls, 'form_inquiry_placeholder', 'Your inquiry — class, session, fees…')}
+                            placeholder={requiredMark(
+                              t(controls, 'form_inquiry_placeholder', inquiryPlaceholder(controls)),
+                            )}
                             value={admInquiry?.message || ''}
                             onChange={(e) => setAdmInquiry?.({ ...admInquiry, message: e.target.value })}
-                            className="w-full px-3 py-2 text-xs border border-neutral-200 focus:outline-none focus:border-[#0b3c63]"
+                            className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-neutral-200 focus:outline-none focus:border-[#0b3c63]"
                           />
                           <button
                             type="submit"
@@ -804,12 +848,25 @@ export default function GoenkaThemeView({
             </div>
 
             {w.admissions_open && sectionOn(controls, 'admission_form') ? (
-              <form onSubmit={handleAdmissionInquirySubmit} className="bg-white border border-neutral-200 p-6 sm:p-8 space-y-4">
+              admInquiryDone ? (
+                <div id="enquiry-form" className="bg-white border border-neutral-200 p-6 sm:p-8">
+                  <EnquirySubmitSuccess
+                    title={t(controls, 'adm_success_title', 'Enquiry received')}
+                    message={admInquiryDoneMessage}
+                    note={t(controls, 'adm_success_note', 'Our team will reach out to you shortly.')}
+                    primaryColor={pal.s600}
+                    onSendAnother={resetAdmInquiryForm}
+                    sendAnotherLabel={t(controls, 'btn_submit_another', 'Submit another enquiry')}
+                  />
+                </div>
+              ) : (
+              <form id="enquiry-form" onSubmit={handleAdmissionInquirySubmit} className="bg-white border border-neutral-200 p-6 sm:p-8 space-y-4">
+                <EnquirySubmitErrorBanner message={admInquiryFormError} />
                 <div className="grid grid-cols-1 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_name', 'Your Name *')}</label>
                     <input
-                      required
+                      {...enquiryFieldAttrs.name}
                       value={admInquiry.name}
                       onChange={(e) => setAdmInquiry({ ...admInquiry, name: e.target.value })}
                       className="w-full px-3 py-2.5 text-sm border border-neutral-300"
@@ -818,8 +875,7 @@ export default function GoenkaThemeView({
                   <div>
                     <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_phone', 'Phone / Mobile Number *')}</label>
                     <input
-                      required
-                      type="tel"
+                      {...enquiryFieldAttrs.phone}
                       value={admInquiry.phone}
                       onChange={(e) => setAdmInquiry({ ...admInquiry, phone: e.target.value })}
                       className="w-full px-3 py-2.5 text-sm border border-neutral-300"
@@ -827,12 +883,26 @@ export default function GoenkaThemeView({
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_inquiry', 'Your Inquiry')}</label>
+                  <label className="block text-xs font-semibold text-neutral-600 mb-1">{requiredMark(t(controls, 'form_email', 'Email *'))}</label>
+                  <input
+                    {...enquiryFieldAttrs.email}
+                    value={admInquiry.email || ''}
+                    onChange={(e) => setAdmInquiry({ ...admInquiry, email: e.target.value })}
+                    className="w-full px-3 py-2.5 text-sm border border-neutral-300"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-600 mb-1">
+                    {requiredMark(t(controls, 'form_inquiry', 'Your Inquiry'))}
+                  </label>
                   <textarea
+                    {...enquiryFieldAttrs.message}
                     rows={4}
                     value={admInquiry.message}
                     onChange={(e) => setAdmInquiry({ ...admInquiry, message: e.target.value })}
-                    placeholder={t(controls, 'form_inquiry_placeholder', 'Class, session, fee structure or anything you want to ask…')}
+                    placeholder={requiredMark(
+                      t(controls, 'form_inquiry_placeholder', inquiryPlaceholder(controls)),
+                    )}
                     className="w-full px-3 py-2.5 text-sm border border-neutral-300"
                   />
                 </div>
@@ -846,6 +916,7 @@ export default function GoenkaThemeView({
                   {sendingAdmInquiry ? t(controls, 'btn_sending', 'Submitting...') : t(controls, 'btn_submit_inquiry', 'Submit Inquiry')}
                 </button>
               </form>
+              )
             ) : (
               <div className="border border-neutral-200 p-8 text-center text-sm text-neutral-600">
                 {t(controls, 'adm_closed_note', 'Admissions are currently closed.')} {w.phone && <strong>{w.phone}</strong>}
@@ -1003,6 +1074,29 @@ export default function GoenkaThemeView({
                 />
               </div>
             )}
+
+            {leadFormsEnabled && handleContactSubmit ? (
+              <ContactLeadForm
+                contact={contact}
+                setContact={setContact}
+                onSubmit={handleContactSubmit}
+                sending={sendingContact}
+                done={contactDone}
+                doneMessage={contactDoneMessage}
+                formError={contactFormError}
+                onReset={resetContactForm}
+                primaryColor={pal.s600}
+                brandName={w.brand_name}
+                title={t(controls, 'contact_form_title', 'Send an enquiry')}
+                subtitle={t(controls, 'contact_subtitle', 'Reach out to our campus office for visits, admissions or general queries.')}
+                successTitle={t(controls, 'contact_success_title', 'Message received')}
+                successNote={t(controls, 'contact_success_note', 'Our team will review your message and respond shortly.')}
+                sendAnotherLabel={t(controls, 'btn_submit_another_contact', 'Send another message')}
+                t={t}
+                controls={controls}
+                isSample={isSample}
+              />
+            ) : null}
           </section>
         )}
       </main>

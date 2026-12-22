@@ -25,8 +25,8 @@ from typing import Any, Callable, Dict, List, Optional
 # module_key -> contract
 PLUGIN_MANIFESTS: Dict[str, Dict[str, Any]] = {
     "overview": {
-        "title": "Campus / Business Overview",
-        "summary": "KPI dashboard aggregating admissions, attendance, fees and stock.",
+        "title": "Overview",
+        "summary": "KPI dashboard for the signed-in business.",
         "tables": [],
         "permissions": [],
         "api_prefixes": ["/api/v1/dashboard"],
@@ -110,28 +110,36 @@ PLUGIN_MANIFESTS: Dict[str, Dict[str, Any]] = {
         "page": "/automation",
     },
     "website": {
-        "title": "Website Builder & Hosting",
-        "summary": "AI-generated public site, themes, media uploads and enquiries.",
+        "title": "My Website",
+        "summary": "Public site, themes, media uploads and hosting.",
         "tables": ["school_websites", "website_themes"],
         "permissions": ["website.read", "website.manage"],
         "api_prefixes": ["/api/v1/website", "/api/v1/public/school", "/api/v1/media"],
         "page": "/website-setup",
     },
     "notices": {
-        "title": "Notice Board",
-        "summary": "Publish circulars, results and events to the public site.",
+        "title": "Announcement / Update",
+        "summary": "Publish announcements and updates to the public site.",
         "tables": ["school_notices"],
         "permissions": ["notices.read", "notices.write"],
         "api_prefixes": ["/api/v1/notices"],
         "page": "/notices",
     },
     "inquiries": {
-        "title": "Enquiry Desk",
-        "summary": "Website enquiry inbox with reply / convert to application.",
+        "title": "Lead / Enquiry",
+        "summary": "Contact, consultation and admission forms with inbox, reply and convert.",
         "tables": ["website_inquiries"],
         "permissions": ["inquiries.read", "inquiries.write"],
-        "api_prefixes": ["/api/v1/inquiries", "/api/v1/website/admin"],
+        "api_prefixes": ["/api/v1/website/inquiries", "/api/v1/website/admin"],
         "page": "/inquiries",
+    },
+    "staff": {
+        "title": "Staff & Roles",
+        "summary": "Invite staff, assign roles and permission codes for this tenant.",
+        "tables": ["school_staff_members"],
+        "permissions": ["staff.read", "staff.write"],
+        "api_prefixes": ["/api/v1/staff", "/api/v1/school/roles"],
+        "page": "/staff",
     },
     # ── Pharmacy vertical ──────────────────────────────────────────────────
     "inventory": {

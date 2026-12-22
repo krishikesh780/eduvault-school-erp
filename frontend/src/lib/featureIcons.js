@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Sparkles,
   Truck,
+  UserCog,
   Users,
 } from 'lucide-react';
 
@@ -28,6 +29,7 @@ export const FEATURE_ICONS = {
   LayoutDashboard,
   ClipboardList,
   Users,
+  UserCog,
   CheckSquare,
   IndianRupee,
   BellRing,

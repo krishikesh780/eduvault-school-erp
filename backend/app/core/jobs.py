@@ -22,7 +22,17 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 from app.core import lead_templates
-from app.core.mailer import current_settings, is_configured, send_email, wrap_html
+from app.core.mailer import (
+    current_settings,
+    is_configured,
+    is_valid_email,
+    letter_html,
+    normalize_email,
+    send_email,
+    sender_address,
+    settings_for_school,
+    wrap_html,
+)
 
 log = logging.getLogger("eduvault.jobs")
 
@@ -99,6 +109,7 @@ def _fee_schedule_due(schedule, now_local: datetime) -> bool:
 def run_due_fee_schedules(now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """Fire every fee reminder schedule that is due right now."""
     from app.api.v1 import automation as A
+    from app.core import plans as _plans
     from app.db.database import SessionLocal
     from app.models.models import FeeReminderSchedule, School
 
@@ -119,6 +130,11 @@ def run_due_fee_schedules(now: Optional[datetime] = None) -> List[Dict[str, Any]
                 continue
             outcome: Dict[str, Any] = {"id": schedule.id, "school_id": school.id}
             try:
+                limits, _meta = _plans.resolve_limits(db, school.id)
+                if not (limits.get("email_automation") and limits.get("email_scheduler")):
+                    outcome["status"] = "not_in_plan"
+                    ran.append(outcome)
+                    continue
                 setting = A._setting(db, school.id)
                 targets = A._due_targets(db, school.id, schedule.audience_class or "ALL")
                 if not targets:
@@ -165,7 +181,7 @@ def _brand_for(db, school) -> tuple[str, str]:
         return "SmartWeb", ""
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
     brand = (getattr(site, "brand_name", "") or "").strip() or school.school_name or "our team"
-    reply_to = (getattr(site, "email", "") or school.email or "").strip()
+    reply_to = (getattr(site, "email", "") or "").strip() or (school.email or "").strip()
     return brand, reply_to
 
 
@@ -336,37 +352,37 @@ def send_instant_ack(
             "brand": brand,
             "phone": (phone or "").strip(),
             "category": lead_templates.category_title(category),
+            "message": (summary or "").strip(),
         }
         step_one = steps[0] if steps else None
-        subject = _render(step_one.subject if step_one else "Thank you for your enquiry - {brand}", ctx)
-        text = _render(
-            step_one.body
-            if step_one
-            else (
-                "Hi {name},\n\nThank you for contacting {brand}. Our team has received "
-                "your enquiry and will reply shortly.\n\nWarm regards,\n{brand}"
-            ),
-            ctx,
-        )
-        cfg = current_settings()
+        subject, text = lead_templates.instant_ack_message(category, ctx)
+        cfg, transport = settings_for_school(db, school_id)
         live = is_configured(cfg)
+        from_email = sender_address(cfg)
+        customer_cc = _cc_address(email, reply_to)
         ok, detail = send_email(
             email,
             subject,
             text,
-            html=wrap_html(
-                title=subject,
-                paragraphs=text.split("\n\n"),
-                brand_name=brand,
-                cta_label="",
-                cta_url="",
-                footer_note=f"Sent by {brand}",
-            ),
+            html=letter_html(text.split("\n\n")),
             from_name=brand,
             reply_to=reply_to,
+            cc=customer_cc,
             cfg=cfg,
         )
         status = "sent" if ok else ("test_mode" if not live else "failed")
+        _log_enquiry_mail(
+            db,
+            school_id=school_id,
+            inquiry_id=source_id if source == "website_inquiry" else None,
+            role="customer",
+            to_email=email,
+            transport=transport,
+            from_email=from_email,
+            cc_email=customer_cc,
+            status=status,
+            detail=detail,
+        )
 
         contact = _contact_for(db, school_id, name, email, phone, source, source_id)
 
@@ -416,8 +432,33 @@ def send_instant_ack(
         # Tell the client's own desk immediately — that is the "same time reply"
         # they expect when the enquiry appears in their inbox.
         if site_email := (reply_to or "").strip():
-            if site_email.lower() != email_norm:
-                _notify_owner(site_email, brand, name, phone, summary)
+            owner_cc = _cc_address(site_email, email)
+            owner_ok, owner_detail = _notify_owner(
+                site_email,
+                brand,
+                name,
+                phone,
+                summary,
+                lead_email=email,
+                cfg=cfg,
+                reply_to=email,
+                cc=owner_cc,
+                category=category,
+            )
+            owner_status = "sent" if owner_ok else ("test_mode" if not live else "failed")
+            _log_enquiry_mail(
+                db,
+                school_id=school_id,
+                inquiry_id=source_id if source == "website_inquiry" else None,
+                role="owner",
+                to_email=site_email,
+                transport=transport,
+                from_email=from_email,
+                cc_email=owner_cc,
+                status=owner_status,
+                detail=owner_detail,
+            )
+            db.commit()
 
         # Data-receipt alert for the platform team (Super Admin → Automation).
         event = {
@@ -447,28 +488,79 @@ def send_instant_ack(
         db.close()
 
 
-def _notify_owner(to_email: str, brand: str, lead_name: str, phone: str, summary: str) -> None:
-    text = (
-        f"New website enquiry for {brand}.\n\n"
-        f"Name: {lead_name or '—'}\n"
-        f"Phone: {phone or '—'}\n\n"
-        f"{(summary or '').strip()[:1200]}\n\n"
-        "Open the client dashboard → Inbox to reply or convert this lead."
+def _cc_address(to_email: str, cc_email: str) -> str:
+    cc = (cc_email or "").strip()
+    if not is_valid_email(cc):
+        return ""
+    if normalize_email(cc) == normalize_email(to_email):
+        return ""
+    return cc
+
+
+def _log_enquiry_mail(
+    db,
+    *,
+    school_id: Optional[int],
+    inquiry_id: Optional[int],
+    role: str,
+    to_email: str,
+    transport: str,
+    status: str,
+    detail: str = "",
+    from_email: str = "",
+    cc_email: str = "",
+) -> None:
+    from app.models.models import EnquiryMailLog
+
+    db.add(
+        EnquiryMailLog(
+            school_id=school_id,
+            inquiry_id=inquiry_id,
+            role=role,
+            to_email=(to_email or "")[:160],
+            transport=(transport or "platform")[:20],
+            from_email=(from_email or "")[:160],
+            cc_email=(cc_email or "")[:160],
+            status=(status or "")[:20],
+            detail=(detail or "")[:300],
+        )
+    )
+
+
+def _notify_owner(
+    to_email: str,
+    brand: str,
+    lead_name: str,
+    phone: str,
+    summary: str,
+    lead_email: str = "",
+    cfg=None,
+    reply_to: str = "",
+    cc: str = "",
+    category: str = "",
+) -> tuple[bool, str]:
+    subject, text = lead_templates.owner_alert_message(
+        category=category,
+        brand=brand,
+        lead_name=lead_name,
+        phone=phone,
+        lead_email=lead_email,
+        summary=summary,
     )
     try:
-        send_email(
+        return send_email(
             to_email,
-            f"New enquiry — {brand}",
+            subject,
             text,
-            html=wrap_html(
-                title="New website enquiry",
-                paragraphs=[p for p in text.split("\n\n") if p.strip()],
-                brand_name=brand,
-            ),
+            html=letter_html([p for p in text.split("\n\n") if p.strip()]),
             from_name=brand,
+            reply_to=reply_to or lead_email,
+            cc=cc,
+            cfg=cfg,
         )
     except Exception as exc:  # noqa: BLE001
         log.debug("owner notification skipped: %s", exc)
+        return False, str(exc)[:180]
 
 
 def notify_async(school_id: Optional[int], **kwargs) -> None:

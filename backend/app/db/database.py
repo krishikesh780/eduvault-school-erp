@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import secrets
 from datetime import date, datetime, timezone
 
 from app.core.config import get_settings
@@ -135,6 +136,16 @@ DEFAULT_GALLERY = [
 ]
 
 
+def _seed_password(env_name: str, dev_default: str) -> str:
+    """Env-configured seed password; production never falls back to a literal."""
+    value = (os.getenv(env_name) or "").strip()
+    if value:
+        return value
+    if str(os.getenv("ENVIRONMENT", "development")).lower() == "production":
+        return secrets.token_urlsafe(24)
+    return dev_default
+
+
 def _seed_erp_extras(db, hash_password):
     # Ensure 3rd demo school exists (Greenwood International Academy - IB/Cambridge)
     school_c = db.query(School).filter(School.email == "greenwood@eduvault.in").first()
@@ -143,7 +154,7 @@ def _seed_erp_extras(db, hash_password):
             school_name="Greenwood International Academy",
             principal_name="Dr. Kavita Deshmukh",
             email="greenwood@eduvault.in",
-            password_hash=hash_password("demo123"),
+            password_hash=hash_password(_seed_password("SEED_DEMO_PASSWORD", "demo123")),
             phone="9845007788",
             city="Bengaluru",
             board="IB / Cambridge",
@@ -314,6 +325,30 @@ def _mark_demo_schools() -> None:
             )
     except Exception as exc:  # noqa: BLE001 - never block boot on a cosmetic flag
         logger.warning("Could not mark demo schools: %s", exc)
+
+
+def _ensure_enquiry_mail_columns() -> None:
+    """Add sender/CC columns on enquiry_mail_logs when the table already exists.
+
+    `create(checkfirst=True)` does not alter an existing Postgres table, so the
+    live inbox would otherwise miss `from_email` / `cc_email`.
+    """
+    try:
+        with engine.begin() as conn:
+            tables = set(inspect(conn).get_table_names())
+            if "enquiry_mail_logs" not in tables:
+                return
+            cols = {c["name"] for c in inspect(conn).get_columns("enquiry_mail_logs")}
+            if "from_email" not in cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE enquiry_mail_logs ADD COLUMN from_email VARCHAR(160) DEFAULT ''"
+                )
+            if "cc_email" not in cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE enquiry_mail_logs ADD COLUMN cc_email VARCHAR(160) DEFAULT ''"
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not ensure enquiry_mail_logs sender columns: %s", exc)
 
 
 def _ensure_column(table: str, column: str, ddl: str) -> None:
@@ -561,6 +596,11 @@ def init_db():
             AutomationProviderConfig,
         ):
             _create_table(_model)
+        from app.models.models import EnquiryMailLog, TenantSmtpConfig
+
+        for _model in (TenantSmtpConfig, EnquiryMailLog):
+            _model.__table__.create(bind=engine, checkfirst=True)
+        _ensure_enquiry_mail_columns()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not ensure lead automation tables: %s", exc)
     # Pharmacy vertical tables (stock, bills, imports, published catalog).
@@ -631,11 +671,19 @@ def init_db():
         # Default plan catalogue — fills an empty table, then adds any tier whose
         # code is missing (the free plan) without touching priced rows.
         try:
-            from app.core.billing import backfill_plan_flags, ensure_seed_plan_codes, seed_billing_plans
+            from app.core.billing import (
+                backfill_plan_flags,
+                ensure_seed_plan_codes,
+                heal_category_plan_modules,
+                heal_parent_plan_modules,
+                seed_billing_plans,
+            )
 
             seed_billing_plans(db)
             ensure_seed_plan_codes(db)
             backfill_plan_flags(db)
+            heal_parent_plan_modules(db)
+            heal_category_plan_modules(db)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not seed billing plans: %s", exc)
             db.rollback()
@@ -706,7 +754,7 @@ def init_db():
             school_name="Delhi Public International Academy",
             principal_name="Dr. Meenakshi Verma",
             email="dpia@eduvault.in",
-            password_hash=hash_password("demo123"),
+            password_hash=hash_password(_seed_password("SEED_DEMO_PASSWORD", "demo123")),
             phone="9811004401",
             city="New Delhi",
             board="CBSE",
@@ -719,7 +767,7 @@ def init_db():
             school_name="St. Xavier's Global School",
             principal_name="Fr. Robert D'Souza",
             email="xaviers@eduvault.in",
-            password_hash=hash_password("demo123"),
+            password_hash=hash_password(_seed_password("SEED_DEMO_PASSWORD", "demo123")),
             phone="9820005502",
             city="Lucknow",
             board="ICSE",
@@ -732,7 +780,7 @@ def init_db():
             school_name="EduVault Central Super Admin",
             principal_name="Platform Super Admin",
             email="admin@eduvault.in",
-            password_hash=hash_password("admin123"),
+            password_hash=hash_password(_seed_password("SEED_ADMIN_PASSWORD", "admin123")),
             phone="9999000100",
             city="Gurugram",
             board="HQ",

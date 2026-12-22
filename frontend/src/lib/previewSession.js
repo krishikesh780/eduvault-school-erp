@@ -86,6 +86,8 @@ export function startPreview(payload) {
     category: payload.category || '',
     category_label: payload.category_label || '',
     tenant_path: payload.tenant_path || '/dashboard',
+    website_slug: payload.website_slug || '',
+    public_path: payload.public_path || '',
     expires_at: Date.now() + Math.max(60, Number(payload.expires_in) || 1800) * 1000,
   };
   writePreview(session);

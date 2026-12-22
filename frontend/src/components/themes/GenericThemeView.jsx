@@ -1,4 +1,7 @@
 import GalleryShowcase from '../GalleryShowcase';
+import EnquirySubmitSuccess, { EnquirySubmitErrorBanner } from './EnquiryFormFeedback';
+import ContactLeadForm from './ContactLeadForm';
+import { enquiryFieldAttrs, sanitizePhoneInput } from '../../lib/enquiryFormValidation';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
@@ -59,7 +62,16 @@ import SectionSkin, { SECTION_SKIN_CSS, skinHex } from './SectionSkin';
 import AnnouncementBar from './AnnouncementBar';
 import useSiteInlineEdit from './useSiteInlineEdit';
 import Repeatable from './Repeatable';
-import { getThemeControls, isPathHidden, plainGallery, sectionOn, txt, visibleGallery } from '../../lib/themeControls';
+import {
+  getThemeControls,
+  inquiryPlaceholder,
+  isPathHidden,
+  plainGallery,
+  requiredMark,
+  sectionOn,
+  txt,
+  visibleGallery,
+} from '../../lib/themeControls';
 import { anchorSlug, siteAnchorNav } from '../../lib/siteNav';
 import { categoryIconName, getIcon } from '../../lib/siteIcons';
 import SiteIconPicker from './SiteIconPicker';
@@ -127,6 +139,11 @@ export default function GenericThemeView({
   setContact,
   handleContactSubmit,
   sendingContact,
+  contactDone = false,
+  contactDoneMessage = '',
+  contactFormError = '',
+  resetContactForm,
+  leadFormsEnabled = true,
   admForm,
   setAdmForm,
   handleAdmissionSubmit,
@@ -136,6 +153,10 @@ export default function GenericThemeView({
   setAdmInquiry,
   handleAdmissionInquirySubmit,
   sendingAdmInquiry,
+  admInquiryDone = false,
+  admInquiryDoneMessage = '',
+  admInquiryFormError = '',
+  resetAdmInquiryForm,
   mapUrl,
   navItems,
 }) {
@@ -225,14 +246,50 @@ export default function GenericThemeView({
   const stockGallery = SLOT_KEYS.slice(1).map((key) => imgs[key]);
   // Super Admin → Client Control → Content overrides
   const controls = getThemeControls(w);
+  const siteCat = String(w?.category || w?.business_category || w?.theme_category || 'school').toLowerCase();
+  const isEduSite = ['school', 'coaching', 'university'].includes(siteCat);
+  // Home scroll order (deduped families + required blocks). Contact details and
+  // the enquiry form are separate sections (`contact` then `admissions`).
+  const homeSectionOrder = useMemo(() => {
+    const seen = new Set();
+    const order = [];
+    sectionOrder(design).forEach((id) => {
+      const family = ['programmes', 'courses', 'specialities', 'results', 'offers'].includes(id)
+        ? 'programmes'
+        : id;
+      if (seen.has(family)) return;
+      seen.add(family);
+      order.push(family === 'programmes' ? id : family);
+    });
+    if (!order.includes('admissions')) order.push('admissions');
+    if (!order.includes('contact')) order.push('contact');
+    if (!order.includes('about')) order.splice(Math.min(2, order.length), 0, 'about');
+    if (!order.includes('testimonials')) {
+      const faqAt = order.indexOf('faq');
+      order.splice(faqAt > 0 ? faqAt : Math.max(order.length - 1, 1), 0, 'testimonials');
+    }
+    // Contact details section always precedes the standalone enquiry form block.
+    const ai = order.indexOf('admissions');
+    const ci = order.indexOf('contact');
+    if (ai >= 0 && ci >= 0 && ai < ci) {
+      order[ai] = 'contact';
+      order[ci] = 'admissions';
+    }
+    return order;
+  }, [design]);
+  const showEnquiryFormSection = Boolean(
+    leadFormsEnabled &&
+      homeSectionOrder.includes('admissions') &&
+      sectionOn(controls, 'admission_form') &&
+      (handleContactSubmit || handleAdmissionInquirySubmit),
+  );
+  const enquiryScrollTarget = showEnquiryFormSection ? '#enquiry-form' : '#contact';
   // Per-section look overrides, keyed by rendered section id.
   const skins = controls?.section_style && typeof controls.section_style === 'object' ? controls.section_style : {};
   const isPlainGallery = plainGallery(controls);
   // Non-education clients (tax, gym, hospital…) must never inherit school-only
   // catalog defaults such as "Apply for 2026–27" or "Programmes".
-  const siteCat = String(w?.category || w?.business_category || w?.theme_category || 'school').toLowerCase();
   const siteCopyForSite = siteCopy(siteCat);
-  const isEduSite = ['school', 'coaching', 'university'].includes(siteCat);
   // Inline editing (console → Edit Theme → Visual Editor). Read-only on the open web.
   const { editMode, ed, edImg, edLogo, t, ts, tn, ec, icon, iconUrl, el, coll, photoAdd, photoGallery } = useSiteInlineEdit(w);
   // The in-frame editor reads the removal ledger from <body> (the classic page
@@ -267,10 +324,14 @@ export default function GenericThemeView({
     () => (Array.isArray(navItems) && navItems.length ? navItems : siteAnchorNav(slug, qs, sitePrefixKey, controls, siteBase)),
     [slug, qs, navItems, sitePrefixKey, controls, siteBase]
   );
+  const navLinks = useMemo(() => {
+    if (!showEnquiryFormSection) return pageNav;
+    return pageNav.map((l) => (l.id === 'admissions' ? { ...l, to: enquiryScrollTarget } : l));
+  }, [pageNav, showEnquiryFormSection, enquiryScrollTarget]);
   // Rows the visual editor shows in "Navbar menu": everything the menu renders
   // plus any link the client hid, so a hidden link can be brought back.
   const navEditRows = useMemo(() => {
-    const rendered = pageNav.map((l, i) => ({
+    const rendered = navLinks.map((l, i) => ({
       id: l.id,
       label: String(l.label || l.id || ''),
       href: String(l.to || ''),
@@ -283,7 +344,7 @@ export default function GenericThemeView({
       .filter((r) => r && r.visible === false && r.id && !seen.has(r.id))
       .map((r) => ({ id: r.id, label: String(r.label || r.id), href: '', visible: false, custom: Boolean(r.custom) }));
     return [...rendered, ...hidden];
-  }, [pageNav, controls]);
+  }, [navLinks, controls]);
   const controlKeys = {
     hero: 'hero',
     about: 'intro_block',
@@ -451,7 +512,7 @@ export default function GenericThemeView({
   // Pharmacy sites have no admissions section: their secondary action opens the
   // public price list instead of scrolling to an anchor that never renders.
   const secondaryHref =
-    siteCat === 'pharmacy' ? `/pharmacy/${slug}/catalog` : '#admissions';
+    siteCat === 'pharmacy' ? `/pharmacy/${slug}/catalog` : enquiryScrollTarget;
   const topBarCta = isSample
     ? content.primary_cta || content.secondary_cta || ''
     : isEduSite
@@ -848,10 +909,43 @@ export default function GenericThemeView({
         );
       }
       case 'admissions':
-        // Short admission enquiry (Name + Phone + Inquiry) — lands in the school inbox.
+        if (!showEnquiryFormSection) return null;
+        // Enquiry form only — contact details live in the `contact` section.
         return (
           <section key={id} id="admissions" className={`px-5 sm:px-10 ${pad}`} style={{ background: `${primary}0a` }}>
             <div className="max-w-3xl mx-auto">
+              {handleContactSubmit ? (
+                <ContactLeadForm
+                  formId="enquiry-form"
+                  radius={radius}
+                  contact={contact}
+                  setContact={setContact}
+                  onSubmit={handleContactSubmit}
+                  sending={sendingContact}
+                  done={contactDone}
+                  doneMessage={contactDoneMessage}
+                  formError={contactFormError}
+                  onReset={resetContactForm}
+                  primaryColor={primary}
+                  brandName={brand}
+                  title={t(controls, 'contact_form_title', 'Send an Enquiry')}
+                  subtitle={et(
+                    'contact_form_subtitle',
+                    isSample
+                      ? 'Reach out for bookings, pricing or a quick consultation.'
+                      : isEduSite
+                        ? 'Ask about visits, admissions or campus queries.'
+                        : 'Tell us what you need — we respond within one business day.',
+                  )}
+                  successTitle={t(controls, 'contact_success_title', 'Message received')}
+                  successNote={t(controls, 'contact_success_note', 'Our team will review your request and respond shortly.')}
+                  sendAnotherLabel={t(controls, 'btn_submit_another_contact', 'Send another message')}
+                  t={t}
+                  controls={controls}
+                  isSample={isSample}
+                />
+              ) : (
+                <>
               <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>
                 {et('admissions_title', isSample
                   ? sampleTitle('admissions', content.primary_cta || 'Enquire now')
@@ -869,32 +963,63 @@ export default function GenericThemeView({
                         ? 'Share your details and our admissions desk will call you back.'
                         : 'Share your details and our team will call you back.')}
               </p>
+              {admInquiryDone ? (
+                <div
+                  id="enquiry-form"
+                  className="lead-form-surface mt-5 bg-white p-5 border text-slate-900"
+                  style={{ borderRadius: radius, borderColor: `${primary}22` }}
+                >
+                  <EnquirySubmitSuccess
+                    title={t(controls, 'adm_success_title', 'Enquiry received')}
+                    message={admInquiryDoneMessage}
+                    note={t(controls, 'adm_success_note', 'Our team will reach out to you shortly.')}
+                    primaryColor={primary}
+                    brandName={brand}
+                    onSendAnother={resetAdmInquiryForm}
+                    sendAnotherLabel={t(controls, 'btn_submit_another', 'Submit another enquiry')}
+                  />
+                </div>
+              ) : (
               <form
+                id="enquiry-form"
+                noValidate
                 onSubmit={handleAdmissionInquirySubmit}
-                className="mt-5 bg-white p-5 grid grid-cols-1 gap-3 border"
+                className="lead-form-surface mt-5 bg-white p-5 grid grid-cols-1 gap-3 border text-slate-900"
                 style={{ borderRadius: radius, borderColor: `${primary}22` }}
               >
+                <EnquirySubmitErrorBanner message={admInquiryFormError} />
                 <input
-                  required
+                  {...enquiryFieldAttrs.name}
                   value={admInquiry?.name || ''}
                   onChange={(e) => setAdmInquiry?.({ ...admInquiry, name: e.target.value })}
                   placeholder={t(controls, 'form_name', 'Your name *')}
-                  className="px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                  className="px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 bg-white border border-slate-200 rounded-lg"
                 />
                 <input
-                  required
-                  type="tel"
+                  {...enquiryFieldAttrs.phone}
                   value={admInquiry?.phone || ''}
-                  onChange={(e) => setAdmInquiry?.({ ...admInquiry, phone: e.target.value })}
+                  onChange={(e) =>
+                    setAdmInquiry?.({ ...admInquiry, phone: sanitizePhoneInput(e.target.value) })
+                  }
                   placeholder={t(controls, 'form_phone', 'Phone number *')}
-                  className="px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                  className="px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 bg-white border border-slate-200 rounded-lg"
+                />
+                <input
+                  {...enquiryFieldAttrs.email}
+                  value={admInquiry?.email || ''}
+                  onChange={(e) => setAdmInquiry?.({ ...admInquiry, email: e.target.value })}
+                  placeholder={requiredMark(t(controls, 'form_email', 'Email *'))}
+                  className="px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 bg-white border border-slate-200 rounded-lg"
                 />
                 <textarea
+                  {...enquiryFieldAttrs.message}
                   rows={4}
                   value={admInquiry?.message || ''}
                   onChange={(e) => setAdmInquiry?.({ ...admInquiry, message: e.target.value })}
-                  placeholder={isSample ? 'Tell us what you need — service, package or pricing…' : textOr('form_inquiry_placeholder', isEduSite ? 'Your inquiry — class, session, fees…' : 'Your inquiry — service, package or pricing…')}
-                  className="px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                  placeholder={requiredMark(
+                    isSample ? inquiryPlaceholder(controls) : t(controls, 'form_inquiry_placeholder', inquiryPlaceholder(controls)),
+                  )}
+                  className="px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 bg-white border border-slate-200 rounded-lg"
                 />
                 <button
                   type="submit"
@@ -906,13 +1031,17 @@ export default function GenericThemeView({
                 </button>
                 {isSample && <p className="text-[10px] text-slate-400 text-center">{t(controls, 'demo_form_note', 'Demo preview — form submission is disabled.')}</p>}
               </form>
+              )}
+                </>
+              )}
             </div>
           </section>
         );
       case 'contact':
         return (
           <section key={id} id="contact" className={`px-5 sm:px-10 ${pad}`} style={{ background: band }}>
-            <div className="max-w-4xl mx-auto" style={{ color: onBand }}>
+            <div className="max-w-4xl mx-auto">
+              <div style={{ color: onBand }}>
               <h2 className="text-2xl sm:text-3xl font-black">{t(controls, 'contact_title', contactHeading)}</h2>
               <p className="mt-2 text-sm" style={{ color: bandSoft }}>{et('contact_subtitle', isSample ? 'Reach out for bookings, pricing or a quick consultation.' : isEduSite ? 'Reach out to our campus office for visits, admissions or general queries.' : 'Call or message us for a quick consultation, quote or appointment.')}</p>
               <div className="mt-5 grid sm:grid-cols-2 gap-3 text-xs" style={{ color: bandSofter }}>
@@ -950,6 +1079,7 @@ export default function GenericThemeView({
                   />
                 </div>
               )}
+              </div>
             </div>
           </section>
         );
@@ -984,7 +1114,7 @@ export default function GenericThemeView({
         qs={qs}
         pal={pal}
         ctaLabel={topBarCta}
-        ctaHref={isEduSite ? '#admissions' : '#contact'}
+        ctaHref={isEduSite ? enquiryScrollTarget : '#contact'}
       />
       <header className="sticky top-0 z-50 border-b backdrop-blur shadow-sm" style={{ background: '#ffffffdd', borderColor: `${primary}1f` }}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
@@ -1011,7 +1141,7 @@ export default function GenericThemeView({
                 }
               : {})}
           >
-            {pageNav.map((l) => (
+            {navLinks.map((l) => (
               l.id === 'notices' ? (
                 <NavNoticePill key={l.id} to={l.to} id={l.id} label={tn(controls, l.id, l.label)} active={activePage === l.id} color={primaryInk} />
               ) : (
@@ -1034,7 +1164,7 @@ export default function GenericThemeView({
         </div>
         {menu && (
           <div className="lg:hidden border-t px-4 py-3 space-y-2" style={{ borderColor: `${primary}1f` }}>
-            {pageNav.map((l) => (
+            {navLinks.map((l) => (
               l.id === 'notices' ? (
                 <NavNoticePill
                   key={l.id}
@@ -1095,29 +1225,7 @@ export default function GenericThemeView({
           backHref={(pageNav.find((l) => l.id === 'home') || {}).to || ''}
           backLabel="Home"
         />
-      ) : (() => {
-        // Duplicate-capable ids (programmes/specialities/offers) render at most once
-        // even if the AI lists more than one. Admissions + contact are the two CORE
-        // lead features and must ALWAYS be present in every theme.
-        const seen = new Set();
-        const order = [];
-        sectionOrder(design).forEach((id) => {
-          const family = ['programmes', 'courses', 'specialities', 'results', 'offers'].includes(id)
-            ? 'programmes'
-            : id;
-          if (seen.has(family)) return;
-          seen.add(family);
-          order.push(family === 'programmes' ? id : family);
-        });
-        if (!order.includes('admissions')) order.push('admissions');
-        if (!order.includes('contact')) order.push('contact');
-        // Every category website must ship a leader/about block and a reviews section.
-        if (!order.includes('about')) order.splice(Math.min(2, order.length), 0, 'about');
-        if (!order.includes('testimonials')) {
-          const faqAt = order.indexOf('faq');
-          order.splice(faqAt > 0 ? faqAt : Math.max(order.length - 1, 1), 0, 'testimonials');
-        }
-        return order
+      ) : homeSectionOrder
           .map((id) => {
             const node = renderSection(id);
             // Hero variants return their own <section> without a key — wrap so the
@@ -1134,14 +1242,13 @@ export default function GenericThemeView({
               </React.Fragment>
             );
           })
-          .filter(Boolean);
-      })()}
+          .filter(Boolean)}
 
       {/* Everything the client added without naming a position sits above the footer. */}
       {!customPage && <PageBlocks w={w || {}} pal={pal} page={activePage} anchor="" />}
 
       {sectionOn(controls, 'footer') && (
-        <SiteFooter w={w || {}} slug={slug} siteBase={siteBase} qs={qs} pal={pal} waHref={waHref} nav={pageNav} variant="minimal" sampleNote={isSample ? (content.footer_note || '') : ''} />
+        <SiteFooter w={w || {}} slug={slug} siteBase={siteBase} qs={qs} pal={pal} waHref={waHref} nav={navLinks} variant="minimal" sampleNote={isSample ? (content.footer_note || '') : ''} />
       )}
     </div>
   );

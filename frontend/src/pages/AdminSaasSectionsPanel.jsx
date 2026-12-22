@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { LANDING_BLOCKS } from '../lib/saasSiteDefaults';
 
 /**
@@ -91,6 +91,7 @@ export default function AdminSaasSectionsPanel({ content, setContent }) {
     }));
 
   const navSections = {
+    home: true,
     features: true,
     product: true,
     designs: true,
@@ -98,6 +99,29 @@ export default function AdminSaasSectionsPanel({ content, setContent }) {
     faq: true,
     contact: true,
     ...section('nav_sections'),
+  };
+  const NAV_ITEMS = [
+    ['home', 'Home'],
+    ['features', 'Platform'],
+    ['product', 'Dashboard'],
+    ['designs', 'Designs'],
+    ['pricing', 'Pricing'],
+    ['faq', 'FAQs'],
+    ['contact', 'Contact / Book a demo'],
+  ];
+  const navLabel = Object.fromEntries(NAV_ITEMS);
+  const defaultOrder = NAV_ITEMS.map(([key]) => key);
+  const savedOrder = Array.isArray(content?.nav_order) ? content.nav_order : [];
+  const navOrder = [
+    ...new Set([...savedOrder.filter((key) => defaultOrder.includes(key)), ...defaultOrder]),
+  ];
+  const moveNav = (index, dir) => {
+    const target = index + dir;
+    if (target < 0 || target >= navOrder.length) return;
+    const next = [...navOrder];
+    const [key] = next.splice(index, 1);
+    next.splice(target, 0, key);
+    setContent((prev) => ({ ...prev, nav_order: next }));
   };
   const toggleNav = (key, checked) =>
     patch('nav_sections', { ...navSections, [key]: checked });
@@ -108,7 +132,6 @@ export default function AdminSaasSectionsPanel({ content, setContent }) {
   const proof = section('proof');
   const product = section('product');
   const industries = section('industries');
-  const comparison = section('comparison');
   const integrations = section('integrations');
   const trust = section('trust');
   const siteFooter = section('site_footer');
@@ -118,29 +141,45 @@ export default function AdminSaasSectionsPanel({ content, setContent }) {
     <div className="space-y-6">
       <Card
         title="Navbar Menu & Sections"
-        hint="Turn a menu link off to hide it from the navbar (desktop + mobile) and remove its section from the landing page. Save & Publish applies it live."
+        hint="Turn a menu link off to hide it, or use the arrows to reorder the navbar (desktop + mobile). Save & Publish applies it live."
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {[
-            ['features', 'Platform'],
-            ['product', 'Dashboard'],
-            ['designs', 'Designs'],
-            ['pricing', 'Pricing'],
-            ['faq', 'FAQs'],
-            ['contact', 'Contact / Book a demo'],
-          ].map(([key, label]) => (
-            <label
+          {navOrder.map((key, index) => (
+            <div
               key={key}
-              className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-semibold text-[#1D2B4F] cursor-pointer hover:bg-[#FFFDF9]"
+              className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-semibold text-[#1D2B4F] hover:bg-[#FFFDF9]"
             >
-              <span>{label}</span>
-              <input
-                type="checkbox"
-                checked={navSections[key] !== false}
-                onChange={(e) => toggleNav(key, e.target.checked)}
-                className="h-4 w-4 rounded border-orange-200 text-[#EE6330]"
-              />
-            </label>
+              <span className="min-w-0 truncate">{navLabel[key]}</span>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => moveNav(index, -1)}
+                  disabled={index === 0}
+                  aria-label={`Move ${navLabel[key]} up`}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:border-orange-200 hover:text-[#EE6330] disabled:opacity-30 disabled:hover:border-slate-200 disabled:hover:text-slate-500"
+                >
+                  <ArrowUp className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => moveNav(index, 1)}
+                  disabled={index === navOrder.length - 1}
+                  aria-label={`Move ${navLabel[key]} down`}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:border-orange-200 hover:text-[#EE6330] disabled:opacity-30 disabled:hover:border-slate-200 disabled:hover:text-slate-500"
+                >
+                  <ArrowDown className="h-3.5 w-3.5" />
+                </button>
+                <label className="ml-1 flex cursor-pointer items-center">
+                  <input
+                    type="checkbox"
+                    checked={navSections[key] !== false}
+                    onChange={(e) => toggleNav(key, e.target.checked)}
+                    aria-label={`Show ${navLabel[key]}`}
+                    className="h-4 w-4 rounded border-orange-200 text-[#EE6330]"
+                  />
+                </label>
+              </div>
+            </div>
           ))}
         </div>
 
@@ -277,65 +316,6 @@ export default function AdminSaasSectionsPanel({ content, setContent }) {
           <Field label="Note" value={industries.note} onChange={(v) => patch('industries', { note: v })} />
         </div>
         <Area label="Subtitle" value={industries.subtitle} onChange={(v) => patch('industries', { subtitle: v })} />
-      </Card>
-
-      <Card
-        title="Comparison Table"
-        hint="Competitors stay generic on purpose."
-        action={
-          <button
-            type="button"
-            onClick={() =>
-              addRow('comparison', 'rows', { label: 'New row', smartweb: '', diy: '', agency: '' })
-            }
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-xs font-semibold transition"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Row
-          </button>
-        }
-      >
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Eyebrow" value={comparison.eyebrow} onChange={(v) => patch('comparison', { eyebrow: v })} />
-          <Field label="Heading" value={comparison.heading} onChange={(v) => patch('comparison', { heading: v })} />
-        </div>
-        <Area label="Subtitle" value={comparison.subtitle} onChange={(v) => patch('comparison', { subtitle: v })} />
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Field
-            label="SmartWeb column"
-            value={comparison.columns?.smartweb || ''}
-            onChange={(v) => patch('comparison', { columns: { ...(comparison.columns || {}), smartweb: v } })}
-          />
-          <Field
-            label="DIY column"
-            value={comparison.columns?.diy || ''}
-            onChange={(v) => patch('comparison', { columns: { ...(comparison.columns || {}), diy: v } })}
-          />
-          <Field
-            label="Agency column"
-            value={comparison.columns?.agency || ''}
-            onChange={(v) => patch('comparison', { columns: { ...(comparison.columns || {}), agency: v } })}
-          />
-        </div>
-        <div className="space-y-2.5">
-          {(comparison.rows || []).map((row, i) => (
-            <div key={i} className="rounded-xl border border-slate-200 p-3">
-              <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_1fr_1fr_auto] gap-2 items-end">
-                <Field label="Criterion" value={row.label} onChange={(v) => patchList('comparison', 'rows', i, { label: v })} />
-                <Field label="SmartWeb" value={row.smartweb} onChange={(v) => patchList('comparison', 'rows', i, { smartweb: v })} />
-                <Field label="DIY" value={row.diy} onChange={(v) => patchList('comparison', 'rows', i, { diy: v })} />
-                <Field label="Agency" value={row.agency} onChange={(v) => patchList('comparison', 'rows', i, { agency: v })} />
-                <button
-                  type="button"
-                  onClick={() => removeRow('comparison', 'rows', i)}
-                  className="p-2 text-rose-500 hover:bg-rose-50 rounded-lg"
-                  aria-label="Remove row"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
       </Card>
 
       <Card title="Trust & Integrations" hint="Two panels: platform guarantees and the tools you plug into.">

@@ -913,7 +913,7 @@ export default function ThemePreviewPage() {
     setCurrentPage(customPage?.id || previewPage || 'home');
   }, [customPage?.id, previewPage]);
 
-  const [admInquiry, setAdmInquiry] = useState({ name: '', phone: '', message: '' });
+  const [admInquiry, setAdmInquiry] = useState({ name: '', phone: '', email: '', message: '' });
   const [contact, setContact] = useState({ name: '', phone: '', email: '', message: '' });
   const [admForm, setAdmForm] = useState({ name: '', phone: '' });
 

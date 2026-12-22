@@ -22,7 +22,7 @@ from app.core.auth import (
     SCHOOL_ROLE_PRESETS,
     require_admin_perm,
 )
-from app.core.catalog import apply_module_labels, catalog_rows
+from app.core.catalog import allowed_modules_for_category, apply_module_labels, catalog_rows
 from app.core.plans import (
     apply_plan_entitlements,
     catalog_out,
@@ -149,7 +149,8 @@ def _resolved_access(db: Session, school: School) -> Dict[str, Any]:
     # Per-industry wording (gym "students" → "Members", tax "fees" → "Invoices").
     cat_labels = dict((category_row or {}).get("module_labels") or {})
     cat_groups = dict((category_row or {}).get("module_groups") or {})
-    builtin_keys = set((category_row or {}).get("modules") or [])
+    allowed_keys = set(allowed_modules_for_category(db, category_key))
+    builtin_keys = set((category_row or {}).get("modules") or []) & allowed_keys
     # No subscription means no entitlements (see plans.resolve_limits) — a planless
     # client must not look as if every default module were already paid for.
     plan_on = bool(plan_meta.get("assigned", True))
@@ -161,6 +162,8 @@ def _resolved_access(db: Session, school: School) -> Dict[str, Any]:
 
     module_rows = []
     for m in modules:
+        if m.module_key not in allowed_keys:
+            continue
         inherited = bool(m.default_enabled)
         override = overrides.get(m.module_key)
         module_on = bool(override if override is not None else inherited)
@@ -336,7 +339,8 @@ def set_client_access(
 
     if body.modules is not None:
         valid = {m.module_key for m in db.query(FeatureModule).all()}
-        wanted = {k for k in body.modules if k in valid}
+        allowed = set(allowed_modules_for_category(db, school.business_category or "school"))
+        wanted = {k for k in body.modules if k in valid and k in allowed}
         # The toggle can only narrow the plan, never widen it.
         from app.api.v1.features import plan_module_keys
 

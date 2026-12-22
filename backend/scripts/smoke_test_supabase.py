@@ -6,6 +6,10 @@ import urllib.error
 import urllib.request
 
 BASE = os.getenv("SMOKE_BASE", "http://127.0.0.1:8020")
+SCHOOL_EMAIL = os.getenv("SMOKE_SCHOOL_EMAIL", "")
+SCHOOL_PASSWORD = os.getenv("SMOKE_SCHOOL_PASSWORD", "")
+ADMIN_EMAIL = os.getenv("SMOKE_ADMIN_EMAIL", "")
+ADMIN_PASSWORD = os.getenv("SMOKE_ADMIN_PASSWORD", "")
 results = []
 
 
@@ -34,19 +38,25 @@ def check(name, ok, detail=""):
 st, body, ms = call("GET", "/health")
 check("health", st == 200 and body.get("database") == "postgresql" and body.get("db_status") == "ok", body)
 
+if not (SCHOOL_EMAIL and SCHOOL_PASSWORD and ADMIN_EMAIL and ADMIN_PASSWORD):
+    raise SystemExit(
+        "SMOKE_SCHOOL_EMAIL, SMOKE_SCHOOL_PASSWORD, SMOKE_ADMIN_EMAIL and "
+        "SMOKE_ADMIN_PASSWORD must be set in the environment."
+    )
+
 # login school A
-st, body, ms = call("POST", "/api/v1/auth/login", {"email": "dpia@eduvault.in", "password": "demo123"})
+st, body, ms = call("POST", "/api/v1/auth/login", {"email": SCHOOL_EMAIL, "password": SCHOOL_PASSWORD})
 token_a = body.get("access_token") if isinstance(body, dict) else None
 check("login school A", st == 200 and bool(token_a), body)
 print("   login ms:", ms)
 
 # login super admin
-st, body, ms = call("POST", "/api/v1/auth/login", {"email": "admin@eduvault.in", "password": "admin123"})
+st, body, ms = call("POST", "/api/v1/auth/login", {"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
 token_admin = body.get("access_token") if isinstance(body, dict) else None
 check("login super admin", st == 200 and bool(token_admin), body)
 
 st, body, ms = call("GET", "/api/v1/auth/me", token=token_a)
-check("auth/me", st == 200 and body.get("email") == "dpia@eduvault.in", body)
+check("auth/me", st == 200 and body.get("email") == SCHOOL_EMAIL, body)
 
 st, body, ms = call("GET", "/api/v1/dashboard/summary", token=token_a)
 check("dashboard summary", st == 200 and "students" in json.dumps(body).lower(), body)

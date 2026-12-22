@@ -7,12 +7,31 @@ import { BrandMark } from '../BrandLogo';
 const DISMISS_KEY = 'smartweb:announce:dismissed';
 
 export const NAV_LINKS = [
+  { id: 'home', label: 'Home' },
   { id: 'features', label: 'Platform' },
   { id: 'product', label: 'Dashboard' },
   { id: 'designs', label: 'Designs' },
   { id: 'pricing', label: 'Pricing' },
   { id: 'faq', label: 'FAQs' },
+  { id: 'contact', label: 'Contact' },
 ];
+
+export function orderedNavLinks(order = []) {
+  const byId = new Map(NAV_LINKS.map((item) => [item.id, item]));
+  const out = [];
+  const seen = new Set();
+  (Array.isArray(order) ? order : []).forEach((id) => {
+    const item = byId.get(id);
+    if (item && !seen.has(id)) {
+      seen.add(id);
+      out.push(item);
+    }
+  });
+  NAV_LINKS.forEach((item) => {
+    if (!seen.has(item.id)) out.push(item);
+  });
+  return out;
+}
 
 export default function LandingNav({
   brand,
@@ -23,10 +42,11 @@ export default function LandingNav({
   homeHref,
   announce = null,
   sections = {},
+  order = [],
 }) {
   const [open, setOpen] = useState(false);
   const [announceOpen, setAnnounceOpen] = useState(false);
-  const links = NAV_LINKS.filter((item) => sections[item.id] !== false);
+  const links = orderedNavLinks(order).filter((item) => sections[item.id] !== false);
 
   const announceText = String(announce?.text || '');
   useEffect(() => {
@@ -67,8 +87,11 @@ export default function LandingNav({
   function go(e, id) {
     e.preventDefault();
     setOpen(false);
-    onNavigate(id);
+    onNavigate(id === 'home' ? 'top' : id);
   }
+
+  const isActive = (id) => activeSection === id || (id === 'home' && activeSection === 'top');
+  const hrefFor = (id) => (id === 'home' ? '#top' : `#${id}`);
 
   const primaryHref = school ? homeHref : '/login?mode=register&plan=free';
 
@@ -118,10 +141,10 @@ export default function LandingNav({
             {links.map((item) => (
               <a
                 key={item.id}
-                href={`#${item.id}`}
+                href={hrefFor(item.id)}
                 onClick={(e) => go(e, item.id)}
                 className={`whitespace-nowrap border-b-2 pb-1 transition ${
-                  activeSection === item.id
+                  isActive(item.id)
                     ? 'border-[#F59E0B] text-[#EE6330]'
                     : 'border-transparent hover:border-[#F59E0B] hover:text-[#EE6330]'
                 }`}
@@ -206,10 +229,10 @@ export default function LandingNav({
               {links.map((item) => (
                 <a
                   key={item.id}
-                  href={`#${item.id}`}
+                  href={hrefFor(item.id)}
                   onClick={(e) => go(e, item.id)}
                   className={`flex min-h-[46px] items-center justify-between rounded-xl px-3.5 text-sm font-semibold transition ${
-                    activeSection === item.id
+                    isActive(item.id)
                       ? 'border border-[#FED7AA] bg-[#FFF7ED] text-[#EE6330]'
                       : 'text-[#1D2B4F] hover:bg-slate-50'
                   }`}
@@ -237,15 +260,6 @@ export default function LandingNav({
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
-            {sections.contact !== false ? (
-              <a
-                href="#contact"
-                onClick={(e) => go(e, 'contact')}
-                className="mt-2 inline-flex min-h-[44px] items-center justify-center rounded-full border border-slate-200 px-3 text-xs font-semibold text-[#1D2B4F]"
-              >
-                Book a free demo
-              </a>
-            ) : null}
           </div>
         </div>
       ) : null}

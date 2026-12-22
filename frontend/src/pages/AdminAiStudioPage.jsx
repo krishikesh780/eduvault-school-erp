@@ -67,6 +67,9 @@ export default function AdminAiStudioPage() {
   const [builderBusy, setBuilderBusy] = useState('');
   const [savingBuilder, setSavingBuilder] = useState(false);
   const [platformLockOn, setPlatformLockOn] = useState(false);
+  const [planQuotas, setPlanQuotas] = useState([]);
+  const [loadingQuotas, setLoadingQuotas] = useState(true);
+  const [savingQuotas, setSavingQuotas] = useState(false);
   const [tab, setTab] = useState('provider');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -79,6 +82,40 @@ export default function AdminAiStudioPage() {
       setPlatformLockOn(Boolean(res.platform_locked));
     } catch (err) {
       toast.error(err.message || 'Could not load AI builder control');
+    }
+  }
+
+  async function loadPlanQuotas() {
+    setLoadingQuotas(true);
+    try {
+      const res = await apiFetch('/website/admin/ai-builder/plan-quotas');
+      setPlanQuotas(Array.isArray(res.plans) ? res.plans : []);
+    } catch (err) {
+      setPlanQuotas([]);
+      toast.error(err.message || 'Could not load plan AI quotas');
+    } finally {
+      setLoadingQuotas(false);
+    }
+  }
+
+  async function savePlanQuotas() {
+    setSavingQuotas(true);
+    try {
+      await apiFetch('/website/admin/ai-builder/plan-quotas', {
+        method: 'PUT',
+        body: JSON.stringify({
+          plans: planQuotas.map((p) => ({
+            code: p.code,
+            ai_generations_per_month: Math.max(0, Number(p.ai_generations_per_month) || 0),
+          })),
+        }),
+      });
+      toast.success('Plan AI quotas saved — pricing bullets updated');
+      loadPlanQuotas();
+    } catch (err) {
+      toast.error(err.message || 'Save failed');
+    } finally {
+      setSavingQuotas(false);
     }
   }
 
@@ -148,11 +185,12 @@ export default function AdminAiStudioPage() {
     loadSettings();
     loadSchools();
     loadBuilder();
+    loadPlanQuotas();
   }, []);
 
   async function refreshAll() {
     setRefreshing(true);
-    await Promise.all([loadSettings(), loadSchools(), loadBuilder()]);
+    await Promise.all([loadSettings(), loadSchools(), loadBuilder(), loadPlanQuotas()]);
     setRefreshing(false);
   }
 
@@ -725,6 +763,7 @@ export default function AdminAiStudioPage() {
 
         {/* ================= 3. LIMITS & SAFETY ================= */}
         {tab === 'controls' && (
+          <div className="space-y-4">
           <div className="bg-white border border-orange-100 rounded-2xl p-5 shadow-sm space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -799,6 +838,67 @@ export default function AdminAiStudioPage() {
                 Locks and quota are applied per client from the Client Builds tab.
               </span>
             </div>
+          </div>
+
+          <div className="bg-white border border-orange-100 rounded-2xl p-5 shadow-sm space-y-4">
+            <div>
+              <h2 className="text-sm font-bold text-[#1D2B4F] flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#EE6330]" /> AI Writing Quota by Plan
+              </h2>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                AI writes content on all pages. One AI write covers the whole website, not a single page; below is the monthly quota per plan (0 = unlimited). Saving also updates the matching pricing bullet.
+              </p>
+            </div>
+            {loadingQuotas ? (
+              <p className="text-[11px] text-gray-400">Loading plans…</p>
+            ) : planQuotas.length === 0 ? (
+              <p className="text-[11px] text-gray-400">No plans found. Check Billing → Plans.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {planQuotas.map((plan, idx) => (
+                  <label key={plan.code} className="block rounded-xl border border-orange-100 bg-[#FFFDF9] p-3">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[#1D2B4F]">{plan.name}</span>
+                      <span className="text-[10px] font-bold text-gray-400">
+                        {plan.custom_price ? 'Custom' : `₹${plan.price}`}
+                      </span>
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      value={plan.ai_generations_per_month}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPlanQuotas((prev) =>
+                          prev.map((p, i) => (i === idx ? { ...p, ai_generations_per_month: val } : p)),
+                        );
+                      }}
+                      className="mt-1 w-28 px-3 py-2 rounded-xl border border-orange-200/80 bg-white text-sm text-[#1D2B4F] focus:outline-none focus:border-[#F59E0B]"
+                    />
+                    <span className="block text-[10px] text-gray-400 mt-1">
+                      {Number(plan.ai_generations_per_month) > 0
+                        ? `${Number(plan.ai_generations_per_month)} full-site writes / month`
+                        : 'Unlimited writes / month'}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={savePlanQuotas}
+                disabled={savingQuotas || loadingQuotas || planQuotas.length === 0}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D2B4F] hover:bg-[#EE6330] text-white text-xs font-semibold transition disabled:opacity-60"
+              >
+                {savingQuotas ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Save Plan Quotas
+              </button>
+              <span className="text-[10px] text-gray-400">
+                One AI write drafts content on all pages of the website.
+              </span>
+            </div>
+          </div>
           </div>
         )}
       </div>

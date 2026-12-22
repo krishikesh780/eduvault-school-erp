@@ -8,11 +8,13 @@ import { apiFetch, resolveMediaUrl } from '../../api/client';
 import { emitEditorEvent } from '../../lib/editorBus';
 import { postToParent } from '../../lib/inlineEditor';
 import useSiteInlineEdit from './useSiteInlineEdit';
-import { getThemeControls } from '../../lib/themeControls';
+import { getThemeControls, inquiryPlaceholder, requiredMark } from '../../lib/themeControls';
 import { nextIconName } from '../../lib/siteIcons';
 import SiteIconPicker, { IconGlyph } from './SiteIconPicker';
 import { SECTION_COLOR_TOKENS, SECTION_FONT_TOKENS, sectionStyle } from '../../lib/siteFonts';
 import { bandColor, ensureText, readableOn } from '../../lib/colorSafe';
+import { enquiryFieldAttrs, validateEnquiryLead } from '../../lib/enquiryFormValidation';
+import EnquirySubmitSuccess, { EnquirySubmitErrorBanner } from './EnquiryFormFeedback';
 
 // Client-added sections ("Add section" in the visual editor). Rendered by every
 // theme just above the footer, so one block library works for all categories.
@@ -485,7 +487,17 @@ function CountdownBlock({ date }) {
  * Enquiry form / newsletter. Posts to the tenant's real inquiry inbox so a lead
  * lands in the dashboard; in edit mode it only shows a preview hint.
  */
-function LeadFormBlock({ block, blockKey, ed, editMode, ink, slug, newsletter = false, buttonText = '#ffffff' }) {
+function LeadFormBlock({
+  block,
+  blockKey,
+  ed,
+  editMode,
+  ink,
+  slug,
+  controls = null,
+  newsletter = false,
+  buttonText = '#ffffff',
+}) {
   const [form, setForm] = React.useState({ name: '', phone: '', email: '', message: '' });
   const [status, setStatus] = React.useState('idle');
   const [note, setNote] = React.useState('');
@@ -502,6 +514,21 @@ function LeadFormBlock({ block, blockKey, ed, editMode, ink, slug, newsletter = 
       setStatus('error');
       setNote('This form goes live once the website is published.');
       return;
+    }
+    if (newsletter) {
+      const e = String(form.email || '').trim();
+      if (!e || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(e)) {
+        setStatus('error');
+        setNote('Please enter a valid email address.');
+        return;
+      }
+    } else {
+      const check = validateEnquiryLead(form);
+      if (!check.ok) {
+        setStatus('error');
+        setNote(check.error);
+        return;
+      }
     }
     setStatus('sending');
     try {
@@ -533,13 +560,32 @@ function LeadFormBlock({ block, blockKey, ed, editMode, ink, slug, newsletter = 
   // Button copy must read on the button itself, whatever brand colour it uses.
   const buttonFg = ensureText(buttonText, ink, 3.5);
 
+  const resetForm = () => {
+    setStatus('idle');
+    setNote('');
+  };
+
+  if (status === 'done' && !newsletter) {
+    return (
+      <div className="mt-6">
+        <EnquirySubmitSuccess
+          title="Message received"
+          message={note}
+          note="Our team will review your request and respond shortly."
+          primaryColor={ink}
+          onSendAnother={resetForm}
+          sendAnotherLabel="Send another message"
+        />
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={submit} className="mt-6 space-y-2.5">
       {newsletter ? (
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
-            type="email"
-            required
+            {...enquiryFieldAttrs.email}
             value={form.email}
             onChange={set('email')}
             placeholder="you@example.com"
@@ -555,31 +601,39 @@ function LeadFormBlock({ block, blockKey, ed, editMode, ink, slug, newsletter = 
         </div>
       ) : (
         <>
+          <EnquirySubmitErrorBanner message={status === 'error' ? note : ''} />
           <div className="grid gap-2.5 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1 block text-[11px] font-bold text-slate-500">
                 {ed(`${blockKey}.items.0`, labels[0] || 'Your name')}
               </span>
-              <input required value={form.name} onChange={set('name')} className={field} />
+              <input {...enquiryFieldAttrs.name} value={form.name} onChange={set('name')} className={field} />
             </label>
             <label className="block">
               <span className="mb-1 block text-[11px] font-bold text-slate-500">
                 {ed(`${blockKey}.items.1`, labels[1] || 'Phone number')}
               </span>
-              <input required value={form.phone} onChange={set('phone')} inputMode="tel" className={field} />
+              <input {...enquiryFieldAttrs.phone} value={form.phone} onChange={set('phone')} className={field} />
             </label>
           </div>
           <label className="block">
             <span className="mb-1 block text-[11px] font-bold text-slate-500">
-              {ed(`${blockKey}.items.2`, labels[2] || 'Email (optional)')}
+              {ed(`${blockKey}.items.2`, labels[2] || 'Email *')}
             </span>
-            <input type="email" value={form.email} onChange={set('email')} className={field} />
+            <input {...enquiryFieldAttrs.email} value={form.email} onChange={set('email')} className={field} />
           </label>
           <label className="block">
             <span className="mb-1 block text-[11px] font-bold text-slate-500">
-              {ed(`${blockKey}.items.3`, labels[3] || 'Message')}
+              {ed(`${blockKey}.items.3`, labels[3] || 'Message *')}
             </span>
-            <textarea rows={3} value={form.message} onChange={set('message')} className={field} />
+            <textarea
+              {...enquiryFieldAttrs.message}
+              rows={3}
+              value={form.message}
+              onChange={set('message')}
+              placeholder={requiredMark(inquiryPlaceholder(controls || { category: 'local', texts: {} }))}
+              className={field}
+            />
           </label>
           <button
             type="submit"
@@ -592,13 +646,8 @@ function LeadFormBlock({ block, blockKey, ed, editMode, ink, slug, newsletter = 
           </button>
         </>
       )}
-      {note || editMode ? (
-        <p
-          data-edit-ui="1"
-          className={`text-[11px] font-semibold ${
-            status === 'error' ? 'text-red-600' : status === 'done' ? 'text-emerald-600' : 'text-slate-500'
-          }`}
-        >
+      {(note && status !== 'error') || editMode ? (
+        <p data-edit-ui="1" className="text-[11px] font-semibold text-slate-500">
           {note || 'Preview — visitors can submit this form on your live site.'}
         </p>
       ) : null}
@@ -1733,6 +1782,7 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
                     editMode={editMode}
                     ink={ink}
                     slug={w.slug || ''}
+                    controls={getThemeControls(w)}
                   />
                 </div>
               </div>

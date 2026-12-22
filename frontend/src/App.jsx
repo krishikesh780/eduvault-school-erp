@@ -240,7 +240,7 @@ export default function App() {
           <Route path="/notices" element={<Protected><FeatureGuard moduleKey="notices"><NoticesPage /></FeatureGuard></Protected>} />
           <Route path="/inquiries" element={<Protected><FeatureGuard moduleKey="inquiries"><InquiriesPage /></FeatureGuard></Protected>} />
           <Route path="/attendance" element={<Protected><FeatureGuard moduleKey="attendance"><AttendancePage /></FeatureGuard></Protected>} />
-          <Route path="/staff" element={<Protected><StaffPage /></Protected>} />
+          <Route path="/staff" element={<Protected><FeatureGuard moduleKey="staff"><StaffPage /></FeatureGuard></Protected>} />
           <Route path="/my-orders" element={<Protected><MyOrdersPage /></Protected>} />
           <Route path="/fees" element={<Protected><FeatureGuard moduleKey="fees"><FeesPage /></FeatureGuard></Protected>} />
           <Route path="/automation" element={<Protected><FeatureGuard moduleKey="automation"><AutomationPage /></FeatureGuard></Protected>} />
@@ -263,6 +263,7 @@ export default function App() {
           {/* Deliberately outside <Protected>: the preview bootstrap must not
               mount the admin shell, it opens the real tenant app instead. */}
           <Route path="/preview/start/:moduleKey" element={<PluginPreviewStartPage />} />
+          <Route path="/preview/sandbox/:category" element={<PluginPreviewStartPage />} />
           <Route path="/admin/automation" element={<Protected><AdminAutomationPage /></Protected>} />
           <Route path="/admin/billing" element={<Protected><AdminBillingPage /></Protected>} />
           <Route path="/admin/features" element={<Navigate to="/admin/clients" replace />} />

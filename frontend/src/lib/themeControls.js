@@ -228,6 +228,15 @@ export function localize(category, text) {
 
 // Highest-signal defaults that need real marketing copy, not word swaps.
 const CATEGORY_DEFAULTS = {
+  school: {
+    form_inquiry_placeholder: 'Class, session, fee structure or anything you want to ask…',
+  },
+  coaching: {
+    form_inquiry_placeholder: 'Course, batch, fees or your exam target — ask anything…',
+  },
+  university: {
+    form_inquiry_placeholder: 'Programme, intake, fees or admission requirements you want to ask…',
+  },
   gym: {
     hero_kicker: 'Train With Coaches Who Notice',
     hero_cta_primary: 'Start Free Trial',
@@ -244,6 +253,7 @@ const CATEGORY_DEFAULTS = {
     sip_title: 'PERSONAL TRAINING & NUTRITION',
     sip_sub: 'STRENGTH | FAT LOSS | MOBILITY | HIIT',
     badge_label: 'Strength & Conditioning Studio',
+    form_inquiry_placeholder: 'Membership plan, goals, batch timing or personal training questions…',
   },
   hospital: {
     hero_cta_primary: 'Book an Appointment',
@@ -259,6 +269,7 @@ const CATEGORY_DEFAULTS = {
     programmes_title: 'Departments & Services',
     principal_message_title: 'Message From The Medical Director',
     badge_label: 'Multispeciality Hospital & Clinic',
+    form_inquiry_placeholder: 'Department, doctor, symptoms or preferred appointment time…',
   },
   pharmacy: {
     hero_cta_primary: 'Order on WhatsApp',
@@ -274,6 +285,10 @@ const CATEGORY_DEFAULTS = {
     programmes_title: 'Our Services',
     principal_message_title: 'Message From The Registered Pharmacist',
     badge_label: 'Licensed Retail Pharmacy',
+    form_inquiry_placeholder: 'Medicines, prescription, delivery address or refill schedule…',
+  },
+  pathology: {
+    form_inquiry_placeholder: 'Tests, health packages, home collection slot or report timeline…',
   },
   tax: {
     hero_cta_primary: 'Book a Consultation',
@@ -288,6 +303,7 @@ const CATEGORY_DEFAULTS = {
     programmes_title: 'Services We Handle',
     principal_message_title: "Managing Partner's Message",
     badge_label: 'Tax, Bookkeeping & Advisory',
+    form_inquiry_placeholder: 'ITR, GST, notices, filing year or documents you need help with…',
   },
   it_consultancy: {
     hero_cta_primary: 'Book a Discovery Call',
@@ -302,6 +318,13 @@ const CATEGORY_DEFAULTS = {
     programmes_title: 'How We Help',
     principal_message_title: "Managing Partner's Message",
     badge_label: 'Software, Cloud & Technology Consulting',
+    form_inquiry_placeholder: 'Project scope, stack, timeline, budget or support needs…',
+  },
+  digital_marketing: {
+    form_inquiry_placeholder: 'Campaign goals, channels, budget or timeline you want to discuss…',
+  },
+  real_estate: {
+    form_inquiry_placeholder: 'Property type, location, budget or visit timing you want to ask…',
   },
   local: {
     hero_kicker: 'Your Neighbourhood, Done Right',
@@ -319,6 +342,7 @@ const CATEGORY_DEFAULTS = {
     sip_title: 'SERVICES & PACKAGES',
     sip_sub: 'WALK-IN | BOOKING | HOME SERVICE',
     badge_label: 'Local Business & Services',
+    form_inquiry_placeholder: 'Service you need, timing, location or pricing questions…',
   },
 };
 
@@ -1207,9 +1231,9 @@ export const SECTION_LABELS = {
   site_gallery: 'Photo gallery section',
   video_gallery: 'Video gallery section',
   admissions_banner: 'Admissions banner / CTA',
-  admission_form: 'Admission enquiry form',
+  admission_form: 'Enquiry / consultation form (separate section)',
   about_page: 'About page content',
-  contact_page: 'Contact details block',
+  contact_page: 'Contact details only (phone, email, map)',
   map: 'Campus map (embedded)',
   footer: 'Footer (all columns)',
   footer_quicklinks: 'Footer quick links',
@@ -1313,8 +1337,13 @@ export const TEXT_CATALOG = [
     fields: [
       { key: 'form_name', label: 'Name field', def: 'Your Name *' },
       { key: 'form_phone', label: 'Phone field', def: 'Phone / Mobile Number *' },
+      { key: 'form_email', label: 'Email field', def: 'Email *' },
       { key: 'form_inquiry', label: 'Inquiry field label', def: 'Your Inquiry' },
-      { key: 'form_inquiry_placeholder', label: 'Inquiry placeholder', def: 'Class, session, fee structure or anything you want to ask…' },
+      {
+        key: 'form_inquiry_placeholder',
+        label: 'Inquiry placeholder',
+        def: 'Tell us what you need — service, timing, budget or any questions…',
+      },
       { key: 'btn_submit_inquiry', label: 'Submit inquiry button', def: 'Submit Inquiry' },
       { key: 'adm_intro', label: 'Admissions intro line', def: 'Share your details and our admissions desk will call you back.' },
       { key: 'contact_subtitle', label: 'Contact page subtitle', def: 'Reach out to our campus office for visits, admissions or general queries.' },
@@ -1332,7 +1361,7 @@ export const TEXT_CATALOG = [
       { key: 'form_gender_other', label: 'Gender option 3', def: 'Other' },
       { key: 'form_parent_name', label: 'Parent name', def: 'Parent / Guardian Name *' },
       { key: 'form_mobile', label: 'Mobile / WhatsApp', def: 'Mobile / WhatsApp *' },
-      { key: 'form_email', label: 'Email', def: 'Email' },
+      { key: 'form_email', label: 'Email', def: 'Email *' },
       { key: 'form_prev_school', label: 'Previous school', def: 'Previous School' },
       { key: 'form_address', label: 'Address', def: 'Address' },
       { key: 'form_parent_name_short', label: 'Parent name (short form)', def: 'Parent Name *' },
@@ -1558,10 +1587,21 @@ export function resolveTexts(controls, category = 'school') {
   return out;
 }
 
+/** Always show the required asterisk on enquiry email labels. */
+export function requiredMark(label, fallback = 'Email') {
+  const text = String(label || fallback).trim() || fallback;
+  return /\*\s*$/.test(text) ? text : `${text} *`;
+}
+
 /** Text lookup that also falls back to the catalog default (no hardcoded drift). */
 export function themeText(controls, key, fallback = '') {
   const val = controls?.texts?.[key];
   if (val && String(val).trim()) return val;
   const def = textDefaults(controls?.category || 'school')[key];
   return (def && String(def).trim()) || fallback;
+}
+
+/** Inquiry textarea placeholder — category default from Edit Theme, else catalog. */
+export function inquiryPlaceholder(controls) {
+  return themeText(controls, 'form_inquiry_placeholder');
 }

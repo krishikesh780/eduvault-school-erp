@@ -22,9 +22,9 @@ import httpx
 
 BASE = (os.environ.get("SMOKE_BASE") or "http://127.0.0.1:8020").rstrip("/")
 API = f"{BASE}/api/v1"
-PASSWORD = "designreq123"
-ADMIN_EMAIL = os.environ.get("SMOKE_ADMIN_EMAIL") or "admin@eduvault.in"
-ADMIN_PASS = os.environ.get("SMOKE_ADMIN_PASS") or "admin123"
+PASSWORD = os.environ.get("SMOKE_TENANT_PASSWORD") or uuid.uuid4().hex
+ADMIN_EMAIL = os.environ.get("SMOKE_ADMIN_EMAIL") or ""
+ADMIN_PASS = os.environ.get("SMOKE_ADMIN_PASSWORD") or ""
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -119,6 +119,9 @@ def cleanup(emails: list[str]) -> None:
 
 
 def main() -> int:
+    if not (ADMIN_EMAIL and ADMIN_PASS):
+        print("SMOKE_ADMIN_EMAIL and SMOKE_ADMIN_PASSWORD must be set in the environment.")
+        return 1
     c = httpx.Client(timeout=60)
     print(f"Base: {BASE}\n")
 

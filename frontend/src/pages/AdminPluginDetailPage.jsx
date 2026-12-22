@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -41,6 +41,9 @@ function timeAgo(iso) {
 
 export default function AdminPluginDetailPage() {
   const { moduleKey } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const testCategory = (searchParams.get('category') || '').trim();
+  const categoryQs = testCategory ? `?category=${encodeURIComponent(testCategory)}` : '';
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
@@ -59,7 +62,7 @@ export default function AdminPluginDetailPage() {
     setLoading(true);
     try {
       const [res, log] = await Promise.all([
-        apiFetch(`/plugins/admin/registry/${moduleKey}`),
+        apiFetch(`/plugins/admin/registry/${moduleKey}${categoryQs}`),
         apiFetch(`/plugins/admin/registry/${moduleKey}/audit?limit=8`).catch(() => ({ items: [] })),
       ]);
       setData(res);
@@ -69,11 +72,15 @@ export default function AdminPluginDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [moduleKey]);
+  }, [moduleKey, categoryQs]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    setSandbox(null);
+  }, [moduleKey, testCategory]);
 
   async function runTest() {
     setRunning(true);
@@ -100,7 +107,7 @@ export default function AdminPluginDetailPage() {
     }
     setResetting(true);
     try {
-      const res = await apiFetch(`/plugins/admin/registry/${moduleKey}/sandbox/reset`, { method: 'POST' });
+      const res = await apiFetch(`/plugins/admin/registry/${moduleKey}/sandbox/reset${categoryQs}`, { method: 'POST' });
       toast.success(res.message || 'Sandbox data cleared');
       load();
     } catch (err) {
@@ -130,7 +137,7 @@ export default function AdminPluginDetailPage() {
   async function openSandbox() {
     setOpening(true);
     try {
-      const res = await apiFetch(`/plugins/admin/registry/${moduleKey}/sandbox`, { method: 'POST' });
+      const res = await apiFetch(`/plugins/admin/registry/${moduleKey}/sandbox${categoryQs}`, { method: 'POST' });
       setSandbox(res.sandbox);
       toast.success(`Sandbox ready for ${res.sandbox.category_label}`);
     } catch (err) {
@@ -243,6 +250,25 @@ export default function AdminPluginDetailPage() {
                     {c.label}
                   </span>
                 ))}
+                {data.categories.length > 1 ? (
+                  <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#1D2B4F]">
+                    Test in
+                    <select
+                      value={testCategory || data.active_category || data.categories[0]?.key || ''}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setSearchParams(next ? { category: next } : {});
+                      }}
+                      className="rounded-lg border border-gray-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-[#1D2B4F]"
+                    >
+                      {data.categories.map((c) => (
+                        <option key={c.key} value={c.key}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
                 {!plugin.is_active ? (
                   <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 font-semibold">deactivated</span>
                 ) : null}
@@ -252,7 +278,17 @@ export default function AdminPluginDetailPage() {
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => window.open(`/preview/start/${moduleKey}`, '_blank', 'noopener')}
+              onClick={() =>
+                window.open(
+                  `/preview/start/${moduleKey}${
+                    (testCategory || data.active_category)
+                      ? `?category=${encodeURIComponent(testCategory || data.active_category)}`
+                      : ''
+                  }`,
+                  '_blank',
+                  'noopener',
+                )
+              }
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#1D2B4F]/20 bg-[#1D2B4F] text-xs font-semibold text-white hover:bg-[#111C3A]"
               title="Open the real client app for this vertical, signed in as its sandbox QA tenant, in a new tab."
             >
@@ -299,7 +335,12 @@ export default function AdminPluginDetailPage() {
       </div>
 
       {activeTab === 'form' ? (
-        <PluginFormRunner moduleKey={moduleKey} form={plugin.form} onSaved={load} />
+        <PluginFormRunner
+          moduleKey={moduleKey}
+          form={plugin.form}
+          onSaved={load}
+          category={testCategory || data.active_category || ''}
+        />
       ) : (
         <>
       {/* Stage / lifecycle */}
@@ -453,6 +494,15 @@ export default function AdminPluginDetailPage() {
             </div>
             <div className="text-[10px] text-emerald-700">
               Then open <code>{sandbox.module_path}</code> after logging in. Password is shown once.
+              {sandbox.public_path ? (
+                <>
+                  {' '}
+                  Public site:{' '}
+                  <a href={sandbox.public_path} target="_blank" rel="noopener noreferrer" className="underline">
+                    {sandbox.public_path}
+                  </a>
+                </>
+              ) : null}
             </div>
           </div>
         ) : data.sandbox ? (

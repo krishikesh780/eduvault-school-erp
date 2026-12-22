@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from typing import Optional
 
+from app.api.v1.features import require_feature
+from app.core import plans as _P
 from app.core.auth import (
     ALL_SCHOOL_PERMS,
     codes_from_legacy,
@@ -285,7 +287,7 @@ def _ensure_email_free(db: Session, email: str, ignore_id: Optional[int] = None)
 
 
 # ── School-side staff management (owner or manage_staff) ────────────────────
-@router.get("/staff")
+@router.get("/staff", dependencies=[Depends(require_feature("staff"))])
 def school_list_staff(
     actor: dict = Depends(require_school_perm("manage_staff")),
     db: Session = Depends(get_db),
@@ -322,7 +324,7 @@ def school_list_staff(
     }
 
 
-@router.post("/staff")
+@router.post("/staff", dependencies=[Depends(require_feature("staff"))])
 def school_create_staff(
     body: StaffIn,
     actor: dict = Depends(require_school_perm("manage_staff")),
@@ -365,7 +367,7 @@ def school_create_staff(
     return _out(db, row, school)
 
 
-@router.put("/staff/{staff_id}")
+@router.put("/staff/{staff_id}", dependencies=[Depends(require_feature("staff"))])
 def school_update_staff(
     staff_id: int,
     body: StaffUpdateIn,
@@ -421,7 +423,7 @@ def school_update_staff(
     return _out(db, row, school)
 
 
-@router.delete("/staff/{staff_id}")
+@router.delete("/staff/{staff_id}", dependencies=[Depends(require_feature("staff"))])
 def school_delete_staff(
     staff_id: int,
     actor: dict = Depends(require_school_perm("manage_staff")),
@@ -701,7 +703,7 @@ def admin_bulk_school_staff(
     return {"ok": True, "school_id": school.id, **result}
 
 
-@router.post("/staff/bulk")
+@router.post("/staff/bulk", dependencies=[Depends(require_feature("staff"))])
 def school_bulk_staff(
     body: StaffBulkIn,
     actor: dict = Depends(require_school_perm("manage_staff")),
@@ -754,7 +756,7 @@ def _role_codes(db: Session, role_id: int) -> list[str]:
     return [r[0] for r in db.query(RolePermission.permission_code).filter(RolePermission.role_id == role_id).all()]
 
 
-@router.get("/school/roles")
+@router.get("/school/roles", dependencies=[Depends(require_feature("staff"))])
 def list_school_roles(actor: dict = Depends(require_school_perm("manage_staff")), db: Session = Depends(get_db)):
     school = actor["school"]
     vocab = _vocab(db, school)
@@ -788,7 +790,7 @@ def list_school_roles(actor: dict = Depends(require_school_perm("manage_staff"))
     }
 
 
-@router.post("/school/roles")
+@router.post("/school/roles", dependencies=[Depends(require_feature("staff")), Depends(_P.require_entitlement("team_roles"))])
 def create_school_role(
     body: SchoolRoleIn,
     request: Request,
@@ -819,7 +821,7 @@ def create_school_role(
     return {"id": role.id, "slug": role.slug, "name": role.name, "permissions": codes, "is_system": False}
 
 
-@router.put("/school/roles/{role_id}")
+@router.put("/school/roles/{role_id}", dependencies=[Depends(require_feature("staff")), Depends(_P.require_entitlement("team_roles"))])
 def update_school_role(
     role_id: int,
     body: SchoolRoleIn,
@@ -850,7 +852,7 @@ def update_school_role(
     return {"id": role.id, "slug": role.slug, "name": role.name, "permissions": codes, "is_system": False}
 
 
-@router.delete("/school/roles/{role_id}")
+@router.delete("/school/roles/{role_id}", dependencies=[Depends(require_feature("staff")), Depends(_P.require_entitlement("team_roles"))])
 def delete_school_role(
     role_id: int,
     actor: dict = Depends(require_school_perm("manage_staff")),

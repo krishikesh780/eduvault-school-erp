@@ -739,8 +739,8 @@ export default function OfficialAdmissionForm({
                   <input required placeholder="10-digit mobile number" value={form.phone} onChange={(e) => setField('phone', e.target.value)} className={ycInput} />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className={ycLabel}>Parent Email (Optional)</label>
-                  <input type="email" placeholder="parent@email.com" value={form.email} onChange={(e) => setField('email', e.target.value)} className={ycInput} />
+                  <label className={ycLabel}>Parent Email *</label>
+                  <input required type="email" placeholder="parent@email.com" value={form.email} onChange={(e) => setField('email', e.target.value)} className={ycInput} />
                 </div>
               </div>
               {renderStepFooter()}

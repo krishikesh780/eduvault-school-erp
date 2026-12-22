@@ -921,6 +921,108 @@ def backfill_plan_flags(db: Session) -> int:
     return changed
 
 
+PARENT_STAFF_HEAL_KEY = "parent_staff_modules_healed"
+
+
+def heal_parent_plan_modules(db: Session) -> int:
+    """Add Staff & Roles to explicit plan module lists that predate the parent set.
+
+    Empty documents stay empty so paid plans keep using category builtins.
+    Runs once so a later Billing uncheck of Staff is left alone.
+    """
+    marker = db.query(PlatformSetting).filter(PlatformSetting.key == PARENT_STAFF_HEAL_KEY).first()
+    if marker is not None:
+        return 0
+    changed = 0
+    old_free = {"overview", "website", "notices"}
+    for plan in db.query(BillingPlan).all():
+        doc = P.normalize_modules(getattr(plan, "modules_json", None))
+        dirty = False
+        current = list(doc.get("all") or [])
+        if set(current) == old_free:
+            doc["all"] = list(P.BASE_PLAN_MODULES)
+            dirty = True
+        elif current and "staff" not in current:
+            doc["all"] = current + ["staff"]
+            dirty = True
+        by_cat = dict(doc.get("by_category") or {})
+        for cat, keys in list(by_cat.items()):
+            keys = list(keys or [])
+            if keys and "staff" not in keys:
+                by_cat[cat] = keys + ["staff"]
+                dirty = True
+        if not dirty:
+            continue
+        doc["by_category"] = by_cat
+        plan.modules_json = P.dump_modules(doc)
+        changed += 1
+    db.add(PlatformSetting(key=PARENT_STAFF_HEAL_KEY, value_json="{\"done\": true}"))
+    db.commit()
+    return changed
+
+
+CATEGORY_PLAN_HEAL_KEY = "category_plan_modules_healed_v2"
+
+
+def heal_category_plan_modules(db: Session) -> int:
+    """Restore paid-plan category lists that collapsed to parent modules only.
+
+    A school/pharmacy override that lists only Overview/Website/Notices/Staff
+    (plus inquiries or automation) drops the vertical ERP the category ships.
+    Runs once so a later Billing uncheck of a campus module is left alone.
+    """
+    marker = db.query(PlatformSetting).filter(PlatformSetting.key == CATEGORY_PLAN_HEAL_KEY).first()
+    if marker is not None:
+        return 0
+    from app.core.catalog import allowed_modules_for_category, canonical_related_keys
+
+    parentish = set(P.BASE_PLAN_MODULES) | {"inquiries", "automation"}
+    changed = 0
+    healed_plan_ids = []
+    for plan in db.query(BillingPlan).all():
+        code = (plan.code or "").strip().lower()
+        if code not in {"starter", "growth"}:
+            continue
+        doc = P.normalize_modules(getattr(plan, "modules_json", None))
+        by_cat = dict(doc.get("by_category") or {})
+        dirty = False
+        limits = P.parse_limits(getattr(plan, "limits_json", None), P.default_limits_for_code(plan.code))
+        for cat, keys in list(by_cat.items()):
+            stored = list(keys or [])
+            related = canonical_related_keys(cat)
+            # Capability-gated keys such as automation can land on a parent-only
+            # list from plan flags; they do not mean the vertical ERP is present.
+            related_core = [key for key in related if key not in P.MODULE_REQUIRES]
+            if not related_core or not stored:
+                continue
+            if any(key in stored for key in related_core):
+                continue
+            if not set(stored).issubset(parentish):
+                continue
+            restored = allowed_modules_for_category(db, cat)
+            if not limits.get("inquiry_dashboard"):
+                restored = [key for key in restored if key != "inquiries"]
+            by_cat[cat] = restored
+            dirty = True
+        if not dirty:
+            continue
+        doc["by_category"] = by_cat
+        plan.modules_json = P.dump_modules(doc)
+        healed_plan_ids.append(plan.id)
+        changed += 1
+    db.add(PlatformSetting(key=CATEGORY_PLAN_HEAL_KEY, value_json="{\"done\": true}"))
+    db.commit()
+    if healed_plan_ids:
+        subs = (
+            db.query(ClientSubscription)
+            .filter(ClientSubscription.plan_id.in_(healed_plan_ids))
+            .all()
+        )
+        for sub in subs:
+            P.apply_plan_entitlements(db, sub.school_id, revoke=False)
+    return changed
+
+
 def next_cycle_window(cycle: str, anchor: Any = None) -> Dict[str, str]:
     """Start/end dates for the next billing period of a cycle."""
     start = parse_date(anchor, date.today()) or date.today()

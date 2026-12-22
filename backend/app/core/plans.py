@@ -64,9 +64,9 @@ QUOTA_FIELDS: Dict[str, Dict[str, Any]] = {
         "default": 5,
     },
     "ai_generations_per_month": {
-        "label": "AI page builds / month",
-        "hint": "AI website generations before Super Admin unlocks more.",
-        "unit": "builds",
+        "label": "AI writing quota / month (all pages)",
+        "hint": "AI writes content on all pages. One write covers the whole website, not a single page. 0 = unlimited. Set in AI Studio.",
+        "unit": "writes",
         "default": 3,
     },
     "staff_seats": {
@@ -181,12 +181,13 @@ PLAN_MODULE_MAP: Dict[str, list] = {
 # email automation must not surface it.
 MODULE_REQUIRES: Dict[str, str] = {
     "automation": "email_automation",
+    "inquiries": "inquiry_dashboard",
 }
 
 # The free-trial floor: the modules every plan keeps, for every category. It
 # deliberately excludes enquiries — the free tier sells a website, not lead
 # capture, so `inquiries` must be granted by a paid plan.
-BASE_PLAN_MODULES: Tuple[str, ...] = ("overview", "website", "notices")
+BASE_PLAN_MODULES: Tuple[str, ...] = ("overview", "website", "notices", "staff")
 
 # Built-in catalogue. Seeded once from `db/seed/plans.json`, then fully editable
 # from Billing → Plans. `DEFAULT_PLAN_LIMITS` above is the code-side fallback for
@@ -365,6 +366,38 @@ def module_limits_map(limits: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     return out
 
 
+def resolve_plan_module_keys(
+    keys: Any,
+    limits: Optional[Dict[str, Any]] = None,
+    default_keys: Optional[list] = None,
+) -> list:
+    """Resolve one module bundle: feature-implied modules, floor, flag filters."""
+    merged = list(keys) if keys else list(default_keys or [])
+    # A feature flag that owns a module must actually deliver that module, even
+    # when the plan left its module list empty and the vertical bundle omits it.
+    if limits is not None:
+        for flag, meta in FEATURE_FIELDS.items():
+            if not limits.get(flag):
+                continue
+            for module_key in meta.get("modules") or []:
+                if module_key not in merged:
+                    merged.append(module_key)
+    # The platform floor is never sold away: a plan can't lock a tenant out of
+    # its dashboard or its website builder.
+    for floor in MINIMUM_PLAN_MODULES:
+        if floor not in merged:
+            merged.append(floor)
+    # A module whose capability flag is off is not part of the entitlement, even
+    # when the category bundle or module list mentions it.
+    if limits is not None:
+        merged = [
+            module
+            for module in merged
+            if not (module in MODULE_REQUIRES and not limits.get(MODULE_REQUIRES[module]))
+        ]
+    return list(dict.fromkeys(merged))
+
+
 def plan_modules_for_category(
     plan, category: str, db: Optional[Session] = None, limits: Optional[Dict[str, Any]] = None
 ) -> list:
@@ -378,21 +411,46 @@ def plan_modules_for_category(
     else:
         # No explicit plan document → the vertical's built-in modules.
         keys = _category_builtin_modules(db, key)
-    # The platform floor is never sold away: a plan can't lock a tenant out of
-    # its dashboard or its website builder.
-    merged = list(keys)
-    for floor in MINIMUM_PLAN_MODULES:
-        if floor not in merged:
-            merged.append(floor)
-    # A module whose capability flag is off is not part of the entitlement, even
-    # when the category bundle mentions it.
-    if limits is not None:
-        merged = [
-            module
-            for module in merged
-            if not (module in MODULE_REQUIRES and not limits.get(MODULE_REQUIRES[module]))
-        ]
-    return merged
+    resolved = resolve_plan_module_keys(keys, limits)
+    from app.core.catalog import allowed_modules_for_category
+
+    allowed = set(allowed_modules_for_category(db, key))
+    return [module for module in resolved if module in allowed]
+
+
+def sync_plan_entitlements(
+    raw_limits: Any,
+    raw_modules: Any,
+    fallback: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Keep a plan's limits and explicit module lists consistent.
+
+    Rules:
+    - `email_scheduler` requires `email_automation`.
+    - A gated module in an explicit list switches its capability flag on.
+    - A capability flag that owns a module adds that module to every explicit list.
+    - Empty implicit bundles stay empty so per-category defaults remain intact.
+    """
+    limits = normalize_limits(raw_limits, fallback)
+    doc = normalize_modules(raw_modules)
+    if limits.get("email_scheduler"):
+        limits["email_automation"] = True
+    explicit_lists: list = []
+    if doc["all"]:
+        explicit_lists.append(doc["all"])
+    for keys in doc["by_category"].values():
+        explicit_lists.append(keys)
+    for module_key, flag in MODULE_REQUIRES.items():
+        if any(module_key in keys for keys in explicit_lists):
+            limits[flag] = True
+    for flag, meta in FEATURE_FIELDS.items():
+        if not limits.get(flag):
+            continue
+        for module_key in meta.get("modules") or []:
+            for keys in explicit_lists:
+                if module_key not in keys:
+                    keys.append(module_key)
+    return limits, doc
 
 
 def resolve_plan_modules(db: Session, school_id: int, category: str = "") -> Tuple[list, Dict[str, Any]]:
@@ -425,6 +483,34 @@ def _lower_first(text: str) -> str:
     if len(text) > 1 and text[0].isupper() and text[1].isupper():
         return text
     return text[:1].lower() + text[1:]
+
+
+def ai_quota_bullet(quota: Any) -> str:
+    """Standard pricing bullet for the monthly all-pages AI writing quota."""
+    q = _as_int(quota)
+    if q <= 0:
+        return "AI writes content on all pages — unlimited writes / month"
+    return f"AI writes content on all pages — {q} full-site write{'s' if q != 1 else ''} / month"
+
+
+def sync_ai_quota_bullet(features: Any, quota: Any, *, append: bool = False) -> list:
+    """Keep the all-pages AI bullet in sync with the enforced plan quota."""
+    out = [str(x).strip() for x in (features or []) if str(x).strip()]
+    bullet = ai_quota_bullet(quota)
+    for idx, line in enumerate(out):
+        low = line.lower()
+        if (
+            "ai writes content on all pages" in low
+            or "ai page content write" in low
+            or "ai page build" in low
+            or "full-site write" in low
+            or "full-site ai write" in low
+        ):
+            out[idx] = bullet
+            return out
+    if append:
+        out.append(bullet)
+    return out
 
 
 def limit_label(key: str, value: Any) -> str:
@@ -638,7 +724,7 @@ def plan_card(limits: Any, features: Any = None, not_included: Any = None) -> Di
         if len(included) >= PLAN_CARD_MAX_LINES:
             break
 
-    if len(included) < PLAN_CARD_MAX_LINES:
+    if not raw_features:
         for key in _AUTO_LINE_ORDER:
             if len(included) >= PLAN_CARD_MAX_LINES:
                 break
@@ -682,6 +768,14 @@ def plan_card(limits: Any, features: Any = None, not_included: Any = None) -> Di
         if norm in ticked or (keys and keys <= ticked_keys):
             dropped.append({"line": raw, "reason": "It is already ticked on the card."})
             continue
+        on_keys = sorted(key for key in keys if not _limit_off(resolved, key))
+        if on_keys:
+            labels = " and ".join(f"\u201c{_entitlement_label(key)}\u201d" for key in on_keys)
+            dropped.append({"line": raw, "reason": f"Already included: {labels} is switched on for this plan."})
+            warnings.append(
+                f"\u201c{raw}\u201d is listed under Not included, but {labels} is switched on for this plan."
+            )
+            continue
         if len(excluded) >= PLAN_CARD_MAX_LINES:
             warnings.append(
                 f"Only {PLAN_CARD_MAX_LINES} crossed-out lines fit on a card; "
@@ -712,6 +806,8 @@ _BULLET_RULES: Tuple[Tuple[str, str, str], ...] = (
     ("ai build", "quota", "ai_generations_per_month"),
     ("ai website", "quota", "ai_generations_per_month"),
     ("ai page", "quota", "ai_generations_per_month"),
+    ("full-site write", "quota", "ai_generations_per_month"),
+    ("all pages", "quota", "ai_generations_per_month"),
     ("seat", "quota", "staff_seats"),
     ("staff", "quota", "staff_seats"),
     ("user", "quota", "staff_seats"),
@@ -1039,11 +1135,25 @@ def entitlements_out(
     allowed = None
     if theme_rows is not None:
         allowed = allowed_theme_keys(db, school_id, category, theme_rows)
+    from app.core.catalog import label_overrides
+    from app.models.models import FeatureModule
+
+    cat = (category or "").strip().lower()
+    overrides = label_overrides(db, cat)
+    global_labels = {
+        row.module_key: (row.label or row.module_key)
+        for row in db.query(FeatureModule.module_key, FeatureModule.label).all()
+    }
+    module_labels = {
+        key: overrides.get(key) or global_labels.get(key) or key
+        for key in plan_modules
+    }
     return {
         "school_id": int(school_id),
         "plan": plan_meta,
         "limits": limits,
         "modules": plan_modules,
+        "module_labels": module_labels,
         "module_limits": module_limits_map(limits),
         "usage": usage,
         "remaining": {

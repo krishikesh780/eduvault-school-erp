@@ -6,7 +6,16 @@ import NavNoticePill from './NavNoticePill';
 import NavLoginButton from './NavLoginButton';
 import { admissionSession } from '../../lib/session';
 import { onMediaError } from '../../lib/mediaFallback';
-import { getThemeControls, plainGallery, sectionOn, sectionTitle, txt, visibleGallery } from '../../lib/themeControls';
+import {
+  getThemeControls,
+  inquiryPlaceholder,
+  plainGallery,
+  requiredMark,
+  sectionOn,
+  sectionTitle,
+  txt,
+  visibleGallery,
+} from '../../lib/themeControls';
 import { readableOn, withAlpha } from '../../lib/colorSafe';
 import { siteNav } from '../../lib/siteNav';
 import React, { useState } from 'react';
@@ -34,6 +43,9 @@ import CustomBlocks, { PageBlocks } from './CustomBlocks';
 import CustomPageView from './CustomPageView';
 import { getThemeImages } from '../../lib/themeImages';
 import SocialLinks from './SocialLinks';
+import EnquirySubmitSuccess, { EnquirySubmitErrorBanner } from './EnquiryFormFeedback';
+import ContactLeadForm from './ContactLeadForm';
+import { enquiryFieldAttrs } from '../../lib/enquiryFormValidation';
 
 const CLASSES = [
   'Nursery', 'LKG', 'UKG', 'Class I', 'Class II', 'Class III', 'Class IV', 'Class V',
@@ -69,10 +81,19 @@ export default function DisEdgeThemeView({
   setContact,
   handleContactSubmit,
   sendingContact,
+  contactDone = false,
+  contactDoneMessage = '',
+  contactFormError = '',
+  resetContactForm,
+  leadFormsEnabled = true,
   admInquiry,
   setAdmInquiry,
   handleAdmissionInquirySubmit,
   sendingAdmInquiry,
+  admInquiryDone = false,
+  admInquiryDoneMessage = '',
+  admInquiryFormError = '',
+  resetAdmInquiryForm,
   mapUrl,
 }) {
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -408,12 +429,25 @@ export default function DisEdgeThemeView({
             </div>
 
             {w.admissions_open && sectionOn(controls, 'admission_form') ? (
-              <form onSubmit={handleAdmissionInquirySubmit} className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 space-y-4">
+              admInquiryDone ? (
+                <div id="enquiry-form" className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8">
+                  <EnquirySubmitSuccess
+                    title={t(controls, 'adm_success_title', 'Enquiry received')}
+                    message={admInquiryDoneMessage}
+                    note={t(controls, 'adm_success_note', 'Our team will reach out to you shortly.')}
+                    primaryColor={pal.s600}
+                    onSendAnother={resetAdmInquiryForm}
+                    sendAnotherLabel={t(controls, 'btn_submit_another', 'Submit another enquiry')}
+                  />
+                </div>
+              ) : (
+              <form id="enquiry-form" onSubmit={handleAdmissionInquirySubmit} className="bg-white rounded-2xl border border-neutral-200 p-6 sm:p-8 space-y-4">
+                <EnquirySubmitErrorBanner message={admInquiryFormError} />
                 <div className="grid grid-cols-1 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_name', 'Your Name *')}</label>
                     <input
-                      required
+                      {...enquiryFieldAttrs.name}
                       value={admInquiry.name}
                       onChange={(e) => setAdmInquiry({ ...admInquiry, name: e.target.value })}
                       className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg"
@@ -422,8 +456,7 @@ export default function DisEdgeThemeView({
                   <div>
                     <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_phone', 'Phone / Mobile Number *')}</label>
                     <input
-                      required
-                      type="tel"
+                      {...enquiryFieldAttrs.phone}
                       value={admInquiry.phone}
                       onChange={(e) => setAdmInquiry({ ...admInquiry, phone: e.target.value })}
                       className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg"
@@ -431,12 +464,26 @@ export default function DisEdgeThemeView({
                   </div>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_inquiry', 'Your Inquiry')}</label>
+                  <label className="block text-xs font-semibold text-neutral-600 mb-1">{requiredMark(t(controls, 'form_email', 'Email *'))}</label>
+                  <input
+                    {...enquiryFieldAttrs.email}
+                    value={admInquiry.email || ''}
+                    onChange={(e) => setAdmInquiry({ ...admInquiry, email: e.target.value })}
+                    className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-600 mb-1">
+                    {requiredMark(t(controls, 'form_inquiry', 'Your Inquiry'))}
+                  </label>
                   <textarea
+                    {...enquiryFieldAttrs.message}
                     rows={4}
                     value={admInquiry.message}
                     onChange={(e) => setAdmInquiry({ ...admInquiry, message: e.target.value })}
-                    placeholder={t(controls, 'form_inquiry_placeholder', 'Class, session, fee structure or anything you want to ask…')}
+                    placeholder={requiredMark(
+                      t(controls, 'form_inquiry_placeholder', inquiryPlaceholder(controls)),
+                    )}
                     className="w-full px-3 py-2.5 text-sm border border-neutral-300 rounded-lg"
                   />
                 </div>
@@ -450,6 +497,7 @@ export default function DisEdgeThemeView({
                   {sendingAdmInquiry ? t(controls, 'btn_sending', 'Submitting...') : t(controls, 'btn_submit_inquiry', 'Submit Inquiry')}
                 </button>
               </form>
+              )
             ) : (
               <div className="rounded-2xl border border-neutral-200 p-8 text-center text-sm text-neutral-600">
                 {t(controls, 'adm_closed_note', 'Admissions are currently closed.')} {w.phone && <strong>{w.phone}</strong>}
@@ -613,6 +661,29 @@ export default function DisEdgeThemeView({
                 />
               </div>
             )}
+
+            {leadFormsEnabled && handleContactSubmit ? (
+              <ContactLeadForm
+                contact={contact}
+                setContact={setContact}
+                onSubmit={handleContactSubmit}
+                sending={sendingContact}
+                done={contactDone}
+                doneMessage={contactDoneMessage}
+                formError={contactFormError}
+                onReset={resetContactForm}
+                primaryColor={pal.s600}
+                brandName={w.brand_name}
+                title={t(controls, 'contact_form_title', 'Send an enquiry')}
+                subtitle={t(controls, 'contact_subtitle', 'Reach out to our campus office for visits, admissions or general queries.')}
+                successTitle={t(controls, 'contact_success_title', 'Message received')}
+                successNote={t(controls, 'contact_success_note', 'Our team will review your message and respond shortly.')}
+                sendAnotherLabel={t(controls, 'btn_submit_another_contact', 'Send another message')}
+                t={t}
+                controls={controls}
+                isSample={isSample}
+              />
+            ) : null}
           </section>
         )}
       </main>

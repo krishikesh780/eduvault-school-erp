@@ -11,13 +11,12 @@ import { buildHeroCategories } from '../lib/heroShowcase';
 import { useCatalog } from '../lib/catalog';
 import { siteHref } from '../lib/siteRoutes';
 import PlatformSteps from '../components/PlatformSteps';
-import LandingNav, { NAV_LINKS } from '../components/landing/LandingNav';
+import LandingNav, { orderedNavLinks } from '../components/landing/LandingNav';
 import HeroSection from '../components/landing/HeroSection';
 import ProofStrip from '../components/landing/ProofStrip';
 import ProductTabs from '../components/landing/ProductTabs';
 import PortfolioSection from '../components/landing/PortfolioSection';
 import TestimonialsSection from '../components/landing/TestimonialsSection';
-import ComparisonSection from '../components/landing/ComparisonSection';
 import TrustSection from '../components/landing/TrustSection';
 import PricingSection from '../components/landing/PricingSection';
 import FaqSection from '../components/landing/FaqSection';
@@ -47,7 +46,7 @@ export default function LandingPage() {
   const [liveSamples, setLiveSamples] = useState({ samples: [], categories: [], schools: [], preview_slug: '' });
   const [plans, setPlans] = useState([]);
 
-  const [activeSection, setActiveSection] = useState('top');
+  const [activeSection, setActiveSection] = useState('home');
   const [heroCatIdx, setHeroCatIdx] = useState(0);
   const [portfolioCat, setPortfolioCat] = useState('');
   const [expandedCat, setExpandedCat] = useState('');
@@ -110,6 +109,13 @@ export default function LandingPage() {
     [site]
   );
   const visible = (id) => navSections[id] !== false;
+  const navOrder = useMemo(
+    () =>
+      Array.isArray(site?.nav_order) && site.nav_order.length
+        ? site.nav_order
+        : DEFAULT_SAAS_SITE_CONTENT.nav_order,
+    [site]
+  );
   const blocks = useMemo(
     () => ({ ...DEFAULT_SAAS_SITE_CONTENT.landing_blocks, ...(site?.landing_blocks || {}) }),
     [site]
@@ -117,24 +123,37 @@ export default function LandingPage() {
 
   // Which nav item is in view. One scroll listener, no per-section observers.
   useEffect(() => {
-    const ids = ['top', ...NAV_LINKS.filter((item) => visible(item.id)).map((item) => item.id), 'contact'];
+    const ids = orderedNavLinks(navOrder)
+      .filter((item) => visible(item.id) && item.id !== 'home')
+      .map((item) => item.id);
     function onScroll() {
       const y = window.scrollY + 140;
-      let current = 'top';
-      for (const id of ids) {
-        if (id === 'top') continue;
-        const el = document.getElementById(id);
-        if (el && el.offsetTop <= y) current = id;
+      const sections = ids
+        .map((id) => {
+          const el = document.getElementById(id);
+          if (!el) return null;
+          return { id, top: el.getBoundingClientRect().top + window.scrollY };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.top - b.top);
+      let current = 'home';
+      for (const section of sections) {
+        if (section.top <= y) current = section.id;
+        else break;
       }
       setActiveSection(current);
     }
     window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
     onScroll();
-    return () => window.removeEventListener('scroll', onScroll);
-  }, [navSections]);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, [navSections, navOrder]);
 
   function navigateSection(id) {
-    if (id === 'top') {
+    if (id === 'top' || id === 'home') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
@@ -159,7 +178,6 @@ export default function LandingPage() {
     proof,
     product,
     industries,
-    comparison,
     integrations,
     trust,
     site_footer: siteFooter,
@@ -308,6 +326,7 @@ export default function LandingPage() {
         homeHref={homeHref}
         announce={announce}
         sections={navSections}
+        order={navOrder}
       />
 
       <main id="main" className="flex-1">
@@ -354,10 +373,6 @@ export default function LandingPage() {
           />
         ) : null}
 
-        <TestimonialsSection copy={testimonials} />
-
-        <ComparisonSection copy={comparison} />
-
         <TrustSection trust={trust} integrations={integrations} />
 
         {visible('pricing') ? (
@@ -369,6 +384,8 @@ export default function LandingPage() {
             blocks={blocks}
           />
         ) : null}
+
+        <TestimonialsSection copy={testimonials} />
 
         {visible('faq') ? (
           <FaqSection

@@ -35,6 +35,8 @@ BULLET_RULES: Tuple[Tuple[str, str, str], ...] = (
     ("ai build", "quota", "ai_generations_per_month"),
     ("ai website", "quota", "ai_generations_per_month"),
     ("ai page", "quota", "ai_generations_per_month"),
+    ("full-site write", "quota", "ai_generations_per_month"),
+    ("all pages", "quota", "ai_generations_per_month"),
     ("staff seats", "quota", "staff_seats"),
     ("seats", "quota", "staff_seats"),
     ("team accounts", "quota", "staff_seats"),

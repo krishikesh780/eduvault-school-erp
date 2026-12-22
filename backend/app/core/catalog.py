@@ -24,8 +24,8 @@ from app.core.staff_vocab import staff_vocab_for
 from app.models.models import FeatureModule, WebsiteCategory, WebsiteTheme
 from sqlalchemy.orm import Session
 
-# Keys every vertical can use.
-BASE_MODULES: List[str] = ["overview", "website", "notices", "inquiries"]
+# Keys every vertical can use. Plan entitlements still strip `inquiries` on Free.
+BASE_MODULES: List[str] = ["overview", "website", "notices", "inquiries", "staff"]
 
 # Structural config per category (labels/groups only where wording changes).
 _STRUCTURE: Dict[str, Dict[str, Any]] = {
@@ -33,7 +33,7 @@ _STRUCTURE: Dict[str, Dict[str, Any]] = {
         "emoji": "🏫",
         "edu": True,
         "module_keys": ["admissions", "students", "attendance", "fees", "automation"],
-        "module_labels": {},
+        "module_labels": {"notices": "Notice Board"},
         "module_groups": {
             "admissions": "Campus",
             "students": "Campus",
@@ -92,14 +92,13 @@ _STRUCTURE: Dict[str, Dict[str, Any]] = {
     "tax": {
         "emoji": "🧾",
         "edu": False,
-        "module_keys": ["fees"],
+        "module_keys": [],
         "module_labels": {
-            "fees": "Invoices & Billing",
             "admissions": "Client Intake",
             "notices": "Announcements",
             "inquiries": "Leads",
         },
-        "module_groups": {"fees": "Finance"},
+        "module_groups": {},
     },
     "digital_marketing": {
         "emoji": "📣",
@@ -155,7 +154,22 @@ _STRUCTURE: Dict[str, Dict[str, Any]] = {
         },
         "module_groups": {},
     },
+    "it_consultancy": {
+        "emoji": "•",
+        "edu": False,
+        "module_keys": [],
+        "module_labels": {
+            "admissions": "Discovery Calls",
+            "notices": "Announcements",
+            "inquiries": "Leads",
+        },
+        "module_groups": {},
+    },
 }
+
+CATEGORY_MODULES_HEAL = "category_related_modules_v1"
+TAX_MODULES_HEAL = "tax_parent_modules_v1"
+_PARENT_KEY_SET = set(BASE_MODULES)
 
 # Small process-level cache; any write bumps the version so readers rebuild.
 _CACHE: Dict[str, Any] = {"version": 0, "rows": None}
@@ -171,6 +185,9 @@ def _row_to_dict(row: WebsiteCategory) -> Dict[str, Any]:
         cfg = json.loads(row.config_json or "{}")
     except (TypeError, ValueError):
         cfg = {}
+    structure = _STRUCTURE.get(row.key, {})
+    stored_labels = dict(cfg.get("module_labels") or {})
+    stored_groups = dict(cfg.get("module_groups") or {})
     return {
         "key": row.key,
         "label": row.label,
@@ -180,9 +197,9 @@ def _row_to_dict(row: WebsiteCategory) -> Dict[str, Any]:
         "edu": bool(row.edu),
         "sort_order": row.sort_order or 100,
         "is_active": bool(row.is_active),
-        "module_keys": list(cfg.get("module_keys") or []),
-        "module_labels": dict(cfg.get("module_labels") or {}),
-        "module_groups": dict(cfg.get("module_groups") or {}),
+        "module_keys": _related_module_keys(row.key, cfg.get("module_keys") or []),
+        "module_labels": {**(structure.get("module_labels") or {}), **stored_labels},
+        "module_groups": {**(structure.get("module_groups") or {}), **stored_groups},
         "keywords": list(cfg.get("keywords") or []),
         "theme_brief": cfg.get("theme_brief") or "",
         "theme_noun": cfg.get("theme_noun") or "",
@@ -249,6 +266,42 @@ def _seed_rows() -> List[Dict[str, Any]]:
     return rows
 
 
+def _related_module_keys(category: str, stored: Any = None) -> List[str]:
+    """Vertical-only keys. Parent modules are inherited from BASE_MODULES."""
+    raw = list(stored or [])
+    return [k for k in dict.fromkeys(raw) if k and k not in _PARENT_KEY_SET]
+
+
+def canonical_related_keys(category: str) -> List[str]:
+    structure = _STRUCTURE.get((category or "").strip().lower(), {})
+    return _related_module_keys(category, structure.get("module_keys") or [])
+
+
+def allowed_modules_for_category(db: Optional[Session], category: str) -> List[str]:
+    """Parent modules plus this vertical's related modules."""
+    key = (category or "school").strip().lower()
+    if db is not None:
+        row = catalog_map(db).get(key)
+        if row is not None:
+            related = list(row.get("module_keys") or [])
+            return list(dict.fromkeys([*BASE_MODULES, *related]))
+    return list(dict.fromkeys([*BASE_MODULES, *canonical_related_keys(key)]))
+
+
+def sanitize_plan_modules(db: Session, doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Drop modules a category does not ship from explicit plan lists."""
+    cleaned = {"all": list(doc.get("all") or []), "by_category": {}}
+    union = set()
+    for row in catalog_rows(db):
+        union.update(row.get("modules") or [])
+    if cleaned["all"]:
+        cleaned["all"] = [k for k in cleaned["all"] if k in union]
+    for cat, keys in (doc.get("by_category") or {}).items():
+        allowed = set(allowed_modules_for_category(db, cat))
+        cleaned["by_category"][cat] = [k for k in (keys or []) if k in allowed]
+    return cleaned
+
+
 def seed_categories(db: Session) -> None:
     """Idempotent: insert missing categories, never overwrite an edited row."""
     existing = {r[0] for r in db.query(WebsiteCategory.key).all()}
@@ -262,6 +315,7 @@ def seed_categories(db: Session) -> None:
         db.commit()
         bump_catalog_cache()
     _patch_seeded_modules(db)
+    heal_category_module_keys(db)
 
 
 # One-time, marker-guarded upgrades for verticals that gained modules after the
@@ -315,6 +369,45 @@ def _patch_seeded_modules(db: Session) -> None:
         bump_catalog_cache()
 
 
+def heal_category_module_keys(db: Session) -> int:
+    """Rewrite drifted category module lists to the related set, once.
+
+    Parent keys are stripped on every boot because those modules are inherited.
+    After the marker is stored, a later Super Admin edit of related keys stays.
+    """
+    changed = 0
+    for row in db.query(WebsiteCategory).all():
+        try:
+            cfg = json.loads(row.config_json or "{}")
+        except (TypeError, ValueError):
+            cfg = {}
+        if not isinstance(cfg, dict):
+            cfg = {}
+        applied = list(cfg.get("seed_patches") or [])
+        stored = list(cfg.get("module_keys") or [])
+        dirty = False
+        if CATEGORY_MODULES_HEAL not in applied and row.key in _STRUCTURE:
+            related = canonical_related_keys(row.key)
+            cfg["seed_patches"] = [*applied, CATEGORY_MODULES_HEAL]
+            dirty = True
+        elif row.key == "tax" and TAX_MODULES_HEAL not in applied:
+            related = canonical_related_keys("tax")
+            cfg["seed_patches"] = [*applied, TAX_MODULES_HEAL]
+            dirty = True
+        else:
+            related = _related_module_keys(row.key, stored)
+            dirty = related != stored
+        if not dirty:
+            continue
+        cfg["module_keys"] = related
+        row.config_json = json.dumps(cfg, ensure_ascii=False)
+        changed += 1
+    if changed:
+        db.commit()
+        bump_catalog_cache()
+    return changed
+
+
 def _fallback_rows() -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     for row in _seed_rows():
@@ -322,7 +415,7 @@ def _fallback_rows() -> List[Dict[str, Any]]:
         rows.append(
             {
                 **row,
-                "module_keys": cfg.get("module_keys", []),
+                "module_keys": _related_module_keys(row["key"], cfg.get("module_keys") or []),
                 "module_labels": cfg.get("module_labels", {}),
                 "module_groups": cfg.get("module_groups", {}),
                 "keywords": [],
@@ -367,7 +460,9 @@ def catalog_rows(db: Session, with_counts: bool = False) -> List[Dict[str, Any]]
     for row in rows:
         item = {**row}
         # `modules` = shared base + this vertical's own modules (overview first).
-        keys = [k for k in (item["module_keys"] + BASE_MODULES) if k != "overview"]
+        related = _related_module_keys(item["key"], item.get("module_keys") or [])
+        item["module_keys"] = related
+        keys = [k for k in (related + BASE_MODULES) if k != "overview"]
         item["modules"] = list(dict.fromkeys(["overview", *keys]))
         if with_counts:
             item["theme_count"] = theme_counts.get(item["key"], 0)
@@ -473,12 +568,11 @@ def apply_module_labels(db: Session, category: Optional[str], items: List[Dict[s
     groups = row.get("module_groups") or {}
     keys = row.get("modules") or []
     ordered = [m for k in keys for m in items if m.get("module_key") == k]
-    extra = [m for m in items if m.get("module_key") not in keys]
     return [
         {
             **m,
             "label": labels.get(m.get("module_key"), m.get("label")),
             "group_label": groups.get(m.get("module_key"), m.get("group_label")),
         }
-        for m in (ordered + extra)
+        for m in ordered
     ]

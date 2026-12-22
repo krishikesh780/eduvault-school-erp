@@ -1,22 +1,25 @@
 """Verify image upload -> GCS -> serve back on a deployed environment."""
+import io
 import json
 import os
 import urllib.request
 
+from PIL import Image
+
 BASE = os.getenv("SMOKE_BASE", "http://127.0.0.1:8020")
+EMAIL = os.getenv("SMOKE_SCHOOL_EMAIL", "")
+PASSWORD = os.getenv("SMOKE_SCHOOL_PASSWORD", "")
+if not (EMAIL and PASSWORD):
+    raise SystemExit("SMOKE_SCHOOL_EMAIL and SMOKE_SCHOOL_PASSWORD must be set in the environment.")
 
 login = urllib.request.Request(
     BASE + "/api/v1/auth/login",
-    data=json.dumps({"email": "dpia@eduvault.in", "password": "demo123"}).encode(),
+    data=json.dumps({"email": EMAIL, "password": PASSWORD}).encode(),
     method="POST",
     headers={"Content-Type": "application/json"},
 )
 token = json.loads(urllib.request.urlopen(login, timeout=60).read())["access_token"]
 print("login ok")
-
-import io
-
-from PIL import Image
 
 buf = io.BytesIO()
 Image.new("RGB", (32, 32), (30, 58, 138)).save(buf, format="PNG")

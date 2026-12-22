@@ -95,7 +95,7 @@ function FieldInput({ field, value, onChange, disabled }) {
   );
 }
 
-export default function PluginFormRunner({ moduleKey, form, onSaved }) {
+export default function PluginFormRunner({ moduleKey, form, onSaved, category = '' }) {
   const [preview, setPreview] = useState(null);
   const mintingRef = useRef(null);
   const [token, setToken] = useState('');
@@ -114,7 +114,8 @@ export default function PluginFormRunner({ moduleKey, form, onSaved }) {
     if (mintingRef.current) return mintingRef.current;
     setMinting(true);
     setTokenError('');
-    const promise = apiFetch(`/plugins/admin/registry/${moduleKey}/sandbox/token`, { method: 'POST' })
+    const qs = category ? `?category=${encodeURIComponent(category)}` : '';
+    const promise = apiFetch(`/plugins/admin/registry/${moduleKey}/sandbox/token${qs}`, { method: 'POST' })
       .then((res) => {
         setToken(res.access_token);
         setPreview(res);
@@ -130,7 +131,7 @@ export default function PluginFormRunner({ moduleKey, form, onSaved }) {
       });
     mintingRef.current = promise;
     return promise;
-  }, [moduleKey]);
+  }, [moduleKey, category]);
 
   useEffect(() => {
     setValues(defaultsFor(form?.fields));

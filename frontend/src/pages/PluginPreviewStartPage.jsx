@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Loader2, ShieldAlert, TriangleAlert } from 'lucide-react';
 import { getAdminToken } from '../api/client';
 import { startPreview } from '../lib/previewSession';
@@ -13,10 +13,13 @@ import { startPreview } from '../lib/previewSession';
  * real tenant route so the whole tenant app hydrates against the sandbox.
  */
 export default function PluginPreviewStartPage() {
-  const { moduleKey } = useParams();
+  const { moduleKey, category: categoryParam } = useParams();
+  const [search] = useSearchParams();
   const navigate = useNavigate();
   const [error, setError] = useState('');
   const started = useRef(false);
+  const category = (categoryParam || search.get('category') || '').trim();
+  const verticalLaunch = Boolean(categoryParam) && !moduleKey;
 
   useEffect(() => {
     if (started.current) return; // React dev double-mount guard
@@ -30,10 +33,12 @@ export default function PluginPreviewStartPage() {
 
     (async () => {
       try {
-        const res = await fetch(
-          `/api/v1/plugins/admin/registry/${encodeURIComponent(moduleKey)}/sandbox/token`,
-          { method: 'POST', headers: { Authorization: `Bearer ${admin}` } },
-        );
+        const url = verticalLaunch
+          ? `/api/v1/plugins/admin/sandbox/${encodeURIComponent(category)}/token`
+          : `/api/v1/plugins/admin/registry/${encodeURIComponent(moduleKey)}/sandbox/token${
+              category ? `?category=${encodeURIComponent(category)}` : ''
+            }`;
+        const res = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${admin}` } });
         if (!res.ok) {
           let msg = `Could not open the tenant preview (${res.status}).`;
           try {
@@ -44,7 +49,10 @@ export default function PluginPreviewStartPage() {
           throw new Error(msg);
         }
         const data = await res.json();
-        const session = startPreview({ ...data, module_key: moduleKey });
+        const session = startPreview({
+          ...data,
+          module_key: data.module_key || moduleKey || 'overview',
+        });
         // Full reload: guarantees AuthProvider reads the sandbox token from
         // scratch, with no admin state carried into the tenant shell.
         window.location.replace(session.tenant_path);
@@ -52,7 +60,7 @@ export default function PluginPreviewStartPage() {
         setError(err.message || 'Could not open the tenant preview.');
       }
     })();
-  }, [moduleKey, navigate]);
+  }, [moduleKey, category, verticalLaunch, navigate]);
 
   if (error) {
     return (
@@ -73,7 +81,9 @@ export default function PluginPreviewStartPage() {
             </button>
             <button
               type="button"
-              onClick={() => navigate(`/admin/plugins/${moduleKey}`, { replace: true })}
+              onClick={() =>
+                navigate(verticalLaunch ? '/admin/plugins' : `/admin/plugins/${moduleKey}`, { replace: true })
+              }
               className="px-3.5 py-2 rounded-xl border border-gray-200 bg-white text-xs font-semibold text-[#1D2B4F] hover:bg-gray-50"
             >
               Back to plugin
@@ -92,7 +102,8 @@ export default function PluginPreviewStartPage() {
         </div>
         <h1 className="mt-3 text-sm font-bold text-[#1D2B4F]">Opening the client app…</h1>
         <p className="mt-1 text-xs text-gray-500">
-          Signing this tab in as the <b>{moduleKey}</b> sandbox tenant. Your admin session stays untouched.
+          Signing this tab in as the <b>{verticalLaunch ? category : moduleKey}</b> sandbox tenant. Your admin
+          session stays untouched.
         </p>
         <div className="mt-3 inline-flex items-center gap-1.5 text-[10px] text-amber-700 bg-amber-50 px-2 py-1 rounded-lg">
           <TriangleAlert className="w-3 h-3" /> QA data only — real clients are never written to

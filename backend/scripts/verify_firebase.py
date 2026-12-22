@@ -15,7 +15,11 @@ def login(email, pw):
 
 
 def main():
-    email, pw = "dpia@eduvault.in", "demo123"
+    email = os.environ.get("SMOKE_SCHOOL_EMAIL") or "dpia@eduvault.in"
+    pw = os.environ.get("SMOKE_SCHOOL_PASSWORD") or ""
+    if not pw:
+        print("SMOKE_SCHOOL_PASSWORD is required")
+        return 1
     st1, d1 = login(email, pw)
     print(f"login#1 status={st1} provider={(d1.get('school') or {}).get('auth_provider')}")
     st2, d2 = login(email, pw)

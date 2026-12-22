@@ -800,6 +800,46 @@ class LeadEnrollment(Base):
     completed_at = Column(DateTime(timezone=True), nullable=True)
 
 
+class TenantSmtpConfig(Base):
+    """Per-tenant outbound mailbox for enquiry mail.
+
+    When this row is enabled and complete, enquiry acknowledgements and owner
+    alerts leave through the client's SMTP. Otherwise SmartWeb Brevo is used.
+    The password is stored only as a Fernet token.
+    """
+
+    __tablename__ = "tenant_smtp_configs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), unique=True, index=True, nullable=False)
+    is_enabled = Column(Boolean, default=False)
+    host = Column(String(180), default="")
+    port = Column(Integer, default=587)
+    smtp_user = Column(String(180), default="")
+    password_enc = Column(Text, default="")
+    from_email = Column(String(160), default="")
+    from_name = Column(String(120), default="")
+    updated_at = Column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class EnquiryMailLog(Base):
+    """Delivery ledger for the two enquiry emails: customer ack and owner alert."""
+
+    __tablename__ = "enquiry_mail_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    school_id = Column(Integer, ForeignKey("schools.id", ondelete="CASCADE"), index=True, nullable=True)
+    inquiry_id = Column(Integer, index=True, nullable=True)
+    role = Column(String(20), default="customer")  # customer | owner
+    to_email = Column(String(160), default="")
+    transport = Column(String(20), default="platform")  # tenant_smtp | platform
+    from_email = Column(String(160), default="")
+    cc_email = Column(String(160), default="")
+    status = Column(String(20), default="sent")  # sent | failed | test_mode | skipped
+    detail = Column(String(300), default="")
+    created_at = Column(DateTime(timezone=True), default=_now)
+
+
 class LeadEmailLog(Base):
     """Sent mail ledger. The unique key makes a double send impossible."""
 

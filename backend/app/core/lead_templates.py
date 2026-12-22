@@ -88,6 +88,79 @@ CATEGORY_LEAD_COPY: Dict[str, Dict[str, str]] = {
         "cta": "Book an appointment",
         "cta_note": "For emergencies our ambulance line is answered 24x7.",
     },
+    "it_consultancy": {
+        "ack": "Thank you for contacting {brand}.",
+        "hook": "We start with a short discovery call before proposing any scope.",
+        "proof": "Our consultants work to a written plan, with milestones and a named owner for every engagement.",
+        "cta": "Book a discovery call",
+        "cta_note": "A first conversation is complimentary and carries no obligation.",
+    },
+    "local": {
+        "ack": "Thank you for contacting {brand}.",
+        "hook": "We review every enquiry and reply with the relevant details.",
+        "proof": "You deal with the same team from the first message through to completion.",
+        "cta": "Reply with your requirement",
+        "cta_note": "Share a convenient time and we will call you back.",
+    },
+}
+
+# Short instant acknowledgement, used for the first enquiry email.
+# Kept separate from the drip so the visitor receives a professional note
+# even when a longer follow-up sequence is enrolled.
+INSTANT_ACK_COPY: Dict[str, Dict[str, str]] = {
+    "school": {
+        "subject": "Thank you for your admission enquiry — {brand}",
+        "line": "We have received your admission enquiry and will share the next steps shortly.",
+    },
+    "coaching": {
+        "subject": "Thank you for your enquiry — {brand}",
+        "line": "We have received your enquiry and will share batch details and the next available demo class.",
+    },
+    "university": {
+        "subject": "Thank you for your enquiry — {brand}",
+        "line": "We have received your enquiry and will share programme details and the admission process.",
+    },
+    "digital_marketing": {
+        "subject": "Thank you for your enquiry — {brand}",
+        "line": "We have received your enquiry and will review your requirement before we reply.",
+    },
+    "real_estate": {
+        "subject": "Thank you for your property enquiry — {brand}",
+        "line": "We have received your enquiry and will share suitable options and visit details.",
+    },
+    "pharmacy": {
+        "subject": "Thank you for contacting {brand}",
+        "line": "We have received your enquiry and will confirm availability and the next step.",
+    },
+    "pathology": {
+        "subject": "Thank you for your test enquiry — {brand}",
+        "line": "We have received your enquiry and will share test details and collection options.",
+    },
+    "tax": {
+        "subject": "Thank you for your enquiry — {brand}",
+        "line": "We have received your tax or accounting enquiry and will reply with the next step.",
+    },
+    "it_consultancy": {
+        "subject": "Thank you for your enquiry — {brand}",
+        "line": "We have received your enquiry and will review your requirement before we reply.",
+    },
+    "gym": {
+        "subject": "Thank you for your enquiry — {brand}",
+        "line": "We have received your enquiry and will share membership options and trial timings.",
+    },
+    "hospital": {
+        "subject": "Thank you for your appointment enquiry — {brand}",
+        "line": "We have received your enquiry and will confirm appointment availability shortly.",
+    },
+    "local": {
+        "subject": "Thank you for your enquiry — {brand}",
+        "line": "We have received your enquiry and will reply with the relevant details shortly.",
+    },
+}
+
+DEFAULT_INSTANT_ACK = {
+    "subject": "Thank you for your enquiry — {brand}",
+    "line": "We have received your enquiry and will reply with the next step shortly.",
 }
 
 DEFAULT_CATEGORY = "school"
@@ -111,8 +184,54 @@ def category_title(category: str) -> str:
         "tax": "Tax & Accounting",
         "gym": "Gym & Fitness",
         "hospital": "Hospital & Clinic",
+        "it_consultancy": "IT & Consultancy",
+        "local": "Local & Professional",
     }
     return labels.get((category or "").strip().lower(), "Business")
+
+
+def instant_ack_message(category: str, ctx: Dict[str, Any]) -> tuple[str, str]:
+    """One short letter for every business. Only the name, brand and message change."""
+    del category  # category never changes the wording
+    name = (ctx.get("name") or "").strip() or "there"
+    brand = (ctx.get("brand") or "").strip() or "our team"
+    note = (ctx.get("message") or "").strip()
+    subject = f"Enquiry received — {brand}"
+    parts = [
+        f"Dear {name},",
+        f"Thank you for contacting {brand}. We have received your enquiry and will reply shortly.",
+    ]
+    if note:
+        parts.append(f"Your message:\n{note[:500]}")
+    parts.append(f"Kind regards,\n{brand}")
+    return subject, "\n\n".join(parts)
+
+
+def owner_alert_message(
+    *,
+    category: str,
+    brand: str,
+    lead_name: str,
+    phone: str,
+    lead_email: str,
+    summary: str,
+) -> tuple[str, str]:
+    """Short desk alert. Same shape for every business."""
+    del category
+    brand = (brand or "").strip() or "your business"
+    note = (summary or "").strip()[:800] or "—"
+    subject = f"New enquiry — {brand}"
+    body = "\n\n".join(
+        [
+            f"A new enquiry has been received for {brand}.",
+            f"Name: {(lead_name or '').strip() or '—'}",
+            f"Phone: {(phone or '').strip() or '—'}",
+            f"Email: {(lead_email or '').strip() or '—'}",
+            f"Message:\n{note}",
+            "Please reply to this email to respond.",
+        ]
+    )
+    return subject, body
 
 
 def merge(text: str, ctx: Dict[str, Any]) -> str:

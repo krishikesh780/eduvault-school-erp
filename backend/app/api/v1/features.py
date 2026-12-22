@@ -25,11 +25,11 @@ DEFAULT_MODULES: List[Dict[str, Any]] = [
     {
         "module_key": "overview",
         "label": "Overview",
-        "group_label": "Campus",
+        "group_label": "Platform",
         "icon": "LayoutDashboard",
         "path": "/dashboard",
         "permission": "",
-        "description": "Campus KPI dashboard with admissions, attendance and fee summary.",
+        "description": "Business KPI dashboard — the first screen after login for every category.",
         "is_core": True,
         "sort_order": 10,
     },
@@ -51,7 +51,7 @@ DEFAULT_MODULES: List[Dict[str, Any]] = [
         "icon": "Users",
         "path": "/students",
         "permission": "manage_students",
-        "description": "Paginated student directory, CSV export and live notices.",
+        "description": "Searchable directory with profiles and CSV export.",
         "is_core": True,
         "sort_order": 30,
     },
@@ -146,43 +146,54 @@ DEFAULT_MODULES: List[Dict[str, Any]] = [
     },
     {
         "module_key": "website",
-        "label": "AI Website Builder",
-        "group_label": "Growth",
+        "label": "My Website",
+        "group_label": "Platform",
         "icon": "Globe",
         "path": "/website-setup",
         "permission": "manage_website",
-        "description": "AI website builder — pick a theme, generate every page in 1 click, edit anytime.",
+        "description": "Public website, themes, pages and media for this business.",
         "is_core": True,
         "sort_order": 70,
     },
     {
         "module_key": "notices",
-        "label": "Notice Board",
-        "group_label": "Communication",
+        "label": "Announcement / Update",
+        "group_label": "Platform",
         "icon": "Megaphone",
         "path": "/notices",
         "permission": "manage_notices",
-        "description": "Publish exam, result, event & circular notices to the school website.",
+        "description": "Publish announcements and updates to the public website.",
         "is_core": False,
         "sort_order": 80,
     },
     {
         "module_key": "inquiries",
-        "label": "Inquiries",
-        "group_label": "Communication",
+        "label": "Lead / Enquiry",
+        "group_label": "Platform",
         "icon": "Inbox",
         "path": "/inquiries",
         "permission": "manage_inquiries",
-        "description": "Admission enquiry inbox — every lead from the public website, with 1-click convert.",
+        "description": "Contact, consultation and admission forms — every lead from the public website.",
         "is_core": False,
         "sort_order": 90,
+    },
+    {
+        "module_key": "staff",
+        "label": "Staff & Roles",
+        "group_label": "Platform",
+        "icon": "UserCog",
+        "path": "/staff",
+        "permission": "manage_staff",
+        "description": "Invite staff, assign roles and control who can open each module.",
+        "is_core": True,
+        "sort_order": 95,
     },
 ]
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,58}$")
 
 # A brand-new client gets only these modules until Super Admin ticks more.
-MINIMUM_MODULE_KEYS = {"overview", "website", "notices", "inquiries"}
+MINIMUM_MODULE_KEYS = {"overview", "website", "notices", "inquiries", "staff"}
 
 
 class ModuleIn(BaseModel):
@@ -253,7 +264,7 @@ def seed_feature_modules(db: Session) -> None:
             )
             changed = True
             continue
-        for field in ("description", "icon", "group_label", "path", "permission"):
+        for field in ("label", "description", "icon", "group_label", "path", "permission"):
             stored = (getattr(current, field) or "").strip()
             wanted = str(row.get(field) or "").strip()
             if not wanted or stored == wanted:
@@ -265,8 +276,9 @@ def seed_feature_modules(db: Session) -> None:
                 setattr(current, field, wanted)
                 changed = True
                 continue
-            # Placeholders from older seeds: nothing usable, or the generic icon.
-            if stored and not (field == "icon" and stored == "LayoutGrid"):
+            stale = _STALE_MODULE_META.get(row["module_key"], {}).get(field) or set()
+            # Placeholders from older seeds, or the previous shipped parent wording.
+            if stored and stored not in stale and not (field == "icon" and stored == "LayoutGrid"):
                 continue
             setattr(current, field, wanted)
             changed = True
@@ -309,6 +321,36 @@ def module_config(db: Session, module_key: str) -> Dict[str, Any]:
     m = db.query(FeatureModule).filter(FeatureModule.module_key == module_key).first()
     return _module_config(m) if m else {}
 
+
+# Previous shipped wording. Heal only these values so a Super Admin rename stays.
+_STALE_MODULE_META: Dict[str, Dict[str, set]] = {
+    "overview": {
+        "group_label": {"Campus"},
+        "description": {"Campus KPI dashboard with admissions, attendance and fee summary."},
+    },
+    "website": {
+        "label": {"AI Website Builder"},
+        "group_label": {"Growth", "Campus"},
+        "description": {"AI website builder — pick a theme, generate every page in 1 click, edit anytime."},
+    },
+    "notices": {
+        "label": {"Notice Board"},
+        "group_label": {"Communication"},
+        "description": {"Publish exam, result, event & circular notices to the school website."},
+    },
+    "inquiries": {
+        "label": {"Inquiries", "Enquiry Desk"},
+        "group_label": {"Communication"},
+        "description": {"Admission enquiry inbox — every lead from the public website, with 1-click convert."},
+    },
+    "students": {
+        "label": {"Students & Notices"},
+        "description": {
+            "Paginated student directory, CSV export and live notices.",
+            "Paginated student directory, CSV export and live notices",
+        },
+    },
+}
 
 _SEED_BY_KEY: Dict[str, Dict[str, Any]] = {row["module_key"]: row for row in DEFAULT_MODULES}
 
@@ -388,6 +430,10 @@ def module_enabled_for_school(db: Session, school: School, module_key: str, plan
     # Unapproved tenants (self-registered, pending/rejected/suspended) get nothing.
     if not school_is_approved(school):
         return False
+    from app.core.catalog import allowed_modules_for_category
+
+    if module_key not in allowed_modules_for_category(db, school.business_category or "school"):
+        return False
     # Plan entitlement: a module the plan does not include is off, no matter the
     # per-school toggle (the toggle can only narrow, never widen the plan).
     if plan_keys is None:
@@ -444,6 +490,9 @@ def my_feature_modules(
     plan_keys = _plan_module_keys(db, school)
     perms = actor.get("permissions") or {}
     is_owner = actor["kind"] == "school"
+    from app.core.catalog import allowed_modules_for_category
+
+    allowed = set(allowed_modules_for_category(db, school.business_category or "school"))
 
     modules = (
         db.query(FeatureModule)
@@ -453,6 +502,8 @@ def my_feature_modules(
     )
     out = []
     for m in modules:
+        if m.module_key not in allowed:
+            continue
         enabled = overrides.get(m.module_key, bool(m.default_enabled))
         if not enabled:
             continue
@@ -461,6 +512,16 @@ def my_feature_modules(
         if m.permission and not is_owner and not perms.get(m.permission):
             continue
         out.append(_module_out(m, True))
+    from app.core.catalog import catalog_map, label_overrides
+
+    cat = (school.business_category or "school").strip().lower()
+    labels = label_overrides(db, cat)
+    groups = dict((catalog_map(db).get(cat) or {}).get("module_groups") or {})
+    for item in out:
+        if not item.get("label_custom"):
+            item["label"] = labels.get(item["module_key"], item["label"])
+        if not item.get("group_custom"):
+            item["group_label"] = groups.get(item["module_key"], item["group_label"])
     return {"modules": out}
 
 

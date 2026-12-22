@@ -23,7 +23,8 @@ import { buildThemePalette } from '../lib/brandTheme';
 import { brandColorOverride, resolveFontChoice } from '../lib/siteFonts';
 import { getThemeImages } from '../lib/themeImages';
 import { mapEmbedUrl } from '../lib/mapEmbed';
-import { getThemeControls } from '../lib/themeControls';
+import { getThemeControls, inquiryPlaceholder, requiredMark } from '../lib/themeControls';
+import { enquiryFieldAttrs, sanitizePhoneInput, validateEnquiryLead } from '../lib/enquiryFormValidation';
 import { siteNav, themeNavItems } from '../lib/siteNav';
 import { findPage } from '../lib/sitePages';
 import InlineEditLayer from '../components/themes/InlineEditLayer';
@@ -44,6 +45,8 @@ import WebsiteFontScope from '../components/WebsiteFontScope';
 import SocialLinks from '../components/themes/SocialLinks';
 import NoticeBoard from '../components/themes/NoticeBoard';
 import ReviewsSection from '../components/themes/ReviewsSection';
+import EnquirySubmitSuccess, { EnquirySubmitErrorBanner } from '../components/themes/EnquiryFormFeedback';
+import ContactLeadForm from '../components/themes/ContactLeadForm';
 import { INLINE_MSG, keepEditParam } from '../lib/inlineEditor';
 import { onEditorEvent } from '../lib/editorBus';
 import { editorPages as buildEditorPages } from '../lib/siteEditorPages';
@@ -191,10 +194,28 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
   const [submittingAdm, setSubmittingAdm] = useState(false);
   const [submittedRef, setSubmittedRef] = useState('');
 
-  const [contact, setContact] = useState({ name: '', phone: '', message: '' });
+  const [contact, setContact] = useState({ name: '', phone: '', email: '', message: '' });
   const [sendingContact, setSendingContact] = useState(false);
-  const [admInquiry, setAdmInquiry] = useState({ name: '', phone: '', message: '' });
+  const [contactDone, setContactDone] = useState(false);
+  const [contactDoneMessage, setContactDoneMessage] = useState('');
+  const [contactFormError, setContactFormError] = useState('');
+
+  function resetContactForm() {
+    setContactDone(false);
+    setContactDoneMessage('');
+    setContactFormError('');
+  }
+  const [admInquiry, setAdmInquiry] = useState({ name: '', phone: '', email: '', message: '' });
   const [sendingAdmInquiry, setSendingAdmInquiry] = useState(false);
+  const [admInquiryDone, setAdmInquiryDone] = useState(false);
+  const [admInquiryDoneMessage, setAdmInquiryDoneMessage] = useState('');
+  const [admInquiryFormError, setAdmInquiryFormError] = useState('');
+
+  function resetAdmInquiryForm() {
+    setAdmInquiryDone(false);
+    setAdmInquiryDoneMessage('');
+    setAdmInquiryFormError('');
+  }
   // The editor asks the page to open a freshly created page. Routing happens
   // right here (client-side) so the editing panel and every unsaved value stay
   // alive — the iframe is never reloaded.
@@ -372,10 +393,13 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
       toast.info('This is a sample preview — demo enquiries are disabled.');
       return;
     }
-    if (!admInquiry.name.trim() || !admInquiry.phone.trim()) {
-      toast.error('Please add your name and phone number.');
+    const check = validateEnquiryLead(admInquiry);
+    if (!check.ok) {
+      setAdmInquiryFormError(check.error);
+      setAdmInquiryDone(false);
       return;
     }
+    setAdmInquiryFormError('');
     setSendingAdmInquiry(true);
     try {
       const res = await fetch(`/api/v1/public/school/${slug}/inquiry`, {
@@ -384,16 +408,22 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
         body: JSON.stringify({
           name: admInquiry.name,
           phone: admInquiry.phone,
+          email: admInquiry.email,
           message: admInquiry.message,
           source_page: 'admission',
         }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Unable to send enquiry');
-      toast.success(json.message);
-      setAdmInquiry({ name: '', phone: '', message: '' });
+      setAdmInquiry({ name: '', phone: '', email: '', message: '' });
+      setAdmInquiryDoneMessage(json.message || 'Thank you — our team will contact you shortly.');
+      setAdmInquiryDone(true);
+      window.setTimeout(() => {
+        document.getElementById('enquiry-form')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
     } catch (err) {
-      toast.error(err.message || 'Unable to send enquiry');
+      setAdmInquiryFormError(err.message || 'Unable to send enquiry');
+      setAdmInquiryDone(false);
     } finally {
       setSendingAdmInquiry(false);
     }
@@ -405,12 +435,20 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
       toast.info('This is a sample preview — demo enquiries are disabled.');
       return;
     }
+    const check = validateEnquiryLead(contact);
+    if (!check.ok) {
+      setContactFormError(check.error);
+      setContactDone(false);
+      return;
+    }
+    setContactFormError('');
     setSendingContact(true);
     try {
       // Track which theme/page the lead came from (same 3 fields on every theme).
       const payload = {
         name: contact.name,
         phone: contact.phone,
+        email: contact.email,
         message: contact.message,
         source_page: activePage === 'contact' ? 'contact' : 'school_website',
       };
@@ -421,10 +459,15 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Unable to send');
-      toast.success(json.message);
-      setContact({ name: '', phone: '', message: '' });
+      setContact({ name: '', phone: '', email: '', message: '' });
+      setContactDoneMessage(json.message || 'Thank you — our team will be in touch shortly.');
+      setContactDone(true);
+      window.setTimeout(() => {
+        document.getElementById('contact-form')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
     } catch (err) {
-      toast.error(err.message);
+      setContactFormError(err.message || 'Unable to send your message.');
+      setContactDone(false);
     } finally {
       setSendingContact(false);
     }
@@ -679,10 +722,19 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
     setContact,
     handleContactSubmit,
     sendingContact,
+    contactDone,
+    contactDoneMessage,
+    contactFormError,
+    resetContactForm,
+    leadFormsEnabled: inquiriesEnabled,
     admInquiry,
     setAdmInquiry,
     handleAdmissionInquirySubmit,
     sendingAdmInquiry,
+    admInquiryDone,
+    admInquiryDoneMessage,
+    admInquiryFormError,
+    resetAdmInquiryForm,
     mapUrl: mapEmbedUrl(w.google_maps_url),
     navItems: navLinks,
     hasAdmissionForm: inquiriesEnabled,
@@ -1331,12 +1383,30 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                   )}
                 </div>
               ) : w.admissions_open ? (
-                <form onSubmit={handleAdmissionInquirySubmit} className="bg-white border border-neutral-200 p-6 sm:p-8 space-y-5">
+                admInquiryDone ? (
+                  <div id="enquiry-form" className="lead-form-surface bg-white border border-neutral-200 p-6 sm:p-8 text-slate-900">
+                    <EnquirySubmitSuccess
+                      title={t(controls, 'adm_success_title', 'Enquiry received')}
+                      message={admInquiryDoneMessage}
+                      note={t(controls, 'adm_success_note', 'Our team will reach out to you shortly.')}
+                      primaryColor={pal.s600}
+                      onSendAnother={resetAdmInquiryForm}
+                      sendAnotherLabel={t(controls, 'btn_submit_another', 'Submit another enquiry')}
+                    />
+                  </div>
+                ) : (
+                <form
+                  id="enquiry-form"
+                  noValidate
+                  onSubmit={handleAdmissionInquirySubmit}
+                  className="lead-form-surface bg-white border border-neutral-200 p-6 sm:p-8 space-y-5 text-slate-900"
+                >
+                  <EnquirySubmitErrorBanner message={admInquiryFormError} />
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_name', 'Your Name *')}</label>
                       <input
-                        required
+                        {...enquiryFieldAttrs.name}
                         value={admInquiry.name}
                         onChange={(e) => setAdmInquiry({ ...admInquiry, name: e.target.value })}
                         className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none"
@@ -1345,21 +1415,36 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                     <div>
                       <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_phone', 'Phone / Mobile Number *')}</label>
                       <input
-                        required
-                        type="tel"
+                        {...enquiryFieldAttrs.phone}
                         value={admInquiry.phone}
-                        onChange={(e) => setAdmInquiry({ ...admInquiry, phone: e.target.value })}
-                        className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none"
+                        onChange={(e) =>
+                          setAdmInquiry({ ...admInquiry, phone: sanitizePhoneInput(e.target.value) })
+                        }
+                        className="w-full px-3 py-2.5 text-sm text-slate-900 bg-white border border-neutral-300 focus:outline-none"
                       />
                     </div>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{t(controls, 'form_inquiry', 'Your Inquiry')}</label>
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">{requiredMark(t(controls, 'form_email', 'Email *'))}</label>
+                    <input
+                      {...enquiryFieldAttrs.email}
+                      value={admInquiry.email || ''}
+                      onChange={(e) => setAdmInquiry({ ...admInquiry, email: e.target.value })}
+                      className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-600 mb-1">
+                      {requiredMark(t(controls, 'form_inquiry', 'Your Inquiry'))}
+                    </label>
                     <textarea
+                      {...enquiryFieldAttrs.message}
                       rows={4}
                       value={admInquiry.message}
                       onChange={(e) => setAdmInquiry({ ...admInquiry, message: e.target.value })}
-                      placeholder={t(controls, 'form_inquiry_placeholder', 'Class, session, fee structure or anything you want to ask…')}
+                      placeholder={requiredMark(
+                        t(controls, 'form_inquiry_placeholder', inquiryPlaceholder(controls)),
+                      )}
                       className="w-full px-3 py-2.5 text-sm border border-neutral-300 focus:outline-none"
                     />
                   </div>
@@ -1373,6 +1458,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                     {sendingAdmInquiry ? t(controls, 'btn_sending', 'Submitting...') : t(controls, 'btn_submit_inquiry', 'Submit Inquiry')}
                   </button>
                 </form>
+                )
               ) : (
                 <div className="border border-neutral-200 p-8 text-center text-sm text-neutral-600">
                   Online admissions are currently closed. {w.phone && <strong>{w.phone}</strong>}
@@ -1594,6 +1680,29 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                     allowFullScreen
                   />
                 </div>
+              )}
+
+              {inquiriesEnabled && (
+                <ContactLeadForm
+                  contact={contact}
+                  setContact={setContact}
+                  onSubmit={handleContactSubmit}
+                  sending={sendingContact}
+                  done={contactDone}
+                  doneMessage={contactDoneMessage}
+                  formError={contactFormError}
+                  onReset={resetContactForm}
+                  primaryColor={pal.s600}
+                  brandName={w.brand_name}
+                  title={t(controls, 'contact_form_title', 'Send an enquiry')}
+                  subtitle={t(controls, 'contact_subtitle', 'Reach out for visits, consultations or general questions.')}
+                  successTitle={t(controls, 'contact_success_title', 'Message received')}
+                  successNote={t(controls, 'contact_success_note', 'Our team will review your message and respond shortly.')}
+                  sendAnotherLabel={t(controls, 'btn_submit_another_contact', 'Send another message')}
+                  t={t}
+                  controls={controls}
+                  isSample={sampleMode}
+                />
               )}
             </section>
           </>

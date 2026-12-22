@@ -42,6 +42,16 @@ export const SECTION_SKIN_CSS = `
   [data-skin][data-skin-ink] :is(li span,td,th,dt,dd){color:var(--skin-ink) !important}
   [data-skin][data-skin-ink] :is(a:not([class*="bg-"]),a span){color:var(--skin-ink) !important}
   [data-skin][data-skin-ink] :is([class*="bg-white"],[class*="bg-slate-50"]):is(h1,h2,h3,h4,p,li,span,small){color:#0f172a !important}
+  /* Lead forms / success cards sit on dark bands — keep readable ink on white panels */
+  .lead-form-surface{color:#0f172a !important}
+  [data-skin-tone="dark"] .lead-form-surface :is(h1,h2,h3,h4,p,span,small,label,div,li),
+  [data-skin-tone="bold"] .lead-form-surface :is(h1,h2,h3,h4,p,span,small,label,div,li),
+  [data-skin][data-skin-ink] .lead-form-surface :is(h1,h2,h3,h4,p,span,small,label,div,li){color:inherit !important}
+  .lead-form-surface .text-slate-600{color:#475569 !important}
+  .lead-form-surface .text-slate-500{color:#64748b !important}
+  .lead-form-surface .text-slate-900{color:#0f172a !important}
+  .lead-form-error{color:#7f1d1d !important}
+  .lead-form-error p{color:#7f1d1d !important}
   [data-skin-font] :is(h1,h2,h3,h4,p,li,li span){font-family:var(--skin-font) !important}
 `;
 

@@ -9,11 +9,11 @@ alwaysApply: true
 - Root: `D:\School-Management` (`backend/` FastAPI + SQLAlchemy, `frontend/` Vite + React + Tailwind v3).
 - Backend: `python run.py` in `D:\School-Management\backend` -> `http://127.0.0.1:8020` (SQLite `school_erp.db`; SMTP/DB configurable via `.env`).
 - Frontend: `npm run dev` in `D:\School-Management\frontend` -> `http://localhost:5176` (proxies `/api` & `/uploads` to `8020`).
-- Demo accounts:
-  - School A (CBSE): `dpia@eduvault.in` / `demo123` (Delhi Public International Academy, `slug = delhi-public-international-academy`)
-  - School B (ICSE): `xaviers@eduvault.in` / `demo123` (St. Xavier's Global School)
-  - School C (IB/Cambridge): `greenwood@eduvault.in` / `demo123` (Greenwood International Academy)
-  - Super Admin: `admin@eduvault.in` / `admin123` (`role = "super_admin"`)
+- Demo accounts (local development only; passwords come from `SEED_DEMO_PASSWORD` / `SEED_ADMIN_PASSWORD`, never hardcoded):
+  - School A (CBSE): `dpia@eduvault.in` (Delhi Public International Academy, `slug = delhi-public-international-academy`)
+  - School B (ICSE): `xaviers@eduvault.in` (St. Xavier's Global School)
+  - School C (IB/Cambridge): `greenwood@eduvault.in` (Greenwood International Academy)
+  - Super Admin: `admin@eduvault.in` (`role = "super_admin"`)
 
 ## Backend (`backend/app/`)
 - `models/models.py`: Multi-tenant `School`, `SchoolWebsite`, `AdmissionApplication`, `Student`, `SchoolNotice`, `AttendanceRecord`, `FeePayment`.

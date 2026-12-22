@@ -22,7 +22,7 @@ import httpx
 
 BASE = (os.environ.get("SMOKE_BASE") or "http://127.0.0.1:8020").rstrip("/")
 API = f"{BASE}/api/v1"
-PASSWORD = "freetier123"
+PASSWORD = os.environ.get("SMOKE_TENANT_PASSWORD") or uuid.uuid4().hex
 
 # Run as `python scripts/...` — make the backend package importable for cleanup.
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -50,10 +50,10 @@ def cleanup(email: str) -> None:
         from app.models.auth_models import AuthUser, RefreshSession, UserRole
         from app.models.models import (
             ClientSubscription,
+            PlanUsage,
             School,
             SchoolFeature,
             SchoolWebsite,
-            PlanUsage,
         )
     except Exception as exc:  # noqa: BLE001 - remote base / import path
         print(f"SKIP cleanup — delete {email} manually ({exc})")

@@ -9,8 +9,12 @@
 const API = process.env.E2E_API_URL || 'http://127.0.0.1:8020/api/v1';
 const ADMIN = {
   email: process.env.E2E_ADMIN_EMAIL || 'admin@eduvault.in',
-  password: process.env.E2E_ADMIN_PASSWORD || 'admin123',
+  password: process.env.E2E_ADMIN_PASSWORD || '',
 };
+if (!ADMIN.password) {
+  console.error('E2E_ADMIN_PASSWORD is required');
+  process.exit(1);
+}
 const PREFIX = 'E2E Scale';
 const EMAIL_DOMAIN = 'e2e-scale.test';
 const CATEGORIES = ['school', 'gym', 'clinic', 'tax'];

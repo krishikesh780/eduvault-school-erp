@@ -46,6 +46,18 @@ def test_registry_is_category_scoped(session):
     assert filtered["items"] and all(
         "pharmacy" in {c["key"] for c in i["categories"]} for i in filtered["items"]
     )
+    pharmacy_keys = {i["module_key"] for i in filtered["items"]}
+    assert {"overview", "website", "notices", "inquiries", "staff", "inventory"} <= pharmacy_keys
+    assert "attendance" not in pharmacy_keys
+
+    tax = client.get("/api/v1/plugins/admin/registry?category=tax", headers=auth).json()
+    tax_keys = {i["module_key"] for i in tax["items"]}
+    assert tax_keys == {"overview", "website", "notices", "inquiries", "staff"}
+
+    marketing = client.get("/api/v1/plugins/admin/registry?category=digital_marketing", headers=auth).json()
+    assert {i["module_key"] for i in marketing["items"]} == {
+        "overview", "website", "notices", "inquiries", "staff",
+    }
 
 
 def test_self_test_persists_and_passes(session):
@@ -263,3 +275,87 @@ def test_sandbox_reset_never_touches_a_real_client(session):
     finally:
         db.close()
     assert after == before
+
+
+def test_heal_restores_collapsed_school_plan_modules(session):
+    from app.core.billing import CATEGORY_PLAN_HEAL_KEY, heal_category_plan_modules
+    from app.core import plans as P
+    from app.db.database import SessionLocal
+    from app.models.models import BillingPlan, PlatformSetting
+
+    db = SessionLocal()
+    try:
+        db.query(PlatformSetting).filter(PlatformSetting.key == CATEGORY_PLAN_HEAL_KEY).delete()
+        growth = db.query(BillingPlan).filter(BillingPlan.code == "growth").first()
+        assert growth is not None
+        growth.modules_json = P.dump_modules(
+            {
+                "all": [],
+                "by_category": {
+                    "school": ["overview", "website", "notices", "inquiries", "automation", "staff"],
+                },
+            }
+        )
+        db.commit()
+        heal_category_plan_modules(db)
+        db.refresh(growth)
+        school = P.plan_modules_for_category(growth, "school", db)
+        tax = P.plan_modules_for_category(growth, "tax", db)
+        assert "admissions" in school
+        assert "fees" in school
+        assert "inventory" not in tax
+        assert "fees" not in tax
+    finally:
+        db.close()
+
+
+def test_preview_token_honours_requested_category(session):
+    client, auth = session
+    tax = client.post(
+        "/api/v1/plugins/admin/registry/staff/sandbox/token?category=tax",
+        headers=auth,
+    )
+    assert tax.status_code == 200, tax.text
+    body = tax.json()
+    assert body["category"] == "tax"
+    assert body["email"].startswith("sandbox.tax@")
+    assert body["website_slug"]
+    assert body["public_path"].startswith("/school/")
+
+    school = client.post(
+        "/api/v1/plugins/admin/registry/staff/sandbox/token?category=school",
+        headers=auth,
+    )
+    assert school.status_code == 200, school.text
+    assert school.json()["email"].startswith("sandbox.school@")
+
+    rejected = client.post(
+        "/api/v1/plugins/admin/registry/inventory/sandbox/token?category=school",
+        headers=auth,
+    )
+    assert rejected.status_code == 400
+
+
+def test_vertical_sandbox_token_opens_that_category(session):
+    client, auth = session
+    tok = client.post("/api/v1/plugins/admin/sandbox/tax/token", headers=auth)
+    assert tok.status_code == 200, tok.text
+    body = tok.json()
+    assert body["category"] == "tax"
+    assert body["tenant_path"] == "/dashboard"
+    assert body["email"].startswith("sandbox.tax@")
+    headers = {"Authorization": f"Bearer {body['access_token']}"}
+    me = client.get("/api/v1/auth/me", headers=headers)
+    assert me.status_code == 200, me.text
+    enabled = set(me.json().get("features") or me.json().get("modules") or [])
+    # /auth/me may nest modules; fall back to the features endpoint if needed.
+    if not enabled:
+        feats = client.get("/api/v1/features/me", headers=headers)
+        if feats.status_code == 200:
+            payload = feats.json()
+            enabled = {
+                (row.get("module_key") if isinstance(row, dict) else row)
+                for row in (payload.get("items") or payload.get("modules") or payload or [])
+            }
+    unknown = client.post("/api/v1/plugins/admin/sandbox/not-a-vertical/token", headers=auth)
+    assert unknown.status_code == 400

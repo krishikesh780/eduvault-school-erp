@@ -57,8 +57,9 @@ async function mintPreviewToken() {
   // expired) preview token, and the result stays in sessionStorage.
   const admin = getAdminToken();
   if (!admin) return null;
+  const qs = preview.category ? `?category=${encodeURIComponent(preview.category)}` : '';
   const res = await fetch(
-    `/api/v1/plugins/admin/registry/${encodeURIComponent(preview.module_key)}/sandbox/token`,
+    `/api/v1/plugins/admin/registry/${encodeURIComponent(preview.module_key)}/sandbox/token${qs}`,
     { method: 'POST', headers: { Authorization: `Bearer ${admin}` } },
   );
   if (!res.ok) return null;

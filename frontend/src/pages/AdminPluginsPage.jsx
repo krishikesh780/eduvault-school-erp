@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronRight,
   ClipboardList,
+  ExternalLink,
   FlaskConical,
   Loader2,
   MonitorPlay,
@@ -23,6 +24,113 @@ const STAGE_TONE = {
   testing: 'bg-amber-50 text-amber-800 border-amber-200',
   draft: 'bg-slate-100 text-slate-600 border-slate-200',
 };
+
+function previewHref(moduleKey, category) {
+  const base = `/preview/start/${moduleKey}`;
+  return category ? `${base}?category=${encodeURIComponent(category)}` : base;
+}
+
+function PluginSection({ title, hint, items, category }) {
+  return (
+    <div className="space-y-2">
+      <div>
+        <div className="text-[11px] font-bold uppercase tracking-wide text-[#1D2B4F]">{title}</div>
+        <p className="text-[10px] text-gray-400">{hint}</p>
+      </div>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        {items.map((p) => (
+          <PluginCard key={p.module_key} p={p} category={category} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PluginCard({ p, category = '' }) {
+  const Icon = resolveFeatureIcon(p.icon);
+  const health = healthOf(p.last_test);
+  const HealthIcon = health.icon;
+  return (
+    <Link
+      to={`/admin/plugins/${p.module_key}${category ? `?category=${encodeURIComponent(category)}` : ''}`}
+      className="group rounded-2xl border border-orange-100 bg-white p-4 hover:border-[#EE6330] hover:shadow-sm transition"
+    >
+      <div className="flex items-start gap-3">
+        <span className="w-9 h-9 rounded-xl bg-orange-50 text-[#EE6330] flex items-center justify-center shrink-0">
+          <Icon className="w-4 h-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <h3 className="text-sm font-bold text-[#1D2B4F] truncate">{p.label}</h3>
+            <span className="text-[9px] uppercase font-semibold px-1.5 py-0.5 rounded bg-slate-50 text-slate-400">
+              {p.group_label}
+            </span>
+            {!p.is_active ? (
+              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-rose-50 text-rose-600">
+                off
+              </span>
+            ) : null}
+          </div>
+          <p className="text-[11px] text-gray-500 line-clamp-2 mt-0.5">{p.summary}</p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span
+              className={`text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border ${
+                STAGE_TONE[p.stage] || STAGE_TONE.draft
+              }`}
+            >
+              {p.stage}
+            </span>
+            <span className={`inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded ${health.tone}`}>
+              <HealthIcon className="w-3 h-3" /> {health.label}
+            </span>
+            {p.has_form ? (
+              <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                <ClipboardList className="w-3 h-3" /> Form
+              </span>
+            ) : null}
+            <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-50 text-slate-500">
+              <Users className="w-3 h-3" /> {p.clients_enabled} client(s)
+            </span>
+            {!p.has_manifest ? (
+              <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">
+                no contract
+              </span>
+            ) : null}
+            {p.categories.length > 1
+              ? p.categories
+                  .slice(0, 2)
+                  .map((c) => (
+                    <span key={c.key} className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-50 text-slate-500">
+                      {c.emoji ? `${c.emoji} ` : ''}
+                      {c.label}
+                    </span>
+                  ))
+              : null}
+          </div>
+        </div>
+        <div className="flex flex-col items-end gap-1 shrink-0 mt-0.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              window.open(previewHref(p.module_key, category), '_blank', 'noopener');
+            }}
+            title={
+              category
+                ? `Open this module in the ${category} sandbox client app`
+                : 'Open the real client app for this vertical, signed in as its sandbox QA tenant'
+            }
+            className="inline-flex items-center gap-1 rounded-lg border border-[#1D2B4F]/20 bg-[#1D2B4F] px-2 py-1 text-[9px] font-bold text-white hover:bg-[#111C3A]"
+          >
+            <MonitorPlay className="w-3 h-3" /> Run
+          </button>
+          <ChevronRight className="w-4 h-4 text-gray-300 group-hover:text-[#EE6330]" />
+        </div>
+      </div>
+    </Link>
+  );
+}
 
 function healthOf(lastTest) {
   if (!lastTest) return { tone: 'bg-slate-100 text-slate-500', label: 'Not tested', icon: FlaskConical };
@@ -104,6 +212,8 @@ export default function AdminPluginsPage() {
   }, [load]);
 
   const items = data?.items || [];
+  const parentItems = items.filter((p) => p.is_parent);
+  const categoryItems = items.filter((p) => !p.is_parent);
   const categories = data?.categories || [];
   const activeCategory = categories.find((c) => c.key === category);
   const totals = useMemo(() => {
@@ -206,6 +316,46 @@ export default function AdminPluginsPage() {
                 className="w-full rounded-xl border border-gray-200 pl-8 pr-3 py-2 text-xs text-[#1D2B4F] outline-none focus:border-[#EE6330]"
               />
             </div>
+            {activeCategory ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[10px] text-slate-600">
+                    Manual test uses this vertical&apos;s sandbox client app. Real clients stay untouched.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => window.open(`/preview/sandbox/${encodeURIComponent(activeCategory.key)}`, '_blank', 'noopener')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#1D2B4F]/20 bg-[#1D2B4F] px-2.5 py-1 text-[10px] font-bold text-white hover:bg-[#111C3A]"
+                    >
+                      <MonitorPlay className="w-3 h-3" /> Open {activeCategory.label} sandbox
+                    </button>
+                    <a
+                      href={`/school/sandbox-${activeCategory.key}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
+                    >
+                      <ExternalLink className="w-3 h-3" /> View sandbox site
+                    </a>
+                  </div>
+                </div>
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                  {[...parentItems, ...categoryItems].map((p) => (
+                    <li key={p.module_key} className="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-1">
+                      <span className="text-[11px] font-semibold text-[#1D2B4F] truncate">{p.label}</span>
+                      <button
+                        type="button"
+                        onClick={() => window.open(previewHref(p.module_key, activeCategory.key), '_blank', 'noopener')}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#1D2B4F]/20 bg-[#1D2B4F] px-1.5 py-0.5 text-[9px] font-bold text-white"
+                      >
+                        <MonitorPlay className="w-3 h-3" /> Run
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </div>
 
           {loading && !data ? (
@@ -215,90 +365,27 @@ export default function AdminPluginsPage() {
               No plugin matches this filter.
             </div>
           ) : (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-              {items.map((p) => {
-                const Icon = resolveFeatureIcon(p.icon);
-                const health = healthOf(p.last_test);
-                const HealthIcon = health.icon;
-                return (
-                  <Link
-                    key={p.module_key}
-                    to={`/admin/plugins/${p.module_key}`}
-                    className="group rounded-2xl border border-orange-100 bg-white p-4 hover:border-[#EE6330] hover:shadow-sm transition"
-                  >
-                    <div className="flex items-start gap-3">
-                      <span className="w-9 h-9 rounded-xl bg-orange-50 text-[#EE6330] flex items-center justify-center shrink-0">
-                        <Icon className="w-4 h-4" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <h3 className="text-sm font-bold text-[#1D2B4F] truncate">{p.label}</h3>
-                          <span className="text-[9px] uppercase font-semibold px-1.5 py-0.5 rounded bg-slate-50 text-slate-400">
-                            {p.group_label}
-                          </span>
-                          {!p.is_active ? (
-                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-rose-50 text-rose-600">
-                              off
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className="text-[11px] text-gray-500 line-clamp-2 mt-0.5">{p.summary}</p>
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border ${
-                              STAGE_TONE[p.stage] || STAGE_TONE.draft
-                            }`}
-                          >
-                            {p.stage}
-                          </span>
-                          <span className={`inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded ${health.tone}`}>
-                            <HealthIcon className="w-3 h-3" /> {health.label}
-                          </span>
-                          {p.has_form ? (
-                            <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700">
-                              <ClipboardList className="w-3 h-3" /> Form
-                            </span>
-                          ) : null}
-                          <span className="inline-flex items-center gap-1 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-50 text-slate-500">
-                            <Users className="w-3 h-3" /> {p.clients_enabled} client(s)
-                          </span>
-                          {!p.has_manifest ? (
-                            <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">
-                              no contract
-                            </span>
-                          ) : null}
-                          {p.categories.length > 1
-                            ? p.categories
-                                .slice(0, 2)
-                                .map((c) => (
-                                  <span key={c.key} className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-50 text-slate-500">
-                                    {c.emoji ? `${c.emoji} ` : ''}
-                                    {c.label}
-                                  </span>
-                                ))
-                            : null}
-                        </div>
-                      </div>
-                      <div className="flex flex-col items-end gap-1 shrink-0 mt-0.5">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            // The card itself is a Link: never navigate the hub away.
-                            e.preventDefault();
-                            e.stopPropagation();
-                            window.open(`/preview/start/${p.module_key}`, '_blank', 'noopener');
-                          }}
-                          title="Open the real client app for this vertical, signed in as its sandbox QA tenant"
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#1D2B4F]/20 bg-[#1D2B4F] px-2 py-1 text-[9px] font-bold text-white hover:bg-[#111C3A]"
-                        >
-                          <MonitorPlay className="w-3 h-3" /> Run
-                        </button>
-                        <ChevronRight className="w-4 h-4 text-gray-300 group-hover:text-[#EE6330]" />
-                      </div>
-                    </div>
-                  </Link>
-                );
-              })}
+            <div className="space-y-4">
+              {parentItems.length > 0 ? (
+                <PluginSection
+                  title="Parent modules"
+                  hint="Every business category — Overview, My Website, Announcements, Lead / Enquiry, Staff & Roles."
+                  items={parentItems}
+                  category={category}
+                />
+              ) : null}
+              {categoryItems.length > 0 ? (
+                <PluginSection
+                  title={activeCategory ? `${activeCategory.label} modules` : 'Category modules'}
+                  hint="Vertical ERP modules that ship only for the matching business category."
+                  items={categoryItems}
+                  category={category}
+                />
+              ) : activeCategory ? (
+                <p className="rounded-2xl border border-dashed border-orange-200 bg-white px-4 py-3 text-xs text-gray-500">
+                  {activeCategory.label} uses the parent modules only. No extra vertical modules ship for this category.
+                </p>
+              ) : null}
             </div>
           )}
         </section>

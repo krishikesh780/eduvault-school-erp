@@ -23,7 +23,7 @@ from app.core.auth import (
     require_admin_perm,
     require_school_codes_school,
 )
-from app.core.catalog import catalog_rows
+from app.core.catalog import catalog_rows, sanitize_plan_modules
 from app.core.mailer import is_configured as mailer_configured
 from app.core.mailer import send_email
 from app.db.database import get_db
@@ -1020,7 +1020,12 @@ def plan_catalog(
     data = P.catalog_out()
     categories = catalog_rows(db)
     data["categories"] = [
-        {"key": row["key"], "label": row["label"], "modules": list(row.get("modules") or [])}
+        {
+            "key": row["key"],
+            "label": row["label"],
+            "modules": list(row.get("modules") or []),
+            "module_labels": dict(row.get("module_labels") or {}),
+        }
         for row in categories
     ]
     module_rows = db.query(FeatureModule).order_by(FeatureModule.sort_order, FeatureModule.id).all()
@@ -1042,18 +1047,57 @@ def plan_catalog(
 @router.post("/admin/billing/plans/preview")
 def preview_plan(
     body: PlanIn,
+    db: Session = Depends(get_db),
     actor: dict = Depends(require_admin_perm("manage_billing")),
 ):
-    """Card lines for an unsaved draft — the same function `plan_out` uses.
+    """Card lines + live entitlement resolution for an unsaved draft.
 
     Read-only: no row, no audit. The editor calls this while typing so its
     preview cannot drift from what `GET /public/plans` will publish.
     """
     code = (body.code or body.name or "").strip().lower().replace(" ", "-")[:40]
-    limits = P.normalize_limits(
+    limits, modules_doc = P.sync_plan_entitlements(
         body.limits,
+        {"all": body.modules or [], "by_category": body.modules_by_category or {}},
         P.default_limits_for_code(code) if body.limits is None else P.SAFE_DEFAULTS,
     )
+    modules_doc = sanitize_plan_modules(db, modules_doc)
+    uses_defaults = not modules_doc["all"] and not modules_doc["by_category"]
+    resolved_main = (
+        P.resolve_plan_module_keys(modules_doc["all"], limits)
+        if modules_doc["all"]
+        else (
+            P.resolve_plan_module_keys([], limits, list(P.BASE_PLAN_MODULES))
+            if uses_defaults
+            else []
+        )
+    )
+    resolved_by_category: Dict[str, list] = {}
+    if not uses_defaults:
+        for row in catalog_rows(db):
+            cat_key = row["key"]
+            cat_keys = (
+                modules_doc["by_category"][cat_key]
+                if cat_key in modules_doc["by_category"]
+                else (modules_doc["all"] or row.get("modules") or [])
+            )
+            allowed = set(row.get("modules") or [])
+            resolved_by_category[cat_key] = [
+                key for key in P.resolve_plan_module_keys(cat_keys, limits) if key in allowed
+            ]
+    resolved_union = list(resolved_main)
+    for keys in resolved_by_category.values():
+        for module_key in keys:
+            if module_key not in resolved_union:
+                resolved_union.append(module_key)
+    module_labels: Dict[str, str] = {}
+    if resolved_union:
+        label_rows = (
+            db.query(FeatureModule)
+            .filter(FeatureModule.module_key.in_(resolved_union))
+            .all()
+        )
+        module_labels = {r.module_key: (r.label or r.module_key) for r in label_rows}
     features = [str(f).strip() for f in (body.features or []) if str(f).strip()]
     not_included = [str(f).strip() for f in (body.not_included or []) if str(f).strip()]
     return {
@@ -1063,6 +1107,12 @@ def preview_plan(
         "limits": limits,
         "features": features,
         "not_included": not_included,
+        "modules": modules_doc["all"],
+        "modules_by_category": modules_doc["by_category"],
+        "resolved_modules": resolved_union,
+        "resolved_modules_by_category": resolved_by_category,
+        "module_labels": module_labels,
+        "uses_category_defaults": uses_defaults,
         **B.plan_card_out(limits, features, not_included),
     }
 
@@ -1080,6 +1130,13 @@ def create_plan(
     code = (body.code or name).strip().lower().replace(" ", "-")[:40] or f"plan-{int(datetime.now().timestamp())}"
     if db.query(BillingPlan).filter(BillingPlan.code == code).first():
         raise HTTPException(status_code=409, detail="A plan with this code already exists.")
+    limits, modules_doc = P.sync_plan_entitlements(
+        body.limits,
+        {"all": body.modules or [], "by_category": body.modules_by_category or {}},
+        P.default_limits_for_code(code) if body.limits is None else P.SAFE_DEFAULTS,
+    )
+    modules_doc = sanitize_plan_modules(db, modules_doc)
+    features = P.sync_ai_quota_bullet(body.features, limits.get("ai_generations_per_month"))
     plan = BillingPlan(
         code=code,
         name=name[:120],
@@ -1087,19 +1144,12 @@ def create_plan(
         price_minor=B.resolve_money(body.price, body.price_minor),
         currency="INR",
         billing_cycle=B.normalize_cycle(body.billing_cycle),
-        features_json=json.dumps([str(f).strip() for f in (body.features or []) if str(f).strip()]),
+        features_json=json.dumps(features),
         not_included_json=json.dumps(
             [str(f).strip() for f in (body.not_included or []) if str(f).strip()]
         ),
-        limits_json=P.dump_limits(
-            P.normalize_limits(
-                body.limits,
-                P.default_limits_for_code(code) if body.limits is None else P.SAFE_DEFAULTS,
-            )
-        ),
-        modules_json=P.dump_modules(
-            {"all": body.modules or [], "by_category": body.modules_by_category or {}}
-        ),
+        limits_json=P.dump_limits(limits),
+        modules_json=P.dump_modules(modules_doc),
         custom_price=bool(body.custom_price),
         is_active=bool(body.is_active),
         is_public=bool(body.is_public),
@@ -1157,22 +1207,29 @@ def update_plan(
         plan.not_included_json = json.dumps(
             [str(f).strip() for f in body.not_included if str(f).strip()]
         )
-    if body.limits is not None:
-        plan.limits_json = P.dump_limits(
-            P.normalize_limits(body.limits, P.parse_limits(plan.limits_json, P.default_limits_for_code(plan.code)))
-        )
-    if body.modules is not None or body.modules_by_category is not None:
-        current = P.normalize_modules(getattr(plan, "modules_json", None))
-        plan.modules_json = P.dump_modules(
-            {
-                "all": body.modules if body.modules is not None else current["all"],
-                "by_category": (
-                    body.modules_by_category
-                    if body.modules_by_category is not None
-                    else current["by_category"]
-                ),
-            }
-        )
+    old_limits = P.parse_limits(plan.limits_json, P.default_limits_for_code(plan.code))
+    current_modules = P.normalize_modules(getattr(plan, "modules_json", None))
+    raw_limits = body.limits if body.limits is not None else old_limits
+    raw_modules = {
+        "all": body.modules if body.modules is not None else current_modules["all"],
+        "by_category": (
+            body.modules_by_category
+            if body.modules_by_category is not None
+            else current_modules["by_category"]
+        ),
+    }
+    plan_limits, modules_doc = P.sync_plan_entitlements(raw_limits, raw_modules, old_limits)
+    modules_doc = sanitize_plan_modules(db, modules_doc)
+    entitlements_changed = old_limits != plan_limits or current_modules != modules_doc
+    plan.limits_json = P.dump_limits(plan_limits)
+    plan.modules_json = P.dump_modules(modules_doc)
+    try:
+        plan_features = [str(f).strip() for f in json.loads(plan.features_json or "[]") if str(f).strip()]
+        synced = P.sync_ai_quota_bullet(plan_features, plan_limits.get("ai_generations_per_month"))
+        if synced != plan_features:
+            plan.features_json = json.dumps(synced, ensure_ascii=False)
+    except Exception:
+        pass
     if body.custom_price is not None:
         plan.custom_price = bool(body.custom_price)
     if body.is_featured is not None:
@@ -1186,6 +1243,18 @@ def update_plan(
     db.commit()
     db.refresh(plan)
     _audit(db, "billing.plan.updated", actor, target=plan.code, request=request, meta={"plan": plan.name})
+    if entitlements_changed:
+        subscriber_ids = [
+            row[0]
+            for row in db.query(ClientSubscription.school_id)
+            .filter(ClientSubscription.plan_id == plan.id)
+            .all()
+        ]
+        for school_id in subscriber_ids:
+            try:
+                P.apply_plan_entitlements(db, int(school_id), revoke=True)
+            except Exception:  # noqa: BLE001 - plan save must not fail on one tenant
+                log.warning("plan entitlement reapply failed for school %s", school_id, exc_info=True)
     return B.plan_out(plan)
 
 

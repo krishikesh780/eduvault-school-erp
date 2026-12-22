@@ -49,6 +49,7 @@ class MailMessage:
     html: str = ""
     from_name: str = ""
     reply_to: str = ""
+    cc: str = ""
     headers: Dict[str, str] = field(default_factory=dict)
 
 
@@ -145,6 +146,45 @@ def reset_settings_cache() -> None:
     _CACHE["value"] = None
 
 
+def settings_for_school(db, school_id) -> tuple[SmtpSettings, str]:
+    """SMTP for one tenant: own mailbox when complete, else platform Brevo.
+
+    Returns `(settings, transport)` where transport is `tenant_smtp` or `platform`.
+    """
+    platform = settings_from_db(db) if db is not None else current_settings()
+    if not school_id:
+        return platform, "platform"
+    try:
+        from app.core.secrets_store import decrypt_secret
+        from app.models.models import TenantSmtpConfig
+
+        row = db.query(TenantSmtpConfig).filter(TenantSmtpConfig.school_id == int(school_id)).first()
+    except Exception:  # noqa: BLE001 - missing table must not break sending
+        return platform, "platform"
+    if row is None or not row.is_enabled:
+        return platform, "platform"
+    password = ""
+    if (row.password_enc or "").strip():
+        try:
+            password = decrypt_secret(row.password_enc)
+        except Exception:  # noqa: BLE001 - unreadable secret falls back to platform
+            password = ""
+    host = (row.host or "").strip()
+    user = (row.smtp_user or "").strip()
+    from_email = (row.from_email or "").strip()
+    if not (host and user and password and from_email):
+        return platform, "platform"
+    env = _as_settings(get_settings())
+    return SmtpSettings(
+        SMTP_HOST=host,
+        SMTP_PORT=int(row.port or 587),
+        SMTP_USER=user,
+        SMTP_PASS=password,
+        SMTP_FROM=from_email,
+        SECRET_KEY=env.SECRET_KEY,
+    ), "tenant_smtp"
+
+
 def current_settings() -> SmtpSettings:
     """Credentials actually in force right now.
 
@@ -191,6 +231,11 @@ def _sender(cfg) -> str:
     return cfg.SMTP_FROM or cfg.SMTP_USER
 
 
+def sender_address(cfg=None) -> str:
+    """From address that will appear on mail sent with this SMTP config."""
+    return (_sender(cfg or current_settings()) or "").strip()
+
+
 def _short(exc: Exception, limit: int = 180) -> str:
     text = f"{type(exc).__name__}: {exc}".replace("\n", " ")
     return text[:limit]
@@ -201,6 +246,8 @@ def _build_message(msg: MailMessage, cfg) -> EmailMessage:
     em["From"] = formataddr((msg.from_name or "EduVault", _sender(cfg)))
     em["To"] = msg.to
     em["Subject"] = msg.subject
+    if msg.cc:
+        em["Cc"] = msg.cc
     if msg.reply_to:
         em["Reply-To"] = msg.reply_to
     for key, value in (msg.headers or {}).items():
@@ -306,6 +353,7 @@ def send_email(
     html: str = "",
     from_name: str = "",
     reply_to: str = "",
+    cc: str = "",
     headers: Optional[Dict[str, str]] = None,
     cfg=None,
 ) -> tuple[bool, str]:
@@ -316,6 +364,9 @@ def send_email(
     keep their existing "queued / open mail client" fallbacks instead of
     claiming a delivery that never happened.
     """
+    cc_addr = (cc or "").strip()
+    if cc_addr and (not is_valid_email(cc_addr) or normalize_email(cc_addr) == normalize_email(to)):
+        cc_addr = ""
     msg = MailMessage(
         to=to,
         subject=subject,
@@ -323,6 +374,7 @@ def send_email(
         html=html,
         from_name=from_name,
         reply_to=reply_to,
+        cc=cc_addr,
         headers=headers or {},
     )
     with Mailer(cfg=cfg) as mailer:
@@ -343,6 +395,22 @@ def _escape(value: str) -> str:
     )
 
 
+def letter_html(paragraphs: List[str]) -> str:
+    """Plain professional letter. No card, heading, button or footer box."""
+    body = "".join(
+        '<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#222222;">'
+        f'{_escape(p).replace(chr(10), "<br>")}</p>'
+        for p in paragraphs
+        if (p or "").strip()
+    )
+    return (
+        "<!DOCTYPE html><html><body style=\"margin:0;padding:0;background:#ffffff;\">"
+        "<div style=\"max-width:560px;padding:4px 2px;"
+        "font-family:Georgia,'Times New Roman',Times,serif;color:#222222;\">"
+        f"{body}</div></body></html>"
+    )
+
+
 def wrap_html(
     *,
     title: str,
@@ -357,7 +425,7 @@ def wrap_html(
     """Small responsive email shell. Paragraphs already contain plain text."""
     colour = brand_color if re.match(r"^#[0-9a-fA-F]{6}$", brand_color or "") else DEFAULT_BRAND_COLOR
     body = "".join(
-        f'<p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:#334155;">{_escape(p)}</p>'
+        f'<p style="margin:0 0 14px;font-size:15px;line-height:1.65;color:#334155;">{_escape(p).replace(chr(10), "<br/>")}</p>'
         for p in paragraphs
         if (p or "").strip()
     )

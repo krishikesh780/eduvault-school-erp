@@ -7,7 +7,7 @@ import { siteCopy } from './siteCategoryCopy';
 import { byKey, catalogSnapshot, groupsFor, moduleKeysFor } from './catalog';
 
 // Keys that every category can use.
-const BASE = ['overview', 'website', 'notices', 'inquiries'];
+const BASE = ['overview', 'website', 'notices', 'inquiries', 'staff'];
 
 const MATRIX = {
   school: ['admissions', 'students', 'attendance', 'fees', 'automation', ...BASE],
@@ -15,12 +15,12 @@ const MATRIX = {
   university: ['admissions', 'students', 'fees', ...BASE],
   gym: ['students', 'attendance', 'fees', ...BASE],
   hospital: ['admissions', 'fees', ...BASE],
-  tax: ['fees', ...BASE],
+  tax: [...BASE],
   digital_marketing: [...BASE],
   real_estate: [...BASE],
   it_consultancy: [...BASE],
   local: [...BASE],
-  pharmacy: ['inventory', 'purchases', 'sales', 'catalog', ...BASE],
+  pharmacy: ['inventory', 'purchases', 'sales', 'catalog', 'compliance', ...BASE],
   pathology: [...BASE],
 };
 
@@ -48,7 +48,7 @@ export function categoryModules(category, modules = []) {
   const description = {
     overview: `Live ${entity} overview — ${copy.admissions.toLowerCase()} enquiries, billing and website activity.`,
     admissions: `${copy.admissions} pipeline — walk-ins, follow-ups and 1-click conversion.`,
-    students: `${copy.audience} directory with profiles, CSV export and live notices.`,
+    students: `${copy.audience} directory with profiles and CSV export.`,
     attendance: id === 'gym' ? 'Class-wise attendance register with bulk marking.' : 'Class-wise daily attendance register with bulk marking.',
     fees: id === 'gym' ? 'Membership billing, receipts and installment collection.' : 'Fee register, receipts and installment collection.',
     automation: 'Automated payment reminders over email and WhatsApp.',
@@ -60,11 +60,7 @@ export function categoryModules(category, modules = []) {
     notices: `Publish updates, offers & announcements to the ${entity} website.`,
     inquiries: `${copy.admissions} inbox — every lead from the public website, with 1-click convert.`,
   };
-  const ordered = [
-    ...keys.map((k) => modules.find((m) => m.module_key === k)).filter(Boolean),
-    // Any extra DB module the platform adds later still shows for unknown categories.
-    ...modules.filter((m) => !keys.includes(m.module_key) && !MATRIX.school.includes(m.module_key)),
-  ];
+  const ordered = keys.map((k) => modules.find((m) => m.module_key === k)).filter(Boolean);
   return ordered.map((m) => ({
     ...m,
     label: labels[m.module_key] || m.label,

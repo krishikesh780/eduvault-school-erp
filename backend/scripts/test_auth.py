@@ -20,7 +20,14 @@ import httpx
 
 BASE = (os.environ.get("SMOKE_BASE") or "http://127.0.0.1:8021").rstrip("/")
 API = f"{BASE}/api/v1"
-PASS_WORD = "demo123"
+SCHOOL_EMAIL = os.environ.get("SMOKE_SCHOOL_EMAIL") or "dpia@eduvault.in"
+SCHOOL_B_EMAIL = os.environ.get("SMOKE_SCHOOL_B_EMAIL") or "xaviers@eduvault.in"
+ADMIN_EMAIL = os.environ.get("SMOKE_ADMIN_EMAIL") or "admin@eduvault.in"
+PASS_WORD = os.environ.get("SMOKE_SCHOOL_PASSWORD") or ""
+ADMIN_PASSWORD = os.environ.get("SMOKE_ADMIN_PASSWORD") or ""
+TENANT_PASSWORD = os.environ.get("SMOKE_TENANT_PASSWORD") or uuid.uuid4().hex
+if not (PASS_WORD and ADMIN_PASSWORD):
+    raise SystemExit("SMOKE_SCHOOL_PASSWORD and SMOKE_ADMIN_PASSWORD must be set in the environment.")
 
 results: list[tuple[str, bool, str]] = []
 
@@ -52,7 +59,7 @@ def main() -> int:
     print(f"Base: {BASE}\n")
 
     # 1. Legacy login (school owner)
-    r = login("dpia@eduvault.in", PASS_WORD, c)
+    r = login(SCHOOL_EMAIL, PASS_WORD, c)
     check("1. legacy login (dpia@eduvault.in)", r.get("status") == 200 and bool(r.get("access_token")),
           f"status={r.get('status')}")
     token_a = r.get("access_token", "")
@@ -66,13 +73,13 @@ def main() -> int:
           f"status={me.status_code} codes={body.get('permission_codes')}")
 
     # 3. Second login for the same account (Firebase path when configured)
-    r2 = login("dpia@eduvault.in", PASS_WORD, c)
+    r2 = login(SCHOOL_EMAIL, PASS_WORD, c)
     check("3. repeat login (dual-mode path) succeeds",
           r2.get("status") == 200 and bool(r2.get("access_token")),
           f"status={r2.get('status')}")
 
     # 4. Super admin -> platform permissions
-    sa = login("admin@eduvault.in", "admin123", c)
+    sa = login(ADMIN_EMAIL, ADMIN_PASSWORD, c)
     sa_codes = (sa.get("school") or {}).get("permission_codes") or []
     check("4. super admin login + platform permissions",
           sa.get("status") == 200 and any(code.startswith("platform.") for code in sa_codes),
@@ -85,7 +92,7 @@ def main() -> int:
           f"status={getattr(adm, 'status_code', None)}")
 
     # 5. Wrong password -> 401
-    bad = login("dpia@eduvault.in", "definitely-wrong", c)
+    bad = login(SCHOOL_EMAIL, "definitely-wrong", c)
     check("5. wrong password rejected (401)", bad.get("status") == 401, f"status={bad.get('status')}")
 
     # 6. Unknown email -> 401 (no user enumeration)
@@ -101,7 +108,7 @@ def main() -> int:
     check("7b. revoked refresh token rejected", reuse.status_code == 401, f"status={reuse.status_code}")
 
     # 8. Tenant isolation: School B token vs School A fee record
-    b_login = login("xaviers@eduvault.in", PASS_WORD, c)
+    b_login = login(SCHOOL_B_EMAIL, PASS_WORD, c)
     token_b = b_login.get("access_token", "")
     fees_a = c.get(f"{API}/fees", headers=auth(token_a))
     items_a = (fees_a.json() if fees_a.content else {}).get("items") or []
@@ -128,7 +135,7 @@ def main() -> int:
             json={
                 "name": "QA Teacher",
                 "email": f"qa.teacher.{suffix}@eduvault.in",
-                "password": "teacher123",
+                "password": TENANT_PASSWORD,
                 "role_label": "teacher",
                 "subject": "Mathematics",
             },
@@ -136,7 +143,7 @@ def main() -> int:
         if created.status_code in (200, 201):
             created_staff_email = f"qa.teacher.{suffix}@eduvault.in"
             staff_id = (created.json() or {}).get("id")
-            t_login = login(created_staff_email, "teacher123", c)
+            t_login = login(created_staff_email, TENANT_PASSWORD, c)
             t_token = t_login.get("access_token", "")
             t_codes = ((t_login.get("school") or {}).get("permission_codes") or [])
             denied = c.post(
@@ -155,7 +162,7 @@ def main() -> int:
             # 9c. Disabled account -> 403
             if staff_id:
                 c.put(f"{API}/staff/{staff_id}", headers=auth(token_a), json={"is_active": False})
-            dis = login(created_staff_email, "teacher123", c)
+            dis = login(created_staff_email, TENANT_PASSWORD, c)
             check("9c. disabled account rejected (403)", dis.get("status") == 403, f"status={dis.get('status')}")
         else:
             check("9a. permission denial (staff create failed)", False, f"status={created.status_code}")
@@ -168,7 +175,7 @@ def main() -> int:
                 "school_name": f"QA Public School {suffix}",
                 "principal_name": "QA Principal",
                 "email": reg_email,
-                "password": "newschool123",
+                "password": TENANT_PASSWORD,
                 "city": "Pune",
                 "board": "CBSE",
             },

@@ -10,20 +10,17 @@
       "is_featured": false,
       "is_public": true,
       "modules": {
-        "all": ["overview", "website", "notices"],
+        "all": ["overview", "website", "notices", "staff"],
         "by_category": {}
       },
       "features": [
-        "1 theme from your industry",
-        "Design editor with unlimited edits",
-        "1 AI page build a month",
-        "1 team seat",
-        "Website, dashboard and public notices"
+        "1 industry theme with design editor — unlimited edits on that theme",
+        "Website, dashboard & public notices",
+        "AI writes content on all pages — 1 full-site write / month",
+        "1 team login"
       ],
       "not_included": [
-        "No online enquiry form",
-        "No custom domain",
-        "No advanced site editor"
+        "Online enquiry form & custom domain"
       ],
       "limits": {
         "theme_edits_per_month": 0,
@@ -59,20 +56,14 @@
       "is_public": true,
       "modules": {},
       "features": [
-        "Everything in Free Trial",
-        "1 custom domain with SSL",
-        "5 industry themes, 5 design edits a month",
-        "Online enquiry form with instant email alerts",
-        "Advanced site editor for every page",
-        "3 AI page builds a month",
-        "3 team seats",
-        "Setup support from our team"
+        "Everything in Free Trial + 1 custom domain with SSL",
+        "5 industry themes with design editor — 5 design edits a month",
+        "Online enquiry form, email alerts & advanced site editor",
+        "AI writes content on all pages — 3 full-site writes / month + 3 seats",
+        "Setup support included"
       ],
       "not_included": [
-        "No email marketing / automation",
-        "No appointment booking",
-        "No team roles",
-        "No AI studio"
+        "Email marketing, appointment booking & AI studio"
       ],
       "limits": {
         "theme_edits_per_month": 5,
@@ -108,19 +99,13 @@
       "is_public": true,
       "modules": {},
       "features": [
-        "Everything in Starter",
-        "All themes, unlimited design edits",
-        "AI studio + 25 AI page builds a month",
-        "Email marketing, automation and scheduler",
-        "Appointment booking calendar",
-        "Team roles with 10 seats",
-        "2 custom domains",
-        "Theme performance reports + priority support"
+        "Everything in Starter + 2 custom domains",
+        "All themes, unlimited design edits & AI studio",
+        "AI writes content on all pages — 25 full-site writes / month",
+        "Email marketing, automation, booking, team roles (10 seats), reports & priority support"
       ],
       "not_included": [
-        "No backend plugins",
-        "No API access",
-        "No white label"
+        "Backend plugins, API access & white label"
       ],
       "limits": {
         "theme_edits_per_month": 0,
@@ -157,14 +142,10 @@
       "is_public": true,
       "modules": {},
       "features": [
-        "Everything in Growth",
-        "Custom modules built for your workflow",
-        "Unlimited AI page builds",
-        "Backend plugins and API access",
-        "White label: your brand, our engine",
-        "Unlimited team seats",
-        "Unlimited custom domains",
-        "Dedicated onboarding and named support"
+        "Everything in Growth + AI writes content on all pages — unlimited writes / month",
+        "Custom modules, API access & backend plugins",
+        "Unlimited team seats & white label",
+        "Unlimited custom domains + dedicated onboarding"
       ],
       "not_included": [],
       "limits": {

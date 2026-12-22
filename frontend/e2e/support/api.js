@@ -5,14 +5,20 @@ export const API = process.env.E2E_API_URL || 'http://127.0.0.1:8020/api/v1';
 
 export const ADMIN = {
   email: process.env.E2E_ADMIN_EMAIL || 'admin@eduvault.in',
-  password: process.env.E2E_ADMIN_PASSWORD || 'admin123',
+  password: process.env.E2E_ADMIN_PASSWORD || '',
 };
 
 export const TENANTS = {
   // School A (CBSE) — 9 published sites exist; dpia owns slug delhi-public-international-academy
-  a: { email: 'dpia@eduvault.in', password: 'demo123' },
+  a: {
+    email: process.env.E2E_TENANT_A_EMAIL || 'dpia@eduvault.in',
+    password: process.env.E2E_TENANT_A_PASSWORD || '',
+  },
   // School B — used for cross-tenant isolation checks
-  b: { email: 'xaviers@eduvault.in', password: 'demo123' },
+  b: {
+    email: process.env.E2E_TENANT_B_EMAIL || 'xaviers@eduvault.in',
+    password: process.env.E2E_TENANT_B_PASSWORD || '',
+  },
 };
 
 /** Raw request that never throws on non-2xx — callers assert the status. */

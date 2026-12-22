@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../api/client';
 import { SITE_CATEGORIES } from './siteCategories';
 
-const BASE_MODULES = ['overview', 'website', 'notices', 'inquiries'];
+const BASE_MODULES = ['overview', 'website', 'notices', 'inquiries', 'staff'];
 
 const FALLBACK = SITE_CATEGORIES.map((c, i) => ({
   key: c.id,
@@ -22,7 +22,7 @@ const FALLBACK = SITE_CATEGORIES.map((c, i) => ({
   module_keys: [],
   module_labels: {},
   module_groups: {},
-  modules: ['overview', 'website', 'notices', 'inquiries'],
+  modules: ['overview', 'website', 'notices', 'inquiries', 'staff'],
 }));
 
 let cache = null;
@@ -105,7 +105,7 @@ export function byKey(items, key) {
 /** Module keys this vertical gets (its own list + the shared base). */
 export function moduleKeysFor(items, key) {
   const row = byKey(items, key);
-  if (!row) return ['overview', 'website', 'notices', 'inquiries'];
+  if (!row) return ['overview', 'website', 'notices', 'inquiries', 'staff'];
   const keys = [...(row.module_keys || []), ...BASE_MODULES];
   return [...new Set(keys)];
 }

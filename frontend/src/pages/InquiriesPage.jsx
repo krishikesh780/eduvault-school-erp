@@ -1,5 +1,6 @@
 import React from 'react';
 import { Inbox } from 'lucide-react';
+import EnquiryEmailDelivery from '../components/EnquiryEmailDelivery';
 import WebsiteInquiriesPanel from '../components/WebsiteInquiriesPanel';
 
 /** Communication → Inquiries: every admission enquiry from the public website. */
@@ -16,6 +17,7 @@ export default function InquiriesPage() {
           admission application.
         </p>
       </div>
+      <EnquiryEmailDelivery />
       <WebsiteInquiriesPanel />
     </div>
   );

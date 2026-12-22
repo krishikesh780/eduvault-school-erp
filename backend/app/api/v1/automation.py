@@ -645,7 +645,7 @@ def create_schedule(
     return {"ok": True, "id": s.id}
 
 
-@router.put("/automation/schedules/{schedule_id}", dependencies=[Depends(_P.require_entitlement("email_automation"))])
+@router.put("/automation/schedules/{schedule_id}", dependencies=[Depends(_P.require_entitlement("email_automation")), Depends(_P.require_entitlement("email_scheduler"))])
 def update_schedule(
     schedule_id: int,
     payload: ScheduleIn,
@@ -691,7 +691,7 @@ def delete_schedule(
     return {"deleted": True}
 
 
-@router.post("/automation/schedules/{schedule_id}/run", dependencies=[Depends(_P.require_entitlement("email_automation"))])
+@router.post("/automation/schedules/{schedule_id}/run", dependencies=[Depends(_P.require_entitlement("email_automation")), Depends(_P.require_entitlement("email_scheduler"))])
 def run_schedule_now(
     schedule_id: int,
     school: School = Depends(require_school_perm_school("manage_fees")),

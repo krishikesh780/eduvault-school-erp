@@ -36,6 +36,11 @@ Set in **GitHub → Settings → Secrets and variables → Actions**.
 | Variable | `PROD_URL` | `https://smartweb.selectionaim.com` |
 | Variable | `GCS_BUCKET` | `eduvault-uploads` |
 | Variable | `GCS_PUBLIC_BASE` | `https://storage.googleapis.com/eduvault-uploads` (optional; set a CDN host to move image bytes off Cloud Run) |
+| Secret | `SMOKE_SCHOOL_EMAIL` | Tenant account email used by post-deploy smoke tests |
+| Secret | `SMOKE_SCHOOL_PASSWORD` | Tenant account password used by post-deploy smoke tests |
+| Secret | `SMOKE_ADMIN_EMAIL` | Super Admin email used by post-deploy smoke tests |
+| Secret | `SMOKE_ADMIN_PASSWORD` | Super Admin password used by post-deploy smoke tests |
+| Secret | `SMOKE_TENANT_PASSWORD` | Throwaway tenant password used by the design-request smoke test (optional) |
 
 Generate the OIDC provider + service account (idempotent, no JSON keys):
 
