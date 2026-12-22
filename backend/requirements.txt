@@ -12,7 +12,7 @@ firebase-admin>=6.5.0
 argon2-cffi>=23.1.0
 cryptography>=50.0.0
 # Pharmacy module: supplier bill PDFs + QR images
-pypdf>=6.21.4
+pypdf>=7.2.0
 pdfplumber>=0.11
 pymupdf>=1.26
 qrcode>=7.4
