@@ -32,6 +32,7 @@ from app.models.models import (  # noqa: E402
     PharmacyCatalogPublication,
     PharmacySyncKey,
     PharmacySyncSetting,
+    BillingPlan,
     School,
     SchoolFeature,
     SchoolWebsite,
@@ -62,9 +63,16 @@ def _make_school(db, email: str, slug: str, category: str = "pharmacy") -> Schoo
         db.flush()
     if not db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first():
         db.add(SchoolWebsite(school_id=school.id, slug=slug, brand_name=slug))
-    # No plan constraint: this is a fixture tenant, and a plan is what startup
-    # backfill attaches to a school that already existed before the app started.
-    db.query(ClientSubscription).filter(ClientSubscription.school_id == school.id).delete()
+    # Growth keeps the pharmacy modules. A missing plan now resolves to Free.
+    growth = db.query(BillingPlan).filter(BillingPlan.code == "growth").first()
+    sub = db.query(ClientSubscription).filter(ClientSubscription.school_id == school.id).first()
+    if growth is not None:
+        if sub is None:
+            sub = ClientSubscription(school_id=school.id)
+            db.add(sub)
+        sub.plan_id = growth.id
+        sub.plan_name = growth.name
+        sub.status = "active"
     for key in ("inventory", "purchases", "sales", "catalog", "compliance"):
         row = (
             db.query(SchoolFeature)

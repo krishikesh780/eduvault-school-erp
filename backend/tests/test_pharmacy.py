@@ -31,7 +31,7 @@ from app.core.auth import get_current_actor, get_school_actor  # noqa: E402
 from app.db.auth_seed import PERMISSION_CATALOG  # noqa: E402
 from app.db.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models.models import Base, School, SchoolFeature, SchoolWebsite  # noqa: E402
+from app.models.models import Base, BillingPlan, ClientSubscription, School, SchoolFeature, SchoolWebsite  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -67,6 +67,17 @@ def client():
                 row.is_enabled = True
             else:
                 db.add(SchoolFeature(school_id=school.id, module_key=key, is_enabled=True))
+        # Category modules are sold by the plan. A planless tenant now sits on
+        # the Free floor, so this fixture uses Growth, which keeps the pharmacy set.
+        growth = db.query(BillingPlan).filter(BillingPlan.code == "growth").first()
+        if growth is not None:
+            sub = db.query(ClientSubscription).filter(ClientSubscription.school_id == school.id).first()
+            if sub is None:
+                sub = ClientSubscription(school_id=school.id)
+                db.add(sub)
+            sub.plan_id = growth.id
+            sub.plan_name = growth.name
+            sub.status = "active"
         db.commit()
         db.refresh(school)
         codes = {code for code, _module, _label in PERMISSION_CATALOG}
