@@ -104,7 +104,7 @@ export default function SiteFooter({
     ? [...raw].sort((a, b) => FOOTER_ORDER.indexOf(a.id) - FOOTER_ORDER.indexOf(b.id))
     : [...raw];
   const session = admissionSession(w);
-  const siteCat = String(w.theme_category || w.category || 'school').toLowerCase();
+  const siteCat = String(w.category || w.business_category || w.theme_category || 'school').toLowerCase();
   const isEduSite = ['school', 'coaching', 'university'].includes(siteCat);
   const ink = variant === 'light' ? '#1c7c54' : (pal.s600 || '#ffffff');
 

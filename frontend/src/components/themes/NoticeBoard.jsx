@@ -51,7 +51,7 @@ export default function NoticeBoard({
   const [openBody, setOpenBody] = useState({});
 
   const category = String(
-    noticeCategory || site?.theme_category || site?.category || site?.business_category || 'school',
+    noticeCategory || site?.category || site?.business_category || site?.theme_category || 'school',
   ).toLowerCase();
   const words = useMemo(
     () => ({ ...noticeCopy(category), ...(copy || {}) }),

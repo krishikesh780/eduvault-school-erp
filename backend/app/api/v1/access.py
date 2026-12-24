@@ -151,13 +151,16 @@ def _resolved_access(db: Session, school: School) -> Dict[str, Any]:
     cat_groups = dict((category_row or {}).get("module_groups") or {})
     allowed_keys = set(allowed_modules_for_category(db, category_key))
     builtin_keys = set((category_row or {}).get("modules") or []) & allowed_keys
-    # No subscription means no entitlements (see plans.resolve_limits) — a planless
-    # client must not look as if every default module were already paid for.
-    plan_on = bool(plan_meta.get("assigned", True))
     # Plan → module entitlement for this vertical. A plan may include the
     # category's built-in set (default) or a custom module bundle.
+    # An unassigned tenant is held to the Free floor, the same set the sidebar
+    # and API enforce, so the matrix cannot disagree with what the client sees.
     plan_modules, module_meta = resolve_plan_modules(db, school.id, category_key)
-    plan_module_set = set(plan_modules)
+    from app.api.v1.features import plan_module_keys
+
+    gated = plan_module_keys(db, school)
+    plan_module_set = set(plan_modules) if gated is None else set(gated)
+    plan_on = True
     module_caps = module_limits_map(limits)
 
     module_rows = []
@@ -167,7 +170,7 @@ def _resolved_access(db: Session, school: School) -> Dict[str, Any]:
         inherited = bool(m.default_enabled)
         override = overrides.get(m.module_key)
         module_on = bool(override if override is not None else inherited)
-        plan_included = not plan_module_set or m.module_key in plan_module_set
+        plan_included = gated is None or m.module_key in plan_module_set
         module_rows.append(
             {
                 "module_key": m.module_key,
@@ -306,27 +309,57 @@ def set_client_access(
     changed: Dict[str, Any] = {}
     plan_changed = False
 
-    if body.plan_id is not None:
-        plan = db.query(BillingPlan).filter(BillingPlan.id == body.plan_id).first()
-        if body.plan_id and not plan:
-            raise HTTPException(status_code=404, detail="Plan not found.")
+    if "plan_id" in getattr(body, "model_fields_set", set()):
+        # A missing or zero plan id returns the client to Free, matching Billing.
+        if body.plan_id:
+            plan = db.query(BillingPlan).filter(BillingPlan.id == body.plan_id).first()
+            if not plan:
+                raise HTTPException(status_code=404, detail="Plan not found.")
+        else:
+            from app.core.plans import _ensure_entry_plan_row
+
+            plan = _ensure_entry_plan_row(db)
+            if plan is None:
+                raise HTTPException(status_code=500, detail="Free plan is not configured.")
         sub = db.query(ClientSubscription).filter(ClientSubscription.school_id == school_id).first()
         if not sub:
             sub = ClientSubscription(school_id=school_id)
             db.add(sub)
-        sub.plan_id = plan.id if plan else None
-        sub.plan_name = plan.name if plan else ""
-        sub.billing_cycle = (plan.billing_cycle if plan else "monthly") or "monthly"
-        sub.price_minor = int(plan.price_minor or 0) if plan else 0
-        sub.currency = (plan.currency if plan else "INR") or "INR"
+        previous_plan_id = sub.plan_id
+        sub.plan_id = plan.id
+        sub.plan_name = plan.name
+        sub.billing_cycle = (plan.billing_cycle or "monthly") or "monthly"
+        sub.price_minor = int(plan.price_minor or 0)
+        sub.currency = (plan.currency or "INR") or "INR"
+        sub.status = "active"
+        if (plan.code or "").strip().lower() == "free":
+            sub.limits_json = "{}"
+            sub.price_minor = 0
         changed["plan_id"] = sub.plan_id
         plan_changed = True
         # Applying the plan first means an explicit module list sent in the same
         # request wins — the admin's deselection is never silently re-enabled.
         db.commit()
-        changed["modules_applied"] = sorted(
-            apply_plan_entitlements(db, school_id).get("enabled_modules", [])
-        )
+        if previous_plan_id != sub.plan_id:
+            try:
+                from app.core.orders import record_plan_order
+
+                record_plan_order(
+                    db,
+                    school_id,
+                    plan=plan,
+                    status=sub.status or "active",
+                    source="admin",
+                    started_on=sub.started_on or "",
+                    renews_on=sub.renews_on or "",
+                    price_minor=int(sub.price_minor or 0),
+                    cycle=sub.billing_cycle,
+                )
+            except Exception:  # noqa: BLE001 - the assignment itself already committed
+                db.rollback()
+        applied = apply_plan_entitlements(db, school_id, revoke=True)
+        changed["modules_applied"] = sorted(applied.get("enabled_modules", []))
+        changed["modules_disabled"] = sorted(applied.get("disabled_modules", []))
 
     if body.limits is not None:
         sub = db.query(ClientSubscription).filter(ClientSubscription.school_id == school_id).first()

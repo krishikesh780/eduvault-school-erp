@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { siteCopy } from '../lib/siteCategoryCopy';
 import { SkeletonList } from './ui/Loading';
 
 const CLASS_OPTIONS = [
@@ -57,6 +59,10 @@ function timeAgo(iso) {
  * it into an admission application.
  */
 export default function WebsiteInquiriesPanel() {
+  const { school } = useAuth();
+  const copy = siteCopy(school?.business_category || 'school');
+  const inbox = copy.edu ? 'admission enquiries' : String(copy.inquiries || 'enquiries').toLowerCase();
+  const doneLabel = copy.edu ? 'Admitted' : 'Converted';
   const [data, setData] = useState({ summary: {}, items: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(0);
@@ -172,7 +178,7 @@ export default function WebsiteInquiriesPanel() {
           { label: 'Total enquiries', value: s.total || 0, icon: Inbox },
           { label: 'New / unread', value: s.new || 0, icon: MessageSquare },
           { label: 'Today', value: s.today || 0, icon: Clock },
-          { label: 'Admitted', value: s.admitted || 0, icon: CheckCircle2 },
+          { label: doneLabel, value: s.admitted || 0, icon: CheckCircle2 },
         ].map((k) => (
           <div key={k.label} className="rounded-xl border border-slate-200 bg-white p-3">
             <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
@@ -205,7 +211,7 @@ export default function WebsiteInquiriesPanel() {
                 statusFilter === t.id ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              {t.label}
+              {t.id === 'admitted' ? doneLabel : t.label}
             </button>
           ))}
         </div>
@@ -225,9 +231,11 @@ export default function WebsiteInquiriesPanel() {
         ) : items.length === 0 ? (
           <div className="p-10 text-center">
             <Inbox className="w-8 h-8 text-slate-300 mx-auto" />
-            <div className="mt-2 text-sm font-semibold text-slate-700">No admission enquiries yet</div>
+            <div className="mt-2 text-sm font-semibold text-slate-700">No {inbox} yet</div>
             <p className="mt-1 text-xs text-slate-500">
-              Every enquiry submitted on your school website — admission page or contact page — appears here instantly.
+              {copy.edu
+                ? 'Every enquiry submitted on your school website — admission page or contact page — appears here instantly.'
+                : 'Every enquiry submitted on your website — enquiry page or contact page — appears here instantly.'}
             </p>
           </div>
         ) : (
@@ -248,13 +256,13 @@ export default function WebsiteInquiriesPanel() {
                             STATUS_STYLE[r.status] || STATUS_STYLE.new
                           }`}
                         >
-                          {r.status}
+                          {r.status === 'admitted' ? doneLabel : r.status}
                         </span>
                         {r.source_page === 'contact' && (
                           <span className="text-[10px] text-slate-500">· Contact page</span>
                         )}
                         {r.source_page === 'admission' && (
-                          <span className="text-[10px] text-slate-500">· Admission page</span>
+                          <span className="text-[10px] text-slate-500">· {copy.edu ? 'Admission page' : `${copy.admissions} page`}</span>
                         )}
                         <span className="text-[10px] text-slate-400">· {timeAgo(r.created_at)}</span>
                       </div>
@@ -336,8 +344,9 @@ export default function WebsiteInquiriesPanel() {
       </div>
 
       <p className="text-[11px] text-slate-500">
-        Enquiries from your website's Admission page (Name, Phone, Inquiry) land here instantly — call the lead or
-        convert it into an admission application in one click. This inbox is only visible here, not on the Admissions page.
+        {copy.edu
+          ? "Enquiries from your website's Admission page (Name, Phone, Inquiry) land here instantly — call the lead or convert it into an admission application in one click. This inbox is only visible here, not on the Admissions page."
+          : `Enquiries from your website's ${copy.admissions} page (Name, Phone, Inquiry) land here instantly — call the lead or follow up in one click.`}
       </p>
 
       {convertRow && (

@@ -872,7 +872,7 @@ export default function CustomBlocks({ w = {}, pal = {}, before = '', anchor = '
   return (
     <div
       data-custom-blocks="1"
-      data-site-category={String(w.theme_category || w.category || 'school').toLowerCase()}
+      data-site-category={String(w.category || w.business_category || w.theme_category || 'school').toLowerCase()}
       data-edit-blocks={JSON.stringify(all)} data-edit-blocks-path={path}
       className={before ? `mt-0 ${before}` : ''}
     >

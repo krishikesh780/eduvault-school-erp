@@ -323,3 +323,34 @@ def test_pending_change_surfaces_on_the_subscription_payload():
         assert pending is not None, res.json()["subscription"]
         assert pending["to_plan_code"] == "starter", pending
         assert pending["effective_on"], pending
+
+
+def test_unassign_returns_the_client_to_free():
+    """Clearing a paid plan lands on Free, not on an empty entitlement."""
+    with TestClient(app) as client:
+        headers, body = _register(client)
+        sid = _school_id(body)
+        _seed_paid(sid, "starter", days_in=3)
+        admin = _admin(client)
+        res = client.put(
+            f"/api/v1/admin/billing/clients/{sid}/subscription",
+            json={
+                "plan_id": None,
+                "price": 499,
+                "limits": {"inquiry_dashboard": True, "staff_seats": 3, "themes_available": 5},
+            },
+            headers=admin,
+        )
+        assert res.status_code == 200, res.text
+        sub = _sub(sid)
+        assert (sub.plan_name or "").lower().startswith("free"), sub.plan_name
+        assert (sub.status or "") == "active"
+        assert int(sub.price_minor or 0) == 0
+        feats = client.get("/api/v1/features/my", headers=headers)
+        assert feats.status_code == 200, feats.text
+        keys = {row["module_key"] for row in feats.json()["modules"]}
+        assert "inquiries" not in keys
+        assert {"overview", "website", "notices", "staff"} <= keys
+        ent = client.get("/api/v1/billing/me/entitlements", headers=headers)
+        assert ent.status_code == 200, ent.text
+        assert ent.json()["limits"]["inquiry_dashboard"] is False

@@ -96,7 +96,7 @@ function PluginCard({ p, category = '' }) {
                 no contract
               </span>
             ) : null}
-            {p.categories.length > 1
+            {!category && p.categories.length > 1
               ? p.categories
                   .slice(0, 2)
                   .map((c) => (
@@ -216,6 +216,25 @@ export default function AdminPluginsPage() {
   const categoryItems = items.filter((p) => !p.is_parent);
   const categories = data?.categories || [];
   const activeCategory = categories.find((c) => c.key === category);
+
+  // Sandbox sites are never published, so the link is a signed preview minted
+  // on click. The tab is opened first or the browser blocks it as a popup.
+  async function viewSandboxSite(key) {
+    const tab = window.open('', '_blank');
+    try {
+      const res = await apiFetch(`/plugins/admin/sandbox/${encodeURIComponent(key)}/site-preview`);
+      if (tab) {
+        tab.opener = null;
+        tab.location.replace(res.preview_url);
+      } else {
+        window.location.assign(res.preview_url);
+      }
+    } catch (err) {
+      if (tab) tab.close();
+      toast.error(err.message || 'Could not open the sandbox site');
+    }
+  }
+
   const totals = useMemo(() => {
     const live = items.filter((i) => i.stage === 'live').length;
     const attention = items.filter((i) => i.last_test && i.last_test.status !== 'ready').length;
@@ -330,14 +349,14 @@ export default function AdminPluginsPage() {
                     >
                       <MonitorPlay className="w-3 h-3" /> Open {activeCategory.label} sandbox
                     </button>
-                    <a
-                      href={`/school/sandbox-${activeCategory.key}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => viewSandboxSite(activeCategory.key)}
+                      title="Private preview link for Super Admin; the sandbox site is not published"
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
                     >
                       <ExternalLink className="w-3 h-3" /> View sandbox site
-                    </a>
+                    </button>
                   </div>
                 </div>
                 <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1">

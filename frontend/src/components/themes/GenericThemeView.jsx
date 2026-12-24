@@ -1219,7 +1219,7 @@ export default function GenericThemeView({
         <CustomPageView
           page={customPage}
           controls={controls}
-          category={w?.theme_category || w?.category || 'school'}
+          category={w?.category || w?.business_category || w?.theme_category || 'school'}
           pal={pal}
           index={customPage.index}
           backHref={(pageNav.find((l) => l.id === 'home') || {}).to || ''}

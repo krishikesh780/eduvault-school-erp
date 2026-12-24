@@ -2719,12 +2719,17 @@ export default function AdminBillingPage() {
                         plan_id: event.target.value,
                         ...(plan
                           ? { price: plan.price, billing_cycle: plan.billing_cycle, limits: { ...(plan.limits || {}) } }
-                          : {}),
+                          : (() => {
+                              const free = activePlanList.find((item) => (item.code || '').toLowerCase() === 'free');
+                              return free
+                                ? { price: 0, billing_cycle: free.billing_cycle, limits: { ...(free.limits || {}) }, status: 'active' }
+                                : { price: 0, status: 'active' };
+                            })()),
                       }));
                     }}
                     className={inputClass}
                   >
-                    <option value="">Custom / no plan</option>
+                    <option value="">Return to Free Trial</option>
                     {activePlanList.map((plan) => (
                       <option key={plan.id} value={plan.id}>
                         {plan.name} · {money(plan.price)}/{plan.billing_cycle_label.toLowerCase()}

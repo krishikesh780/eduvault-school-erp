@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, ExternalLink, LayoutGrid, Loader2, Pencil, Search, X } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Loader2, Pencil, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -36,7 +36,6 @@ export default function WebsiteThemeGallery({ onSelected, compact = false }) {
   const [busyTheme, setBusyTheme] = useState('');
   const [search, setSearch] = useState('');
   const [term, setTerm] = useState('');
-  const [cat, setCat] = useState('');
   const [show, setShow] = useState(compact ? 6 : 12);
   // Draft tenants need a signed owner token or every card 404s.
   const [previewAuth, setPreviewAuth] = useState(null);
@@ -80,48 +79,22 @@ export default function WebsiteThemeGallery({ onSelected, compact = false }) {
 
   const myCategory = site?.category || account?.business_category || 'school';
   const myKey = String(myCategory).toLowerCase();
-  // `cat` stays empty until the client picks a chip; empty = their own industry.
-  // A category with no shipped designs falls back to the full catalogue instead
-  // of an empty dead end.
+  // A client gallery stays inside the tenant's own industry.
   const ownCount = samples.filter((t) => String(t.category || 'school').toLowerCase() === myKey).length;
-  const defaultCat = ownCount ? myKey : 'all';
-  const activeCat = cat || defaultCat;
   const allowed = Array.isArray(entitlements?.allowed_themes) ? entitlements.allowed_themes : null;
   const themeLocked = (id) => Boolean(allowed) && !allowed.includes(id);
-
-  const categories = useMemo(() => {
-    const counts = new Map();
-    samples.forEach((t) => {
-      const key = String(t.category || 'school').toLowerCase();
-      counts.set(key, (counts.get(key) || 0) + 1);
-    });
-    const mine = String(myCategory).toLowerCase();
-    const rows = counts.get(mine)
-      ? [{ id: mine, label: categoryLabel(mine), count: counts.get(mine) }]
-      : [];
-    [...counts.entries()]
-      .filter(([key]) => key !== mine)
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .forEach(([key, count]) => rows.push({ id: key, label: categoryLabel(key), count }));
-    return rows;
-  }, [samples, myCategory]);
 
   const visible = useMemo(() => {
     const mine = String(myCategory).toLowerCase();
     return samples.filter((t) => {
       const key = String(t.category || 'school').toLowerCase();
-      if (activeCat !== 'all' && key !== activeCat) return false;
+      if (key !== mine) return false;
       if (!term) return true;
       return `${t.label || ''} ${t.tag || ''} ${t.desc || ''} ${key} #${t.theme_no || ''}`.toLowerCase().includes(term);
     }).sort((a, b) => {
-      if (activeCat === 'all') {
-        const aMine = String(a.category || 'school').toLowerCase() === mine ? 0 : 1;
-        const bMine = String(b.category || 'school').toLowerCase() === mine ? 0 : 1;
-        if (aMine !== bMine) return aMine - bMine;
-      }
       return 0;
     });
-  }, [samples, activeCat, term, myCategory]);
+  }, [samples, term, myCategory]);
 
   const shown = visible.slice(0, show);
 
@@ -174,11 +147,10 @@ export default function WebsiteThemeGallery({ onSelected, compact = false }) {
     navigate(`/website/edit?theme=${encodeURIComponent(themeId)}`);
   }
 
-  const filtersActive = Boolean(term) || activeCat !== defaultCat;
+  const filtersActive = Boolean(term);
   function clearFilters() {
     setSearch('');
     setTerm('');
-    setCat('');
   }
 
   if (loading) {
@@ -219,7 +191,7 @@ export default function WebsiteThemeGallery({ onSelected, compact = false }) {
             )}
           </div>
           <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">
-            {visible.length} of {samples.length} designs
+            {visible.length} of {ownCount} designs
           </span>
           <div className="flex items-center gap-1">
             <span className="text-[10px] font-semibold text-slate-400">Show</span>
@@ -241,38 +213,9 @@ export default function WebsiteThemeGallery({ onSelected, compact = false }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setCat('all')}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold border ${
-              activeCat === 'all'
-                ? 'bg-slate-900 border-slate-900 text-white'
-                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <LayoutGrid className="w-3 h-3" /> All · {samples.length}
-          </button>
-          {categories.map((row) => {
-            const active = activeCat === row.id;
-            const isMine = row.id === myKey;
-            return (
-              <button
-                key={row.id}
-                type="button"
-                onClick={() => setCat(row.id)}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold border ${
-                  active
-                    ? 'bg-brand-600 border-brand-600 text-white'
-                    : isMine
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {isMine ? 'My category' : row.label}
-                <span className={active ? 'text-white/70' : 'text-slate-400'}>· {row.count}</span>
-              </button>
-            );
-          })}
+          <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold border bg-brand-600 border-brand-600 text-white">
+            My category · {ownCount}
+          </span>
           {filtersActive && (
             <button
               type="button"

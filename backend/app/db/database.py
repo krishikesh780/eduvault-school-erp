@@ -737,8 +737,12 @@ def init_db():
             logger.info("DB seeding disabled (RUN_DB_SEED != 1); schema is managed by Alembic.")
             return
 
-        # Ensure existing school websites have default student gallery cards if empty
+        # School demo achiever cards belong on education sites only.
+        edu = {"school", "coaching", "university"}
+        categories = {row.id: (row.business_category or "school") for row in db.query(School).all()}
         for site in db.query(SchoolWebsite).all():
+            if (categories.get(site.school_id) or "school") not in edu:
+                continue
             if not site.gallery_json or site.gallery_json.strip() in ("", "[]"):
                 site.gallery_json = json.dumps(DEFAULT_GALLERY, ensure_ascii=False)
         db.commit()

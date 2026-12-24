@@ -1023,7 +1023,7 @@ export default function OrchidsThemeView({
       </main>
 
       {customPage && (
-        <CustomPageView page={customPage} controls={controls} category={w?.theme_category || w?.category || 'school'} pal={pal} index={customPage.index} backHref={slug ? `${siteBase || `/school/${slug}`}${qs}` : ''} />
+        <CustomPageView page={customPage} controls={controls} category={w?.category || w?.business_category || w?.theme_category || 'school'} pal={pal} index={customPage.index} backHref={slug ? `${siteBase || `/school/${slug}`}${qs}` : ''} />
       )}
 
       {/* Client-added sections (Add → Section in the visual editor) */}

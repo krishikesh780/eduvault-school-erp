@@ -1,6 +1,7 @@
 import { Mail, Phone } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { getThemeControls, sectionOn } from '../../lib/themeControls';
+import { siteCopy } from '../../lib/siteCategoryCopy';
 import { skinHex } from './SectionSkin';
 import useSiteInlineEdit from './useSiteInlineEdit';
 
@@ -17,9 +18,10 @@ export default function SiteTopBar({ w = {}, slug = '', siteBase = '', qs = '', 
   const bar = skinHex(skin.bg) || pal.s600 || '#1e3a8a';
   const ink = skinHex(skin.ink) || '#ffffff';
   const ctaInk = pal.s700 || bar;
+  const copy = siteCopy(w.category || w.business_category || w.theme_category || 'school');
   const base = siteBase || (slug ? `/school/${slug}` : '');
   const href = (ctaHref || '').trim() || (base ? `${base}/admissions${qs}` : '#contact');
-  const label = (ctaLabel || '').trim() || 'Admissions open';
+  const label = (ctaLabel || '').trim() || copy.admissionsOpen || 'Admissions open';
   return (
     <div className="text-[11px] sm:text-xs" style={{ backgroundColor: bar, color: ink }}>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-9 flex items-center justify-between gap-3">

@@ -830,7 +830,7 @@ def update_school_role(
     db: Session = Depends(get_db),
 ):
     school = actor["school"]
-    role = db.query(Role).filter(Role.id == role_id, Role.school_id == school.id).first()
+    role = _tenant_role(db, school, role_id)
     if not role:
         raise HTTPException(status_code=404, detail="Role not found.")
     if role.is_system:
@@ -859,7 +859,7 @@ def delete_school_role(
     db: Session = Depends(get_db),
 ):
     school = actor["school"]
-    role = db.query(Role).filter(Role.id == role_id, Role.school_id == school.id).first()
+    role = _tenant_role(db, school, role_id)
     if not role:
         raise HTTPException(status_code=404, detail="Role not found.")
     if role.is_system:

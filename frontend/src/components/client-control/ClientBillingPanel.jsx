@@ -81,7 +81,7 @@ export default function ClientBillingPanel({ schoolId }) {
     setSaving(true);
     try {
       const payload = {
-        // Explicit null unassigns the plan (backend clears plan_id + name).
+        // Explicit null returns the client to Free, the same floor expiry uses.
         plan_id: form.planId ? Number(form.planId) : null,
         billing_cycle: form.cycle,
         auto_renew: Boolean(form.autoRenew),
@@ -95,7 +95,7 @@ export default function ClientBillingPanel({ schoolId }) {
         method: 'PUT',
         body: JSON.stringify(payload),
       });
-      toast.success(unassigned ? 'Plan removed.' : 'Plan assigned.');
+      toast.success(unassigned ? 'Client returned to Free Trial.' : 'Plan assigned.');
       load();
     } catch (e) {
       toast.error(e?.message || 'Could not save the plan.');
@@ -144,7 +144,7 @@ export default function ClientBillingPanel({ schoolId }) {
 
       {unassigned && (
         <div className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">
-          No plan assigned — this client has no entitlements until a plan is set.
+          Saving this choice returns the client to Free Trial.
         </div>
       )}
 
@@ -156,7 +156,7 @@ export default function ClientBillingPanel({ schoolId }) {
             onChange={(e) => setForm((prev) => ({ ...prev, planId: e.target.value }))}
             className="mt-1 w-full px-2 py-1.5 text-xs border border-orange-200 rounded-lg bg-white"
           >
-            <option value="">No plan assigned</option>
+            <option value="">Return to Free Trial</option>
             {plans.filter((p) => p.is_active).map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name} {p.custom_price ? '(custom)' : ''}

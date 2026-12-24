@@ -2415,6 +2415,19 @@ def _is_empty_json_list(raw: Optional[str]) -> bool:
     return isinstance(data, list) and not data
 
 
+def _is_school_demo_gallery(rows: list) -> bool:
+    """True when the stored cards are the seeded school achiever demo, not tenant copy."""
+    demo_names = {str(row.get("student_name") or "").strip() for row in DEFAULT_GALLERY}
+    names = {
+        str(row.get("student_name") or "").strip()
+        for row in rows
+        if isinstance(row, dict) and str(row.get("student_name") or "").strip()
+    }
+    if not names or not names <= demo_names:
+        return False
+    return any("class " in str(row.get("class_or_batch") or "").lower() for row in rows if isinstance(row, dict))
+
+
 def _parse_gallery(raw: Optional[str]) -> list[dict]:
     if not raw:
         return list(DEFAULT_GALLERY)
@@ -2687,9 +2700,15 @@ def _apply_category_defaults(
     if (not leader_name) or leader_name == copy.get("name"):
         # Never show a demo/placeholder person on a live tenant site.
         site_payload["leader_name"] = (site_payload.get("principal_name") or "").strip()
-    # No demo designation / experience / quote / message on a live site: if the
-    # tenant has not written their own, the leadership row stays empty instead of
-    # borrowing another school's copy. Only the review label is category-correct.
+    # A gym or tax site must not keep another industry's sample leadership copy.
+    borrowed = {
+        (row.get("message") or "").strip()
+        for key, row in site_categories.LEADER_COPY.items()
+        if key != category and (row.get("message") or "").strip()
+    }
+    for field in ("principal_message", "leader_quote"):
+        if (site_payload.get(field) or "").strip() in borrowed:
+            site_payload[field] = ""
     if not (site_payload.get("review_label") or "").strip():
         site_payload["review_label"] = site_categories.REVIEW_LABELS.get(category, "Customers")
     return site_payload
@@ -2716,7 +2735,9 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
     # Empty gallery on a non-education site must stay empty — never inherit the
     # school achiever demo cards (Class X topper, IIT alumni, parent quotes).
     gallery_out = _parse_gallery(site.gallery_json)
-    if not is_edu_site and _is_empty_json_list(site.gallery_json):
+    if not is_edu_site and (
+        _is_empty_json_list(site.gallery_json) or _is_school_demo_gallery(gallery_out)
+    ):
         gallery_out = []
     programs_out = _parse_programs(site.programs_json)
     if not is_edu_site and _is_empty_json_list(site.programs_json):
@@ -2751,7 +2772,11 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
         "admissions_open": site.admissions_open,
         "admission_session": site.admission_session or current_session(),
         "admission_notice": site.admission_notice or "",
-        "classes_offered": site.classes_offered or "",
+        "classes_offered": (
+            ""
+            if (not is_edu_site and (site.classes_offered or "").strip() == "Nursery to Class XII (Science, Commerce & Humanities)")
+            else (site.classes_offered or "")
+        ),
         "admission_fee_note": site.admission_fee_note or "",
         "programs": programs_out,
         "gallery": gallery_out,
@@ -3103,7 +3128,21 @@ def submit_school_website_request(
     if not brand:
         raise HTTPException(status_code=400, detail="School Name is required.")
 
+    if (body.requested_domain or "").strip():
+        snap = _P.quota_snapshot(db, current.id, "custom_domain", used=_tenant_domain_used(db, current.id))
+        if not snap.get("allowed"):
+            raise _P.entitlement_error(
+                "Custom domains are not included in your plan. Upgrade to request one.",
+                missing=["custom_domains"],
+            )
+
     req_theme = _normalize_theme(body.requested_theme)
+    allowed_themes = set(_client_allowed_themes(db, current))
+    if allowed_themes and req_theme not in allowed_themes:
+        raise HTTPException(
+            status_code=403,
+            detail="That design is not included in your plan. Upgrade to request it.",
+        )
     programs_clean = [
         {
             "title": p.title.strip()[:140],
@@ -3282,6 +3321,20 @@ def create_design_request(
     current: School = actor["school"]
     themes = _resolve_theme_refs(db, body.theme_refs)
     keys = [t.theme_key for t in themes]
+    allowed = set(_client_allowed_themes(db, current))
+    blocked = [key for key in keys if allowed and key not in allowed]
+    if blocked:
+        raise HTTPException(
+            status_code=403,
+            detail="That design is not included in your plan. Upgrade to request it.",
+        )
+    if (body.requested_domain or "").strip():
+        snap = _P.quota_snapshot(db, current.id, "custom_domain", used=_tenant_domain_used(db, current.id))
+        if not snap.get("allowed"):
+            raise _P.entitlement_error(
+                "Custom domains are not included in your plan. Upgrade to request one.",
+                missing=["custom_domains"],
+            )
 
     category = (body.category or getattr(current, "business_category", "") or "school").strip().lower()
     valid = _valid_categories()
@@ -6940,6 +6993,9 @@ def admin_update_design_request(
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == row.school_id).first()
     if site is not None and row.status in ("in_review", "building"):
         site.request_status = "in_progress"
+    if site is not None and row.status == "declined" and (row.requested_domain or "").strip():
+        if (site.requested_domain or "").strip() == (row.requested_domain or "").strip():
+            site.requested_domain = ""
     db.commit()
     db.refresh(row)
     school = db.query(School).filter(School.id == row.school_id).first()
@@ -6968,6 +7024,8 @@ async def admin_build_design_request(
     school = db.query(School).filter(School.id == row.school_id).first()
     if not school:
         raise HTTPException(status_code=404, detail="Client account not found.")
+    if (row.status or "") in ("declined", "cancelled", "delivered"):
+        raise HTTPException(status_code=409, detail="This request is closed. Ask the client to send a new one.")
 
     keys = _design_request_keys(row)
     theme_key = (row.admin_theme_key or (keys[0] if keys else "")).strip().lower()
@@ -6986,18 +7044,49 @@ async def admin_build_design_request(
         raise HTTPException(status_code=400, detail="This request has no design chosen yet.")
 
     site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
-    quick = AiBuilderQuickIn(
-        theme=theme_key,
-        auto_theme=False,
-        school_name=(payload.get("school_name") or school.school_name or "").strip() or None,
-        category=(payload.get("category") or row.category or getattr(school, "business_category", "") or "").strip() or None,
-        city=(payload.get("city") or getattr(school, "city", "") or "").strip() or None,
-        phone=(payload.get("phone") or row.phone or getattr(school, "phone", "") or "").strip() or None,
-        email=(getattr(school, "email", "") or "").strip() or None,
-        address=(payload.get("address") or (site.address if site else "") or "").strip() or None,
-        tone=(payload.get("tone") or "warm"),
-    )
-    result = await _run_admin_quick_build(db, school, quick)
+    conf = _get_ai_config(db)
+    if not _builder_enabled(conf):
+        # The desk can still apply the chosen design when no AI provider is
+        # configured. Deliver publishes this draft, so the request is not stuck.
+        site = _admin_ensure_site(db, school, theme_key or "royal")
+        if theme_key:
+            site.theme_color = theme_key
+        build = _get_build_row(db, school.id)
+        draft = {
+            "brand_name": site.brand_name or school.school_name or "",
+            "tagline": site.tagline or "",
+            "hero_title": site.hero_title or "",
+            "hero_subtitle": site.hero_subtitle or "",
+            "about_title": site.about_title or "",
+            "about_description": site.about_description or "",
+            "theme": theme_key or site.theme_color or "",
+            "programs": _list_from_json(site.programs_json),
+            "gallery": _list_from_json(site.gallery_json),
+            "faqs": _list_from_json(site.faqs_json),
+            "contact": {
+                "phone": site.phone or school.phone or "",
+                "email": site.email or school.email or "",
+                "address": site.address or "",
+                "city": site.city or school.city or "",
+            },
+        }
+        build.generated_json = json.dumps(draft, ensure_ascii=False)
+        build.status = "draft"
+        db.commit()
+        result = {"message": "Draft prepared from the chosen design. Review, then deliver.", "fallback": True}
+    else:
+        quick = AiBuilderQuickIn(
+            theme=theme_key,
+            auto_theme=False,
+            school_name=(payload.get("school_name") or school.school_name or "").strip() or None,
+            category=(payload.get("category") or row.category or getattr(school, "business_category", "") or "").strip() or None,
+            city=(payload.get("city") or getattr(school, "city", "") or "").strip() or None,
+            phone=(payload.get("phone") or row.phone or getattr(school, "phone", "") or "").strip() or None,
+            email=(getattr(school, "email", "") or "").strip() or None,
+            address=(payload.get("address") or (site.address if site else "") or "").strip() or None,
+            tone=(payload.get("tone") or "warm"),
+        )
+        result = await _run_admin_quick_build(db, school, quick)
 
     db.refresh(row)
     row.status = "building"
@@ -7039,6 +7128,8 @@ def admin_deliver_design_request(
     school = db.query(School).filter(School.id == row.school_id).first()
     if not school:
         raise HTTPException(status_code=404, detail="Client account not found.")
+    if (row.status or "") in ("declined", "cancelled", "delivered"):
+        raise HTTPException(status_code=409, detail="This request is closed. Ask the client to send a new one.")
     payload = body or {}
     build = _get_build_row(db, school.id)
     if not _dict_from_json(build.generated_json):

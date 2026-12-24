@@ -494,13 +494,13 @@ export default function AdminPluginDetailPage() {
             </div>
             <div className="text-[10px] text-emerald-700">
               Then open <code>{sandbox.module_path}</code> after logging in. Password is shown once.
-              {sandbox.public_path ? (
+              {sandbox.preview_url ? (
                 <>
                   {' '}
-                  Public site:{' '}
-                  <a href={sandbox.public_path} target="_blank" rel="noopener noreferrer" className="underline">
-                    {sandbox.public_path}
-                  </a>
+                  <a href={sandbox.preview_url} target="_blank" rel="noopener noreferrer" className="underline">
+                    Preview the sandbox site
+                  </a>{' '}
+                  (private link, the site is not published).
                 </>
               ) : null}
             </div>

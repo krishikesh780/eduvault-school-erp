@@ -48,7 +48,8 @@ const RANK_LABEL = ['1st choice', '2nd choice', '3rd choice'];
 
 function ageLabel(iso) {
   if (!iso) return '';
-  const ms = Date.now() - new Date(iso).getTime();
+  const stamp = /Z$|[+-]\d\d:\d\d$/.test(iso) ? iso : `${iso}Z`;
+  const ms = Date.now() - new Date(stamp).getTime();
   const hours = Math.floor(ms / 3_600_000);
   if (hours < 1) return 'just now';
   if (hours < 24) return `${hours}h ago`;
@@ -271,7 +272,7 @@ export default function AdminWebsiteRequestsPage() {
           {items.map((r) => {
             const meta = STATUS_META[r.status] || STATUS_META.submitted;
             const busy = busyId === r.id;
-            const canBuild = r.status !== 'delivered' && r.status !== 'cancelled';
+            const canBuild = !['delivered', 'cancelled', 'declined'].includes(r.status);
             const chosen = r.admin_theme_key || (r.designs?.[0]?.key ?? '');
             return (
               <div key={r.id} className="rounded-xl border border-slate-200 bg-white p-3">

@@ -1,5 +1,6 @@
 import { GraduationCap, Mail, MapPin, Phone } from 'lucide-react';
 import { admissionSession } from '../../lib/session';
+import { siteCopy } from '../../lib/siteCategoryCopy';
 
 /**
  * Default admission notice — shared by EVERY public theme.
@@ -7,11 +8,14 @@ import { admissionSession } from '../../lib/session';
  * session year + enquiry contacts always appear, without any extra setup.
  */
 export function admissionNoticePoints(site) {
+  const copy = siteCopy(site?.category || site?.business_category || site?.theme_category || 'school');
   const points = [
     {
       key: 'session',
       icon: GraduationCap,
-      text: `Admissions open for Session ${admissionSession(site)}`,
+      text: copy.edu
+        ? `Admissions open for Session ${admissionSession(site)}`
+        : `${copy.admissionsOpen} · ${copy.sessionLabel} ${admissionSession(site)}`,
     },
   ];
   if (site?.phone) {
@@ -31,7 +35,9 @@ export function defaultAdmissionNotice(site) {
   return {
     id: 'default-admission-notice',
     category: 'Admission',
-    title: `Admissions Open — Session ${admissionSession(site)}`,
+    title: siteCopy(site?.category || site?.business_category || site?.theme_category || 'school').edu
+      ? `Admissions Open — Session ${admissionSession(site)}`
+      : `${siteCopy(site?.category || site?.business_category || site?.theme_category || 'school').admissionsOpen} — ${admissionSession(site)}`,
     body: points.map((p) => `• ${p.text}`).join('\n'),
     event_date: '',
     is_pinned: true,

@@ -359,3 +359,67 @@ def test_vertical_sandbox_token_opens_that_category(session):
             }
     unknown = client.post("/api/v1/plugins/admin/sandbox/not-a-vertical/token", headers=auth)
     assert unknown.status_code == 400
+
+
+def test_sandbox_site_is_private_and_opens_only_with_admin_preview(session):
+    client, auth = session
+    tok = client.post("/api/v1/plugins/admin/sandbox/gym/token", headers=auth)
+    assert tok.status_code == 200, tok.text
+    slug = tok.json()["website_slug"]
+
+    # Never published: anyone on the public domain gets a 404.
+    assert client.get(f"/api/v1/public/school/{slug}").status_code == 404
+
+    preview = client.get("/api/v1/plugins/admin/sandbox/gym/site-preview", headers=auth)
+    assert preview.status_code == 200, preview.text
+    url = preview.json()["preview_url"]
+    assert url.startswith("/gym/")
+    token = url.split("preview_token=", 1)[1]
+    opened = client.get(f"/api/v1/public/school/{slug}", params={"preview_token": token})
+    assert opened.status_code == 200, opened.text
+    site = opened.json().get("website") or opened.json()
+    # A borrowed school theme must not rewrite the tenant's industry.
+    assert site.get("category") == "gym"
+    assert "Class XII" not in str(site.get("classes_offered") or "")
+    assert not any(
+        "Class XII" in str(card.get("class_or_batch") or "")
+        for card in (site.get("gallery") or [])
+        if isinstance(card, dict)
+    )
+    assert "Every child who walks through our gate" not in str(site.get("principal_message") or "")
+    assert "Every child who walks through our gate" not in str(site.get("leader_quote") or "")
+
+    # The link is a platform permission, not a public endpoint.
+    assert client.get("/api/v1/plugins/admin/sandbox/gym/site-preview").status_code in (401, 403)
+
+
+def test_each_category_sandbox_sidebar_matches_its_catalog(session):
+    client, auth = session
+    catalog = client.get("/api/v1/public/catalog").json()["items"]
+    for row in catalog:
+        key = row["key"]
+        expected = set(row.get("modules") or [])
+        tok = client.post(f"/api/v1/plugins/admin/sandbox/{key}/token", headers=auth)
+        assert tok.status_code == 200, tok.text
+        feats = client.get(
+            "/api/v1/features/my",
+            headers={"Authorization": f"Bearer {tok.json()['access_token']}"},
+        )
+        assert feats.status_code == 200, feats.text
+        got = {m["module_key"] for m in feats.json()["modules"]}
+        assert got == expected, f"{key} sidebar {sorted(got)} != {sorted(expected)}"
+        labels = row.get("module_labels") or {}
+        by_key = {m["module_key"]: m.get("label") for m in feats.json()["modules"]}
+        for module_key, label in labels.items():
+            if module_key in by_key:
+                assert by_key[module_key] == label, f"{key} {module_key} label {by_key[module_key]!r}"
+
+
+def test_sandbox_token_cannot_call_another_category_module(session):
+    client, auth = session
+    tok = client.post("/api/v1/plugins/admin/sandbox/tax/token", headers=auth)
+    assert tok.status_code == 200, tok.text
+    headers = {"Authorization": f"Bearer {tok.json()['access_token']}"}
+    for path in ("/api/v1/students", "/api/v1/fees", "/api/v1/admissions", "/api/v1/pharmacy/products"):
+        res = client.get(path, headers=headers)
+        assert res.status_code == 403, f"{path} -> {res.status_code} {res.text}"

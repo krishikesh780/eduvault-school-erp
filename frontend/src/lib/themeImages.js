@@ -194,7 +194,7 @@ export function getThemeImages(website) {
   // Non-education sites still need industry photos, never the school defaults.
   const stock = getThemeStock(website);
   const slots = themeImageSlots(
-    String(website?.theme_category || website?.category || website?.business_category || 'school')
+    String(website?.category || website?.business_category || website?.theme_category || 'school')
   );
   const out = {};
   slots.forEach((slot, i) => {

@@ -130,6 +130,21 @@ def _sandbox_site_slug(db: Session, school: School, category: str) -> str:
     return (site.slug if site and site.slug else f"sandbox-{category}")[:90]
 
 
+def _sandbox_preview_url(db: Session, school: School) -> str:
+    """Signed, short-lived link to the sandbox site.
+
+    A sandbox site is never published: it would be reachable by anyone on the
+    public domain. The console opens it with a preview token instead.
+    """
+    from app.api.v1.website import _make_preview_token, _public_site_path
+
+    site = db.query(SchoolWebsite).filter(SchoolWebsite.school_id == school.id).first()
+    if not site or not site.slug:
+        return ""
+    path = _public_site_path(school.business_category, site.slug)
+    return f"{path}?preview_token={_make_preview_token(school.id)}"
+
+
 def _cfg(module: FeatureModule) -> Dict[str, Any]:
     try:
         data = json.loads(module.config_json or "{}")
@@ -314,11 +329,8 @@ def _ensure_sandbox_locked(db: Session, category: str, label: str) -> tuple:
                 slug=slug,
                 brand_name=f"{label} Sandbox",
                 theme_color="royal",
-                is_published=True,
             )
         )
-    elif not site.is_published:
-        site.is_published = True
     db.commit()
     db.refresh(school)
 
@@ -621,6 +633,7 @@ def _preview_token_payload(
         "tenant_path": tenant_path,
         "website_slug": slug,
         "public_path": f"/school/{slug}",
+        "preview_url": _sandbox_preview_url(db, school),
         "form": form,
         "notice": "Preview token is scoped to this sandbox tenant only; writes never reach a real client.",
     }
@@ -662,6 +675,7 @@ def open_plugin_sandbox(
             "module_path": manifest_for(module_key).get("page") or module.path or "",
             "website_slug": slug,
             "public_path": f"/school/{slug}",
+            "preview_url": _sandbox_preview_url(db, school),
         },
         "notice": "Sandbox credentials are shown once. Opening the sandbox again rotates the password.",
         "base_url": base,
@@ -726,6 +740,17 @@ def vertical_sandbox_token(
         meta={"category": primary["key"], "vertical": True, "expires_in": issued["expires_in"]},
     )
     return _preview_token_payload(db, school, primary, issued, "overview", "/dashboard")
+
+
+@router.get("/admin/sandbox/{category}/site-preview", dependencies=MANAGE)
+def vertical_sandbox_site_preview(category: str, db: Session = Depends(get_db)):
+    """Super Admin link to a vertical's sandbox website (the site stays unpublished)."""
+    primary = _category_row(_categories(db), category)
+    school = db.query(School).filter(School.email == _sandbox_email(primary["key"])).first()
+    url = _sandbox_preview_url(db, school) if school is not None and is_sandbox_school(school) else ""
+    if not url:
+        raise HTTPException(status_code=404, detail="Open this vertical's sandbox first.")
+    return {"preview_url": url, "category": primary["key"]}
 
 
 # Tables that define the sandbox tenant itself (site, theme, catalog setup).

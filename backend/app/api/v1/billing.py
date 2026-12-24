@@ -1553,6 +1553,7 @@ def save_subscription(
     previous_plan_id = sub.plan_id
     previous_plan_name = (sub.plan_name or "").strip()
     granted_plan = None
+    unassigning = body.plan_id is None and "plan_id" in getattr(body, "model_fields_set", set())
 
     if body.plan_id is not None:
         plan = db.query(BillingPlan).filter(BillingPlan.id == body.plan_id).first()
@@ -1566,11 +1567,19 @@ def save_subscription(
             sub.billing_cycle = plan.billing_cycle
         sub.currency = plan.currency or "INR"
         granted_plan = plan
-    elif "plan_id" in getattr(body, "model_fields_set", set()):
-        # Explicit null = unassign (client falls back to "no entitlements").
-        sub.plan_id = None
-        sub.plan_name = ""
-        sub.status = "paused"
+    elif unassigning:
+        # Explicit null = leave the paid tier and land on Free, the same floor
+        # an expired subscription returns to. A tenant with no plan at all is
+        # not a supported billing state.
+        free_plan = P._ensure_entry_plan_row(db)
+        if free_plan is None:
+            raise HTTPException(status_code=500, detail="Free plan is not configured.")
+        sub.plan_id = free_plan.id
+        sub.plan_name = free_plan.name
+        sub.price_minor = 0
+        sub.currency = free_plan.currency or "INR"
+        sub.status = "active"
+        granted_plan = free_plan
 
     if body.status is not None:
         status = (body.status or "active").lower()
@@ -1622,6 +1631,22 @@ def save_subscription(
         sub.renews_on = B.next_renewal(sub.started_on, sub.billing_cycle)
     if (sub.status or "").lower() == "cancelled":
         sub.cancelled_at = sub.cancelled_at or _today()
+
+    if unassigning:
+        # The desk form may still carry the paid price and limits. Free is the
+        # floor, so those values must not follow the client down.
+        free_plan = granted_plan or P._ensure_entry_plan_row(db)
+        if free_plan is None:
+            raise HTTPException(status_code=500, detail="Free plan is not configured.")
+        sub.plan_id = free_plan.id
+        sub.plan_name = free_plan.name
+        sub.price_minor = 0
+        sub.currency = free_plan.currency or "INR"
+        sub.status = "active"
+        sub.discount_percent = 0
+        sub.limits_json = "{}"
+        sub.billing_cycle = free_plan.billing_cycle or "monthly"
+        granted_plan = free_plan
 
     db.commit()
     db.refresh(sub)
@@ -1681,10 +1706,14 @@ def delete_subscription(
     sub = _subscription(db, school_id)
     if not sub:
         raise HTTPException(status_code=404, detail="No subscription to remove.")
-    db.delete(sub)
-    db.commit()
+    # Removing the row used to leave the tenant with no plan and an empty
+    # sidebar. The supported floor is Free, same as expiry and unassign.
+    from app.core import subscriptions as S
+
+    S.downgrade_to_free(db, sub, reason="unassigned", notify=False)
+    P.apply_plan_entitlements(db, school.id, revoke=True)
     _audit(db, "billing.subscription.removed", actor, school_id=school.id, target=school.school_name, request=request)
-    return {"message": "Subscription removed."}
+    return {"message": "Client returned to the Free plan."}
 
 
 @router.post("/admin/billing/clients/{school_id}/services")

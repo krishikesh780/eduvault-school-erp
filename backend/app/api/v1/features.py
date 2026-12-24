@@ -413,8 +413,19 @@ def _plan_module_keys(db: Session, school: School):
     try:
         from app.core import plans as P
 
-        keys, meta = P.resolve_plan_modules(db, school.id, (school.business_category or "school"))
-        return set(keys) if meta.get("assigned") else None
+        category = (school.business_category or "school")
+        keys, meta = P.resolve_plan_modules(db, school.id, category)
+        if meta.get("assigned"):
+            return set(keys)
+        # No plan is not unlimited access. The Free floor is the entitlement,
+        # so leftover paid module flags cannot come back after an unassign.
+        from app.models.models import BillingPlan
+
+        free = db.query(BillingPlan).filter(BillingPlan.code == P.ENTRY_PLAN_CODE).first()
+        if free is None:
+            return set()
+        limits = P.parse_limits(getattr(free, "limits_json", None), P.default_limits_for_code(P.ENTRY_PLAN_CODE))
+        return set(P.plan_modules_for_category(free, category, db, limits))
     except Exception:  # noqa: BLE001 - never let billing break the app
         return None
 

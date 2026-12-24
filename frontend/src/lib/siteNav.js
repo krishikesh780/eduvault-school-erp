@@ -3,6 +3,25 @@
 // Layouts may differ per theme, the links must not.
 
 import { visiblePages } from './sitePages';
+import { siteCopy } from './siteCategoryCopy';
+import { CATEGORY_PREFIXES } from './siteRoutes';
+
+/** URL prefix (`gym`, `digital-marketing`) back to the category key. */
+function categoryFromPrefix(prefix) {
+  const raw = String(prefix || 'school').trim().toLowerCase();
+  const hit = Object.entries(CATEGORY_PREFIXES).find(([, value]) => value === raw);
+  return hit ? hit[0] : raw.replace(/-/g, '_');
+}
+
+/** Default navbar wording for this industry. Saved Edit Theme labels still win. */
+function industryNavLabel(id, fallback, prefix) {
+  const copy = siteCopy(categoryFromPrefix(prefix));
+  if (copy.edu) return fallback;
+  if (id === 'academics') return String(copy.servicesPlural || copy.services || fallback).toUpperCase();
+  if (id === 'admissions') return String(copy.admissions || fallback).toUpperCase();
+  if (id === 'gallery') return String(copy.gallery || fallback).toUpperCase();
+  return fallback;
+}
 
 export const SITE_PAGES = [
   { id: 'home', label: 'HOME', path: '' },
@@ -39,7 +58,7 @@ export function siteNav(controls, slug, qs = '', prefix = 'school', base = '') {
   const root = String(base || sitePageHref(slug, '', '', prefix)).replace(/\/+$/, '');
   const rows = SITE_PAGES.map((p) => ({
     ...p,
-    label: navLabel(controls, p.id, p.label),
+    label: navLabel(controls, p.id, industryNavLabel(p.id, p.label, prefix)),
     to: `${root}${p.path || ''}${qs}`,
   }));
   return withCustomLinks(rows, controls, root, qs);
@@ -350,7 +369,7 @@ export function siteAnchorNav(slug, qs = '', prefix = 'school', controls = null,
   // Same saved menu every other theme uses: labels, hiding, drag order, plus
   // client-added pages and custom links (all of it kept in one ordered list).
   return withCustomLinks(
-    rows.map((r) => ({ ...r, label: navLabel(controls, r.id, r.label) })),
+    rows.map((r) => ({ ...r, label: navLabel(controls, r.id, industryNavLabel(r.id, r.label, prefix)) })),
     controls,
     root,
     qs

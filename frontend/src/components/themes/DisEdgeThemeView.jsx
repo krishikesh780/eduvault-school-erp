@@ -18,6 +18,7 @@ import {
 } from '../../lib/themeControls';
 import { readableOn, withAlpha } from '../../lib/colorSafe';
 import { siteNav } from '../../lib/siteNav';
+import { siteCopy } from '../../lib/siteCategoryCopy';
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -103,11 +104,13 @@ export default function DisEdgeThemeView({
   // Super Admin → Client Control → Edit Theme (content controls)
   const controls = getThemeControls(w);
   const { editMode, ed, edImg, edLogo, t, ts, tn, et, icon, coll } = useSiteInlineEdit(w);
+  const copy = siteCopy(w?.category || w?.business_category || w?.theme_category || 'school');
+  const home = siteBase || (slug ? `/${sitePrefixKey || 'school'}/${slug}` : '');
 
   const CAMPUS_LIFE_CARDS = [
-    { title: et(controls, 'campus_card_1', 'Community Events'), image: imgs.classroom, slot: 'classroom' },
-    { title: et(controls, 'campus_card_2', 'Cultural Events'), image: imgs.campus_life, slot: 'campus_life' },
-    { title: et(controls, 'campus_card_3', 'Sports Arena'), image: imgs.hero_campus, slot: 'hero_campus' },
+    { title: t(controls, 'campus_card_1', copy.edu ? 'Community Events' : copy.galleryItemPlural), image: imgs.classroom, slot: 'classroom' },
+    { title: t(controls, 'campus_card_2', copy.edu ? 'Cultural Events' : copy.servicesPlural), image: imgs.campus_life, slot: 'campus_life' },
+    { title: t(controls, 'campus_card_3', copy.edu ? 'Sports Arena' : copy.gallery), image: imgs.hero_campus, slot: 'hero_campus' },
   ];
 
   const nav = siteNav(controls, slug, qs, sitePrefixKey, siteBase);
@@ -146,13 +149,13 @@ export default function DisEdgeThemeView({
       <InlineEditLayer enabled={editMode} />
       {/* 1. Deep Navy Top Utility Bar — same content on every theme */}
       {sectionOn(controls, 'header_bar') && (
-        <SiteTopBar w={w} slug={slug} qs={qs} pal={pal} />
+        <SiteTopBar w={w} slug={slug} siteBase={home} qs={qs} pal={pal} />
       )}
 
       {/* 2. Institutional Soft-White Sticky Navbar */}
       <header className="sticky top-0 z-50 bg-[#f4f5f7]/95 backdrop-blur border-b border-neutral-200 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
-          <Link to={`/school/${slug}${qs}`} className="flex items-center gap-3 min-w-0">
+          <Link to={`${home}${qs}`} className="flex items-center gap-3 min-w-0">
             <div className="w-11 h-11 rounded-full bg-white border-2 border-[#1c7c54] flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
               {w.logo_url ? (
                 <img src={resolveMediaUrl(w.logo_url)} {...edImg('logo_url')} alt={w.brand_name} className="w-full h-full object-contain p-1" />
@@ -245,7 +248,7 @@ export default function DisEdgeThemeView({
             </div>
             <div className="space-y-2">
               <Link
-                to={`/school/${slug}/admissions${qs}`}
+                to={`${home}/admissions${qs}`}
                 onClick={() => setMobileMenu(false)}
                 className="block w-full py-2.5 rounded-full bg-[#f5b82e] text-neutral-900 text-center text-xs font-bold"
               >
@@ -286,23 +289,23 @@ export default function DisEdgeThemeView({
               <div className="relative rounded-2xl overflow-hidden bg-gradient-to-r from-[#ea8f37] via-[#e6842c] to-[#d97724] text-white px-6 sm:px-12 py-10 sm:py-12">
                 <div className="max-w-3xl space-y-3 relative z-10">
                   <p className="text-xs font-bold uppercase tracking-widest text-white/85">
-                    {et(controls, 'hero_board_line', `${w.board || 'Global Education'} · ${w.years_excellence || 'Academic Excellence'}`)}
+                    {t(controls, 'hero_board_line', copy.edu ? `${w.board || 'Global Education'} · ${w.years_excellence || 'Academic Excellence'}` : (w.tagline || copy.heroPlaceholder))}
                   </p>
                   <h1 className="font-serif text-2xl sm:text-4xl font-bold leading-tight">
-                    {ed('hero_title', w.hero_title || `Shaping Global Citizens at ${w.brand_name}`)}
+                    {ed('hero_title', w.hero_title || (copy.edu ? `Shaping Global Citizens at ${w.brand_name}` : copy.heroPlaceholder))}
                   </h1>
                   <p className="text-xs sm:text-sm text-white/90 leading-relaxed max-w-2xl">
                     {ed('about_description', w.about_description || w.hero_subtitle, 'longtext')}
                   </p>
                   <div className="pt-2 flex flex-wrap items-center gap-3">
                     <Link
-                      to={`/school/${slug}/admissions${qs}`}
+                      to={`${home}/admissions${qs}`}
                       className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#0d2d52] text-white text-xs font-bold hover:opacity-90"
                     >
-                      {et(controls, 'hero_cta_primary', `Apply for ${admissionSession(w)}`)} <ArrowUpRight className="w-4 h-4" />
+                      {t(controls, 'hero_cta_primary', copy.edu ? `Apply for ${admissionSession(w)}` : copy.admissions)} <ArrowUpRight className="w-4 h-4" />
                     </Link>
                     <Link
-                      to={`/school/${slug}/about${qs}`}
+                      to={`${home}/about${qs}`}
                       className="inline-flex items-center gap-1 text-xs font-bold underline underline-offset-4 text-white"
                     >
                       {t(controls, 'hero_cta_secondary', 'Read About Us')}
@@ -319,7 +322,7 @@ export default function DisEdgeThemeView({
               <div className="max-w-6xl mx-auto space-y-10">
                 <div className="flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-10">
                   <p className="text-xs sm:text-sm max-w-xs leading-relaxed text-center sm:text-left" style={{ color: AMBER_SOFT }}>
-                    {et(controls, 'campus_life_intro', 'Building a vibrant community of creative and accomplished learners ready for the world.')}
+                    {t(controls, 'campus_life_intro', copy.edu ? 'Building a vibrant community of creative and accomplished learners ready for the world.' : copy.heroPlaceholder)}
                   </p>
                   <h2 className="font-serif text-4xl sm:text-6xl font-normal leading-[0.95] tracking-tight text-center sm:text-left">
                     {t(controls, 'campus_life_heading_1', 'Campus')}
@@ -332,7 +335,7 @@ export default function DisEdgeThemeView({
                   {CAMPUS_LIFE_CARDS.map((card, ci) => (
                     <Link
                       key={card.title}
-                      to={`/school/${slug}/gallery${qs}`}
+                      to={`${home}/gallery${qs}`}
                       className="group block space-y-3"
                     >
                       <div className="aspect-[16/10] w-full overflow-hidden bg-white/15">
@@ -365,7 +368,7 @@ export default function DisEdgeThemeView({
                         {ts(controls, 'academics_title', txt(controls, 'academics_heading', 'Academic Wings & Facilities'))}
                       </h2>
                     </div>
-                    <Link to={`/school/${slug}/academics${qs}`} className="text-xs font-bold text-[#1c7c54] hover:underline">
+                    <Link to={`${home}/academics${qs}`} className="text-xs font-bold text-[#1c7c54] hover:underline">
                       {t(controls, 'academics_cta', 'Explore Academics →')}
                     </Link>
                   </div>
@@ -689,7 +692,7 @@ export default function DisEdgeThemeView({
       </main>
 
       {customPage && (
-        <CustomPageView page={customPage} controls={controls} category={w?.theme_category || w?.category || 'school'} pal={pal} index={customPage.index} backHref={slug ? `${siteBase || `/school/${slug}`}${qs}` : ''} />
+        <CustomPageView page={customPage} controls={controls} category={w?.category || w?.business_category || w?.theme_category || 'school'} pal={pal} index={customPage.index} backHref={slug ? `${siteBase || home}${qs}` : ''} />
       )}
 
       {!customPage && <PageBlocks w={w} pal={pal} page={activePage} />}

@@ -27,6 +27,7 @@ import { getThemeControls, inquiryPlaceholder, requiredMark } from '../lib/theme
 import { enquiryFieldAttrs, sanitizePhoneInput, validateEnquiryLead } from '../lib/enquiryFormValidation';
 import { showEnquiryReceivedToast } from '../lib/enquiryUiCopy';
 import { siteNav, themeNavItems } from '../lib/siteNav';
+import { siteCopy } from '../lib/siteCategoryCopy';
 import { findPage } from '../lib/sitePages';
 import InlineEditLayer from '../components/themes/InlineEditLayer';
 import CustomPageView from '../components/themes/CustomPageView';
@@ -790,7 +791,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
               </nav>
             </div>
           </header>
-          <CustomPageView page={customPage} controls={controls} category={w?.theme_category || w?.category || 'school'} pal={pal} index={customPage.index} backHref={`${siteBase}${qs}`} />
+          <CustomPageView page={customPage} controls={controls} category={w?.category || w?.theme_category || 'school'} pal={pal} index={customPage.index} backHref={`${siteBase}${qs}`} />
           <SiteFooter w={w} slug={slug} siteBase={siteBase} qs={qs} pal={pal} waHref={waHref} nav={navLinks} variant="light" />
         </div>
       </WebsiteFontScope>
@@ -799,7 +800,9 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
 
   // Ticker items matching DPS top bar
   const tickerItems = [
-    w.admissions_open ? `ADMISSIONS OPEN NOW — ${admissionSession(w)}` : null,
+    w.admissions_open
+      ? `${String(siteCopy(w?.category || site?.category || 'school').admissionsOpen || 'Admissions open').toUpperCase()} — ${admissionSession(w)}`
+      : null,
     w.admission_notice || null,
     ...notices.slice(0, 2).map((n) => n.title),
   ].filter(Boolean);
@@ -1163,7 +1166,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                 <h2 className="text-3xl sm:text-4xl font-black text-neutral-800 uppercase leading-tight tracking-tight text-center">
                   CHOOSE YOUR
                   <br />
-                  ACADEMICS
+                  {String(siteCopy(w?.category || site?.category || 'school').servicesPlural || 'Academics').toUpperCase()}
                 </h2>
 
                 <div className="mt-12 grid grid-cols-1 sm:grid-cols-3 gap-10">
