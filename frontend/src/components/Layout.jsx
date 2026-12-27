@@ -421,11 +421,11 @@ export default function Layout({ children }) {
           { to: '/admin/automation', label: 'Automation & Emails', icon: Workflow, group: 'My Platform' },
           { to: '/admin/security', label: 'Security & Audit', icon: ShieldCheck, group: 'My Platform' },
           { to: '/admin/settings', label: 'Team & Settings', icon: Settings, group: 'My Platform' },
-          { to: '/admin/clients', label: 'Client Control', icon: Building2, tour: 'nav-clients', badge: pendingCount, group: 'Client Operations' },
+          { to: '/admin/plugins', label: 'Plugins & Modules', icon: Blocks, group: 'Client Operations' },
           { to: '/admin/billing', label: 'Billing & Subscriptions', icon: ReceiptIndianRupee, group: 'Client Operations' },
+          { to: '/admin/clients', label: 'Client Control', icon: Building2, tour: 'nav-clients', badge: pendingCount, group: 'Client Operations' },
           { to: '/admin/themes', label: 'Themes & Templates', icon: Palette, group: 'Client Operations' },
           { to: '/admin/website-requests', label: 'Website Requests', icon: Inbox, badge: designRequests, group: 'Client Operations' },
-          { to: '/admin/plugins', label: 'Plugins & Modules', icon: Blocks, group: 'Client Operations' },
           { to: '/admin/ai-studio', label: 'AI Studio', icon: Sparkles, group: 'Client Operations' },
           { to: '/site', label: 'Live Site', icon: ExternalLink, external: true, group: '' },
         ]

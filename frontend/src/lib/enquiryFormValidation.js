@@ -78,6 +78,49 @@ export function validateEnquiryLead({ name, phone, email, message }) {
   return { ok: true };
 }
 
+/** Append theme lead fields (and booking slots) so the inbox message carries the choices. */
+export function composeLeadMessage(contact, { leadFields = [], bookingSlots = false } = {}) {
+  const parts = [];
+  const note = String(contact?.message || '').trim();
+  if (note) parts.push(note);
+  if (bookingSlots) {
+    const date = String(contact?.preferred_date || '').trim();
+    const slot = String(contact?.preferred_slot || '').trim();
+    if (date || slot) parts.push(`Preferred date: ${date} · Preferred slot: ${slot}`);
+  }
+  for (const field of leadFields || []) {
+    const name = String(field?.name || '').trim();
+    const label = String(field?.label || name).trim();
+    const value = String(contact?.[name] || '').trim();
+    if (name && value) parts.push(`${label}: ${value}`);
+  }
+  let message = parts.join('\n').trim();
+  if (message.length < ENQUIRY_LIMITS.messageMin) {
+    const built = (leadFields || [])
+      .map((field) => {
+        const name = String(field?.name || '').trim();
+        const label = String(field?.label || name).trim();
+        const value = String(contact?.[name] || '').trim();
+        return name && value ? `${label}: ${value}` : '';
+      })
+      .filter(Boolean)
+      .join(' · ');
+    if (built) message = built;
+  }
+  return message;
+}
+
+export function missingLeadField(contact, leadFields = []) {
+  for (const field of leadFields || []) {
+    const name = String(field?.name || '').trim();
+    if (!name) continue;
+    if (!String(contact?.[name] || '').trim()) {
+      return `Please choose ${String(field?.label || name).toLowerCase()}.`;
+    }
+  }
+  return '';
+}
+
 export const enquiryFieldAttrs = {
   name: {
     required: true,

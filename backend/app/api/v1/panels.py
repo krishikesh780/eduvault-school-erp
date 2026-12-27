@@ -23,7 +23,7 @@ router = APIRouter(tags=["admin-panels"])
 #
 # Order is the Super Admin's daily priority, read top to bottom in two sections:
 # "My Platform" (the platform's own surfaces and governance) then "Client
-# Operations" (the roster, money and the build tools). Live Site closes the rail
+# Operations" (modules, money, the roster and the build tools). Live Site closes the rail
 # with no header. The `permission` is a global catalog code (`platform.*`), never
 # a role name and never the deprecated `manage_*` flag — the server filters on
 # the caller's `/auth/me.permission_codes` set.
@@ -35,11 +35,11 @@ PANEL_SEED: List[Dict[str, Any]] = [
     {"key": "automation", "label": "Automation & Emails", "path": "/admin/automation", "icon": "Workflow", "permission": "platform.automation.manage", "group": GROUP_PLATFORM, "sort_order": 20},
     {"key": "security", "label": "Security & Audit", "path": "/admin/security", "icon": "ShieldCheck", "permission": "platform.security.manage", "group": GROUP_PLATFORM, "sort_order": 30},
     {"key": "settings", "label": "Team & Settings", "path": "/admin/settings", "icon": "Settings", "permission": "platform.team.manage", "group": GROUP_PLATFORM, "sort_order": 40},
-    {"key": "clients", "label": "Client Control", "path": "/admin/clients", "icon": "Building2", "permission": "platform.tenants.manage", "group": GROUP_CLIENTS, "sort_order": 50},
+    {"key": "plugins", "label": "Plugins & Modules", "path": "/admin/plugins", "icon": "Blocks", "permission": "platform.tenants.manage", "group": GROUP_CLIENTS, "sort_order": 50},
     {"key": "billing", "label": "Billing & Subscriptions", "path": "/admin/billing", "icon": "ReceiptIndianRupee", "permission": "platform.billing.manage", "group": GROUP_CLIENTS, "sort_order": 60},
-    {"key": "themes", "label": "Themes & Templates", "path": "/admin/themes", "icon": "Palette", "permission": "platform.themes.manage", "group": GROUP_CLIENTS, "sort_order": 70},
-    {"key": "website_requests", "label": "Website Requests", "path": "/admin/website-requests", "icon": "Inbox", "permission": "platform.tenants.manage", "group": GROUP_CLIENTS, "sort_order": 80},
-    {"key": "plugins", "label": "Plugins & Modules", "path": "/admin/plugins", "icon": "Blocks", "permission": "platform.tenants.manage", "group": GROUP_CLIENTS, "sort_order": 90},
+    {"key": "clients", "label": "Client Control", "path": "/admin/clients", "icon": "Building2", "permission": "platform.tenants.manage", "group": GROUP_CLIENTS, "sort_order": 70},
+    {"key": "themes", "label": "Themes & Templates", "path": "/admin/themes", "icon": "Palette", "permission": "platform.themes.manage", "group": GROUP_CLIENTS, "sort_order": 80},
+    {"key": "website_requests", "label": "Website Requests", "path": "/admin/website-requests", "icon": "Inbox", "permission": "platform.tenants.manage", "group": GROUP_CLIENTS, "sort_order": 90},
     {"key": "ai_studio", "label": "AI Studio", "path": "/admin/ai-studio", "icon": "Sparkles", "permission": "platform.ai_studio.manage", "group": GROUP_CLIENTS, "sort_order": 100},
     {"key": "live_site", "label": "Live Site", "path": "/site", "icon": "ExternalLink", "permission": "", "group": "", "sort_order": 110, "external": True},
 ]

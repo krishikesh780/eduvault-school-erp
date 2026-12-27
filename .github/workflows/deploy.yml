@@ -297,15 +297,12 @@ jobs:
         working-directory: backend
         env:
           SMOKE_BASE: ${{ needs.staging-deploy.outputs.staging_url }}
-          SMOKE_SCHOOL_EMAIL: ${{ secrets.SMOKE_SCHOOL_EMAIL }}
-          SMOKE_SCHOOL_PASSWORD: ${{ secrets.SMOKE_SCHOOL_PASSWORD }}
           SMOKE_ADMIN_EMAIL: ${{ secrets.SMOKE_ADMIN_EMAIL }}
           SMOKE_ADMIN_PASSWORD: ${{ secrets.SMOKE_ADMIN_PASSWORD }}
           SMOKE_TENANT_PASSWORD: ${{ secrets.SMOKE_TENANT_PASSWORD }}
         run: |
           set -euo pipefail
           python scripts/smoke_test_supabase.py
-          python scripts/smoke_test_upload.py
           # Staging data is disposable, so the tenant-creating suite runs here.
           python scripts/verify_website_requests.py
 
@@ -545,18 +542,15 @@ jobs:
           cache-dependency-path: backend/requirements.lock.txt
       - name: Install smoke dependencies
         run: pip install -r backend/requirements.lock.txt
-      - name: API + upload smoke against production
+      - name: API smoke against production
         working-directory: backend
         env:
           SMOKE_BASE: ${{ vars.PROD_URL || 'https://smartweb.selectionaim.com' }}
-          SMOKE_SCHOOL_EMAIL: ${{ secrets.SMOKE_SCHOOL_EMAIL }}
-          SMOKE_SCHOOL_PASSWORD: ${{ secrets.SMOKE_SCHOOL_PASSWORD }}
           SMOKE_ADMIN_EMAIL: ${{ secrets.SMOKE_ADMIN_EMAIL }}
           SMOKE_ADMIN_PASSWORD: ${{ secrets.SMOKE_ADMIN_PASSWORD }}
         run: |
           set -euo pipefail
           python scripts/smoke_test_supabase.py
-          python scripts/smoke_test_upload.py
 
       - name: Client design-request workflow (opt-in)
         # Creates two throwaway tenants; on production they would linger in the

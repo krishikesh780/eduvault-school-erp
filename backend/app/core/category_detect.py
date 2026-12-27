@@ -9,7 +9,7 @@ public URL prefix).
 
 Two layers of knowledge:
 - the built-in keyword buckets below (every shipped vertical, including the
-  `local` catch-all for restaurants, salons, law firms, retail and travel), and
+  `local` catch-all for law firms, photography, hotels and other unnamed businesses), and
 - per-category `keywords` from the DB catalog, so a Super Admin can teach a new
   vertical without a deploy.
 """
@@ -32,12 +32,13 @@ CATEGORY_KEYWORDS: Dict[str, List[str]] = {
     "coaching": [
         "coaching", "jee", "neet", "cuet", "iit", "test prep", "tuition", "tuitions",
         "batch", "batches", "crash course", "doubt", "mock test", "rank", "air",
-        "foundation course", "study material", "syllabus",
+        "foundation course", "study material", "syllabus", "ielts", "spoken english",
+        "computer training", "ssc", "railway exam",
     ],
     "university": [
         "university", "college", "campus", "b.tech", "btech", "mba", "bca", "mca",
         "ba ", "b.sc", "bsc", "placement", "placements", "semester", "ugc", "aicte",
-        "hostel", "faculty", "research", "degree", "undergraduate", "postgraduate",
+        "faculty", "research", "degree", "undergraduate", "postgraduate",
     ],
     "digital_marketing": [
         "digital marketing", "marketing agency", "seo", "social media", "ppc", "ads",
@@ -79,17 +80,44 @@ CATEGORY_KEYWORDS: Dict[str, List[str]] = {
         "patients", "icu", "emergency", "specialist", "ortho", "dental", "physiotherapy",
         "multispeciality", "pediatric", "gynec", "cardiology", "diagnostic centre",
     ],
-    # Catch-all for everything that is not one of the ten named verticals. It is
+    "factory": [
+        "factory", "factories", "manufacturer", "manufacturers", "manufacturing", "msme",
+        "industrial works", "transformer", "transformers", "electrical panel",
+        "plywood", "plyboard", "fabrication", "welding", "auto parts", "tyre",
+        "machinery", "tiles", "ceramic", "leather", "footwear", "textile",
+        "handloom", "foundry",
+    ],
+    "local_service": [
+        "salon", "salons", "spa", "beauty parlour", "beauty parlor", "hair studio", "makeup",
+        "bridal makeup", "boutique", "boutiques", "tailor", "saree", "restaurant",
+        "restaurants", "cafe", "sweet shop", "bakery", "car wash",
+        "ac repair", "appliance repair",
+    ],
+    "pg": [
+        "pg", "paying guest", "paying-guest", "girls pg", "boys pg", "ladies pg",
+        "hostel", "girls hostel", "boys hostel", "co living", "co-living", "coliving",
+        "shared room", "room rent", "pg accommodation",
+    ],
+    "food": [
+        "tiffin", "tiffins", "tiffin service", "home tiffin", "dabba", "meal plan",
+        "catering", "caterer", "caterers", "cloud kitchen tiffin", "veg tiffin",
+        "lunch box", "home cooked", "mess", "canteen",
+    ],
+    "professional": [
+        "construction", "contractor", "contractors", "interior", "interiors",
+        "aluminium", "aluminum", "glass shop", "glass works", "cctv", "laptop shop",
+        "travel consultant", "visa consultant", "visa",
+    ],
+    # Catch-all for everything that is not one of the named verticals. It is
     # a real category with its own designs, never a silent school fallback.
     "local": [
-        "restaurant", "cafe", "coffee shop", "bakery", "cloud kitchen", "catering",
-        "salon", "spa", "beauty parlour", "beauty parlor", "hair studio", "makeup",
+        "coffee shop", "cloud kitchen",
         "law firm", "advocate", "lawyer", "legal", "chartered firm", "consultant",
-        "retail", "store", "shop", "showroom", "boutique", "jewellery", "jewelry",
-        "travel", "tour", "tours", "trip", "honeymoon", "photography", "photographer",
+        "retail", "store", "shop", "showroom", "jewellery", "jewelry",
+        "tour", "tours", "trip", "honeymoon", "photography", "photographer",
         "photo studio", "event planner", "wedding", "hotel", "resort", "guest house",
-        "plumber", "plumbing", "electrician", "interior", "carpenter", "cleaning",
-        "laundry", "courier", "repair", "printing", "furniture", "hardware",
+        "plumber", "plumbing", "electrician", "carpenter", "cleaning",
+        "laundry", "courier", "printing", "furniture", "hardware",
         "pet clinic", "veterinary", "daycare", "preschool", "driving school",
     ],
 }

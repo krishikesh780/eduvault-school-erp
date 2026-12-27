@@ -54,6 +54,7 @@ from app.core.mailer import current_settings, is_configured
 from app.core.mailer import send_email as send_mail
 from app.core.perm_codes import tenant_designations, tenant_role_presets
 from app.core.storage import read_bytes, repair_media_list, repair_media_url
+from app.core.theme_looks import PREVIOUS_SHIPPED
 from app.db.database import DEFAULT_GALLERY, DEFAULT_PROGRAMS, engine, get_db
 from app.models.auth_models import AuthUser, Role, RolePermission
 from app.models.models import (
@@ -279,6 +280,11 @@ THEME_BLUEPRINT_RECOMMENDATIONS: Dict[str, Dict[str, str]] = {
     "tax": {"template": "trust-first", "reason": "Credentials and client quotes outperform decorative hero art."},
     "gym": {"template": "hero-led", "reason": "Bold transformation imagery plus programme cards drive trial sign-ups."},
     "hospital": {"template": "trust-first", "reason": "Specialities and doctor credibility come before appointment forms."},
+    "factory": {"template": "catalogue", "reason": "Buyers scan the catalogue, certifications and a bulk-quote form before a long intro."},
+    "local_service": {"template": "conversion", "reason": "Rates, a gallery and a booking slot matter more than a long introduction."},
+    "pg": {"template": "conversion", "reason": "Rooms, rent and a visit form matter more than a long introduction."},
+    "food": {"template": "conversion", "reason": "The weekly menu, meal plans and a delivery form matter more than a long introduction."},
+    "professional": {"template": "catalogue", "reason": "Packages and project photos lead; the consultation form follows."},
     "local": {"template": "trust-first", "reason": "For a local business, proof and a way to call or book within one scroll matter more than a long intro."},
 }
 DEFAULT_BLUEPRINT_RECOMMENDATION = {
@@ -299,6 +305,11 @@ CATEGORY_PALETTES: Dict[str, Dict[str, str]] = {
     "tax": {"primary": "#1f2937", "accent": "#38bdf8"},
     "gym": {"primary": "#111827", "accent": "#f97316"},
     "hospital": {"primary": "#0f766e", "accent": "#fb7185"},
+    "factory": {"primary": "#1f2933", "accent": "#f59e0b"},
+    "local_service": {"primary": "#6b2148", "accent": "#f0b429"},
+    "pg": {"primary": "#1e3a5f", "accent": "#c2410c"},
+    "food": {"primary": "#14532d", "accent": "#ea580c"},
+    "professional": {"primary": "#1e293b", "accent": "#38bdf8"},
     "local": {"primary": "#1f2937", "accent": "#f59e0b"},
 }
 
@@ -568,6 +579,184 @@ def seed_website_themes(db: Session) -> None:
                     content_json=json.dumps(content or {}, ensure_ascii=False),
                 )
             )
+            changed = True
+        if changed:
+            db.commit()
+        # Reassign the three specialised local themes only while the row is still
+        # the shipped local seed. Super Admin category edits stay untouched.
+        recategorize = {
+            "local-factory": "factory",
+            "local-salon": "local_service",
+            "local-practice": "professional",
+        }
+        stale_brands = {
+            "local-factory": "Shakti Precision Works",
+            "local-salon": "Nira Salon & Boutique",
+            "local-practice": "Aarav Consult & Projects",
+        }
+        demos = site_categories.theme_demo_payloads()
+        for key, new_cat in recategorize.items():
+            row = db.query(WebsiteTheme).filter(WebsiteTheme.theme_key == key).first()
+            if not row or row.source != "manual" or row.category != "local":
+                continue
+            row.category = new_cat
+            demo = demos.get(key) or {}
+            if row.tag in ("", "Local Business", "Local & Professional"):
+                row.tag = str(demo.get("tag") or row.tag or "")
+            changed = True
+        # Refresh moved demo copy only while the brand is still the previous seed.
+        for key, old_brand in stale_brands.items():
+            row = db.query(WebsiteTheme).filter(WebsiteTheme.theme_key == key).first()
+            if not row or row.source != "manual":
+                continue
+            try:
+                saved = json.loads(row.content_json or "{}")
+            except Exception:
+                saved = {}
+            if not isinstance(saved, dict) or str(saved.get("brand_name") or "") != old_brand:
+                continue
+            demo = demos.get(key) or {}
+            demo_content = demo.get("content") or {}
+            if demo_content:
+                row.content_json = json.dumps(demo_content, ensure_ascii=False)
+                if demo.get("design"):
+                    row.layout_spec_json = json.dumps(demo.get("design") or {}, ensure_ascii=False)
+                changed = True
+        # Refresh the five factory demos only while the brand is still the
+        # previously shipped seed name. Super Admin edits stay untouched.
+        factory_shipped = {
+            "local-factory": "Shree Balaji Transformers & Industrial Works",
+            "factory-industrial": "Surat Switchgear Works",
+            "factory-mill": "Kanpur Ply & Boards",
+            "factory-precision": "Nashik Precision Auto Components",
+            "factory-works": "Ludhiana Steel Fabricators",
+        }
+        for key, shipped_brand in factory_shipped.items():
+            row = db.query(WebsiteTheme).filter(WebsiteTheme.theme_key == key).first()
+            if not row or row.source != "manual":
+                continue
+            try:
+                saved = json.loads(row.content_json or "{}")
+            except Exception:
+                saved = {}
+            if not isinstance(saved, dict) or str(saved.get("brand_name") or "") != shipped_brand:
+                continue
+            demo = demos.get(key) or {}
+            demo_content = demo.get("content") or {}
+            if not demo_content:
+                continue
+            row.label = str(demo.get("label") or row.label or key)
+            row.layout = str(demo.get("layout") or row.layout or "")
+            row.swatch = str(demo.get("swatch") or row.swatch or "")
+            row.accent = str(demo.get("accent") or row.accent or "")
+            images = demo_content.get("images") if isinstance(demo_content.get("images"), dict) else {}
+            row.image = str(images.get("hero_campus") or "")
+            row.content_json = json.dumps(demo_content, ensure_ascii=False)
+            if demo.get("design"):
+                row.layout_spec_json = json.dumps(demo.get("design") or {}, ensure_ascii=False)
+            changed = True
+        # Refresh the first PG demo only while it still carries the Gorakhpur seed brand.
+        pg_row = db.query(WebsiteTheme).filter(WebsiteTheme.theme_key == "pg-rooms").first()
+        if pg_row and pg_row.source == "manual":
+            try:
+                saved_pg = json.loads(pg_row.content_json or "{}")
+            except Exception:
+                saved_pg = {}
+            if isinstance(saved_pg, dict) and str(saved_pg.get("brand_name") or "") == "Ganga Kanya PG, Gorakhpur":
+                demo = demos.get("pg-rooms") or {}
+                demo_content = demo.get("content") or {}
+                if demo_content:
+                    pg_row.label = str(demo.get("label") or pg_row.label or "pg-rooms")
+                    pg_row.description = str(demo.get("description") or pg_row.description or "")
+                    pg_row.layout = str(demo.get("layout") or pg_row.layout or "")
+                    pg_row.swatch = str(demo.get("swatch") or pg_row.swatch or "")
+                    pg_row.accent = str(demo.get("accent") or pg_row.accent or "")
+                    images = demo_content.get("images") if isinstance(demo_content.get("images"), dict) else {}
+                    pg_row.image = str(images.get("hero_campus") or "")
+                    pg_row.content_json = json.dumps(demo_content, ensure_ascii=False)
+                    if demo.get("design"):
+                        pg_row.layout_spec_json = json.dumps(demo.get("design") or {}, ensure_ascii=False)
+                    changed = True
+        # Replace the first shipped food-gallery photos on the new NCR demos.
+        food_image_refresh = {
+            "food-gurgaon": "/stock/pexels-1640772.webp",
+            "food-delhi": "/stock/pexels-1279330.webp",
+        }
+        for key, old_image in food_image_refresh.items():
+            row = db.query(WebsiteTheme).filter(WebsiteTheme.theme_key == key).first()
+            if not row or row.source != "manual" or str(row.image or "") != old_image:
+                continue
+            demo = demos.get(key) or {}
+            demo_content = demo.get("content") or {}
+            if not demo_content:
+                continue
+            images = demo_content.get("images") if isinstance(demo_content.get("images"), dict) else {}
+            row.image = str(images.get("hero_campus") or "")
+            row.content_json = json.dumps(demo_content, ensure_ascii=False)
+            if demo.get("design"):
+                row.layout_spec_json = json.dumps(demo.get("design") or {}, ensure_ascii=False)
+            changed = True
+        # Uniqueness pass: rewrite a catalog theme only while its saved headline
+        # still matches the previous shipped seed. Super Admin copy stays put.
+        demos = site_categories.theme_demo_payloads()
+        for key, previous in PREVIOUS_SHIPPED.items():
+            row = db.query(WebsiteTheme).filter(WebsiteTheme.theme_key == key).first()
+            if not row or row.source != "manual":
+                continue
+            try:
+                saved = json.loads(row.content_json or "{}")
+            except Exception:
+                saved = {}
+            if not isinstance(saved, dict):
+                continue
+            if str(saved.get("hero_title") or "") != str(previous.get("title") or ""):
+                continue
+            try:
+                saved_design = json.loads(row.layout_spec_json or "{}")
+            except Exception:
+                saved_design = {}
+            if isinstance(saved_design, dict) and saved_design.get("programme_layout"):
+                continue
+            demo = demos.get(key) or {}
+            demo_content = demo.get("content") or {}
+            if not demo_content or not demo.get("design"):
+                continue
+            row.label = str(demo.get("label") or row.label or key)
+            row.description = str(demo.get("description") or row.description or "")
+            row.layout = str(demo.get("layout") or row.layout or "")
+            row.swatch = str(demo.get("swatch") or row.swatch or "")
+            row.accent = str(demo.get("accent") or row.accent or "")
+            images = demo_content.get("images") if isinstance(demo_content.get("images"), dict) else {}
+            row.image = str(images.get("hero_campus") or row.image or "")
+            row.content_json = json.dumps(demo_content, ensure_ascii=False)
+            row.layout_spec_json = json.dumps(demo.get("design") or {}, ensure_ascii=False)
+            changed = True
+        # Local catalog photos were briefly taken from the tax stock set.
+        # Replace them only while the uniqueness headline is still the live copy.
+        local_old_images = {
+            "/stock/pexels-8068654.webp",
+            "/stock/pexels-7821551.webp",
+            "/stock/pexels-210990.webp",
+            "/stock/pexels-6963053.webp",
+        }
+        for key in ("local-highstreet", "local-warmth", "local-craft", "local-fresh"):
+            row = db.query(WebsiteTheme).filter(WebsiteTheme.theme_key == key).first()
+            if not row or row.source != "manual" or str(row.image or "") not in local_old_images:
+                continue
+            demo = demos.get(key) or {}
+            demo_content = demo.get("content") or {}
+            try:
+                saved = json.loads(row.content_json or "{}")
+            except Exception:
+                saved = {}
+            if not isinstance(saved, dict) or str(saved.get("hero_title") or "") != str(demo_content.get("hero_title") or ""):
+                continue
+            images = demo_content.get("images") if isinstance(demo_content.get("images"), dict) else {}
+            if not images:
+                continue
+            saved["images"] = images
+            row.image = str(images.get("hero_campus") or "")
+            row.content_json = json.dumps(saved, ensure_ascii=False)
             changed = True
         if changed:
             db.commit()
@@ -2726,6 +2915,19 @@ def _years_excellence_out(site: SchoolWebsite, school: Optional[School] = None) 
     return value
 
 
+def _public_theme_content(theme: Optional[WebsiteTheme]) -> dict:
+    """Nav plus optional hero marks. Live sites still render tenant copy for everything else."""
+    if not theme:
+        return {}
+    raw = _safe_json_obj(theme.content_json) or {}
+    out = {"nav": raw.get("nav") or []}
+    for key in ("hero_badge", "hero_tag"):
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            out[key] = value.strip()
+    return out
+
+
 def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional[Session] = None) -> dict:
     theme = _theme_by_key(db, site.theme_color) if db is not None else None
     theme_key = theme.theme_key if theme else _normalize_theme(site.theme_color, db)
@@ -2758,11 +2960,7 @@ def _site_out(site: SchoolWebsite, school: Optional[School] = None, db: Optional
         "theme_label": (theme.label if theme else "") or "",
         "theme_category": (theme.category if theme else "") or "",
         "theme_design": _localize_stock_media(_safe_json_obj(theme.layout_spec_json)) if theme else {},
-        "theme_content": (
-            {"nav": (_safe_json_obj(theme.content_json) or {}).get("nav") or []}
-            if theme
-            else {}
-        ),
+        "theme_content": _public_theme_content(theme),
         "brand_name": site.brand_name,
         "tagline": site.tagline or "",
         "logo_url": site.logo_url or "",
@@ -8492,6 +8690,11 @@ THEME_NAME_NOUNS = {
     "tax": "Ledger",
     "gym": "Fitness",
     "hospital": "Care",
+    "factory": "Works",
+    "local_service": "Studio",
+    "pg": "PG",
+    "food": "Kitchen",
+    "professional": "Practice",
     "local": "Local",
 }
 

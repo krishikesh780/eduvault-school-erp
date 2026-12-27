@@ -18,6 +18,7 @@ import {
   MapPin,
   Megaphone,
   Menu,
+  MessageCircle,
   Pill,
   Phone,
   Send,
@@ -108,6 +109,11 @@ const CATEGORY_ICONS = {
   pathology: FlaskConical,
   gym: Dumbbell,
   hospital: Stethoscope,
+  factory: Store,
+  local_service: Store,
+  pg: Home,
+  food: Store,
+  professional: Store,
   it_consultancy: Cpu,
   local: Store,
   saas: Megaphone,
@@ -161,6 +167,9 @@ export default function GenericThemeView({
   navItems,
 }) {
   const design = w?.theme_design || {};
+  const bookingSlots = Boolean(design.booking_slots);
+  const leadFields = Array.isArray(design.lead_fields) ? design.lead_fields : [];
+  const stickyContact = Boolean(design.sticky_contact);
   const rawContent = w?.theme_content || {};
   // Sample previews show the theme's own demo copy; a live site NEVER inherits
   // demo copy — every string comes from the tenant's own website record.
@@ -198,7 +207,14 @@ export default function GenericThemeView({
       secondary_cta: '',
     };
   };
-  const content = isSample ? rawContent : liveContent();
+  const live = liveContent();
+  const content = isSample
+    ? rawContent
+    : {
+        ...live,
+        hero_badge: rawContent.hero_badge || live.hero_badge,
+        hero_tag: rawContent.hero_tag || live.hero_tag,
+      };
   const colors = design.colors || {};
   const primary = colors.primary || w?.theme_swatch || pal?.hex || '#0f766e';
   const accent = colors.accent || w?.theme_accent || '#f59e0b';
@@ -227,9 +243,26 @@ export default function GenericThemeView({
   const themeFontInline = fontChoice.isDefault || fontChoice.scope === 'heading' ? font : undefined;
   const pad = DENSITY[design.density] || DENSITY.balanced;
   const navStyle = design.nav_style || 'topbar';
+  const statsStyle = design.stats_style === 'band' || design.stats_style === 'inline' ? design.stats_style : 'strip';
+  const programmeLayout = design.programme_layout === 'list' || design.programme_layout === 'rows' ? design.programme_layout : 'cards';
+  const catalogueCols = [2, 3, 4].includes(Number(design.columns)) ? Number(design.columns) : 3;
+  const galleryCols = [2, 3, 4].includes(Number(design.gallery_columns)) ? Number(design.gallery_columns) : 3;
+  const catalogueGrid =
+    catalogueCols === 2
+      ? 'grid sm:grid-cols-2 gap-4'
+      : catalogueCols === 4
+        ? 'grid sm:grid-cols-2 lg:grid-cols-4 gap-4'
+        : 'grid sm:grid-cols-2 lg:grid-cols-3 gap-4';
+  const galleryGrid =
+    galleryCols === 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : galleryCols === 4
+        ? 'grid-cols-2 md:grid-cols-4'
+        : 'grid-cols-2 md:grid-cols-3';
 
   const [menu, setMenu] = useState(false);
   const [open, setOpen] = useState(0);
+  const [programmeTab, setProgrammeTab] = useState('');
 
   const brand = content.brand_name || w?.brand_name || 'Your Institution';
   // Stock photos matched to this client's own industry; uploads always win.
@@ -238,9 +271,14 @@ export default function GenericThemeView({
     `${w?.theme_label || w?.theme_color || brand}#${design.image_variant || 0}`
   );
   const custom = w?.theme_images && typeof w.theme_images === 'object' ? w.theme_images : {};
+  const fromContent = content.images && typeof content.images === 'object' ? content.images : {};
   const imgs = {};
   SLOT_KEYS.forEach((key) => {
-    imgs[key] = custom[key] ? resolveMediaUrl(custom[key]) : stock[key];
+    imgs[key] = custom[key]
+      ? resolveMediaUrl(custom[key])
+      : fromContent[key]
+        ? resolveMediaUrl(fromContent[key])
+        : stock[key];
   });
   const hero = imgs.hero_campus;
   const stockGallery = SLOT_KEYS.slice(1).map((key) => imgs[key]);
@@ -393,6 +431,13 @@ export default function GenericThemeView({
     });
     return order.map((name) => ({ name, items: map.get(name) }));
   }, [programmes]);
+  const tabbedGroups = Boolean(design.programme_tabs) && programmeGroups ? programmeGroups : null;
+  const activeTab = tabbedGroups
+    ? (tabbedGroups.some((group) => group.name === programmeTab) ? programmeTab : tabbedGroups[0].name)
+    : '';
+  const visibleProgrammeGroups = tabbedGroups
+    ? tabbedGroups.filter((group) => group.name === activeTab)
+    : programmeGroups;
   const ProgrammeIcon = categoryIcon(siteCat);
 
   /**
@@ -509,6 +554,13 @@ export default function GenericThemeView({
   const secondaryCta = isSample
     ? content.secondary_cta || 'Enquire Now'
     : customText('hero_cta_secondary') || content.secondary_cta || (isEduSite ? 'Apply online' : 'Contact us');
+  // Sample previews keep the theme's own CTA and section title. Catalog defaults
+  // such as "Apply for 2026–27" or "Programmes" apply only on a live client site.
+  const sampleOrControl = (key, fallback) => {
+    if (!isSample) return t(controls, key, fallback);
+    const custom = controls?.texts?.[key];
+    return custom && String(custom).trim() ? custom : fallback;
+  };
   // Pharmacy sites have no admissions section: their secondary action opens the
   // public price list instead of scrolling to an anchor that never renders.
   const secondaryHref =
@@ -528,18 +580,35 @@ export default function GenericThemeView({
     const variant = design.hero_style || 'split';
     const title = content.hero_title || w?.hero_title || brand;
     const subtitle = content.hero_subtitle || w?.hero_subtitle || content.tagline || '';
+    const heroBadge = String(content.hero_badge || '').trim();
+    const heroTag = String(content.hero_tag || '').trim();
+    const heroMarks = (tone) => (heroBadge || heroTag) ? (
+      <div className={`mt-3 flex flex-wrap gap-2 ${tone === 'center' ? 'justify-center' : ''}`}>
+        {heroBadge ? (
+          <span className="inline-flex px-3 py-1 text-[11px] font-black uppercase tracking-wide" style={{ background: tone === 'dark' ? accent : `${accent}22`, color: tone === 'dark' ? '#111' : primaryInk, borderRadius: radius }}>
+            {heroBadge}
+          </span>
+        ) : null}
+        {heroTag ? (
+          <span className="inline-flex px-3 py-1 text-[11px] font-bold uppercase tracking-wide border" style={{ borderColor: tone === 'dark' ? 'rgba(255,255,255,0.55)' : `${primary}33`, color: tone === 'dark' ? '#fff' : primaryInk, borderRadius: radius }}>
+            {heroTag}
+          </span>
+        ) : null}
+      </div>
+    ) : null;
     if (variant === 'minimal') {
       return (
         <section id="hero" className="px-5 sm:px-10 pt-16 pb-12" style={{ background: `linear-gradient(180deg, ${surface}, #fff)` }}>
           <div className="max-w-4xl mx-auto text-center">
             <h1 className="text-3xl sm:text-5xl font-black leading-tight" style={{ color: ink }}>{et('hero_title', title)}</h1>
+            {heroMarks('center')}
             <p className="mt-4 text-sm sm:text-base opacity-70 max-w-2xl mx-auto">{et('hero_subtitle', subtitle, 'longtext')}</p>
             <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
               <a href={waHref || `#contact`} className="px-6 py-3 text-sm font-bold" style={{ background: solid, color: onSolid, borderRadius: radius }}>
-                {t(controls, 'hero_cta_primary', primaryCta)}
+                {sampleOrControl('hero_cta_primary', primaryCta)}
               </a>
               <a href={secondaryHref} className="px-6 py-3 text-sm font-bold border" style={{ borderColor: primaryInk, color: primaryInk, borderRadius: radius }}>
-                {t(controls, 'hero_cta_secondary', secondaryCta)}
+                {sampleOrControl('hero_cta_secondary', secondaryCta)}
               </a>
             </div>
           </div>
@@ -557,10 +626,11 @@ export default function GenericThemeView({
               {et('tagline', content.tagline || (isEduSite ? 'Welcome' : 'Talk to our team'))}
             </span>
             <h1 className="mt-4 text-3xl sm:text-5xl font-black leading-tight">{et('hero_title', title)}</h1>
+            {heroMarks('dark')}
             <p className="mt-4 text-sm sm:text-base text-white/85 max-w-xl">{et('hero_subtitle', subtitle, 'longtext')}</p>
             <div className="mt-7 flex flex-wrap gap-3">
-              <a href="#contact" className="px-6 py-3 text-sm font-bold" style={{ background: accent, color: '#111', borderRadius: radius }}>{t(controls, 'hero_cta_primary', primaryCta)}</a>
-              <a href={secondaryHref} className="px-6 py-3 text-sm font-bold border border-white/60 text-white" style={{ borderRadius: radius }}>{t(controls, 'hero_cta_secondary', secondaryCta)}</a>
+              <a href="#contact" className="px-6 py-3 text-sm font-bold" style={{ background: accent, color: '#111', borderRadius: radius }}>{sampleOrControl('hero_cta_primary', primaryCta)}</a>
+              <a href={secondaryHref} className="px-6 py-3 text-sm font-bold border border-white/60 text-white" style={{ borderRadius: radius }}>{sampleOrControl('hero_cta_secondary', secondaryCta)}</a>
             </div>
           </div>
         </section>
@@ -572,10 +642,11 @@ export default function GenericThemeView({
         <section id="hero" className="px-5 sm:px-10 pt-14 pb-16" style={{ background: `linear-gradient(135deg, ${solid}, ${accentSolid})` }}>
           <div className="max-w-6xl mx-auto text-white">
             <h1 className="text-3xl sm:text-5xl font-black leading-tight max-w-3xl">{et('hero_title', title)}</h1>
+            {heroMarks('dark')}
             <p className="mt-4 text-sm sm:text-base text-white/85 max-w-2xl">{et('hero_subtitle', subtitle, 'longtext')}</p>
             <div className="mt-7 flex flex-wrap gap-3">
-              <a href="#contact" className="px-6 py-3 text-sm font-bold" style={{ background: '#fff', color: primaryInk, borderRadius: radius }}>{t(controls, 'hero_cta_primary', primaryCta)}</a>
-              <a href={secondaryHref} className="px-6 py-3 text-sm font-bold border border-white/70 text-white" style={{ borderRadius: radius }}>{t(controls, 'hero_cta_secondary', secondaryCta)}</a>
+              <a href="#contact" className="px-6 py-3 text-sm font-bold" style={{ background: '#fff', color: primaryInk, borderRadius: radius }}>{sampleOrControl('hero_cta_primary', primaryCta)}</a>
+              <a href={secondaryHref} className="px-6 py-3 text-sm font-bold border border-white/70 text-white" style={{ borderRadius: radius }}>{sampleOrControl('hero_cta_secondary', secondaryCta)}</a>
             </div>
             <div className="mt-9 grid grid-cols-3 gap-2 sm:gap-3">
               {[imgs.classroom, imgs.admissions, imgs.campus_life].map((src, i) => (
@@ -604,10 +675,11 @@ export default function GenericThemeView({
               {et('tagline', content.tagline || (isEduSite ? 'Welcome' : 'Talk to our team'))}
             </span>
             <h1 className="mt-4 text-3xl sm:text-5xl font-black leading-tight" style={{ color: ink }}>{et('hero_title', title)}</h1>
+            {heroMarks('left')}
             <p className="mt-4 text-sm sm:text-base opacity-70">{et('hero_subtitle', subtitle, 'longtext')}</p>
             <div className="mt-7 flex flex-wrap gap-3">
-              <a href="#contact" className="px-6 py-3 text-sm font-bold" style={{ background: solid, color: onSolid, borderRadius: radius }}>{t(controls, 'hero_cta_primary', primaryCta)}</a>
-              <a href={secondaryHref} className="px-6 py-3 text-sm font-bold border" style={{ borderColor: primaryInk, color: primaryInk, borderRadius: radius }}>{t(controls, 'hero_cta_secondary', secondaryCta)}</a>
+              <a href="#contact" className="px-6 py-3 text-sm font-bold" style={{ background: solid, color: onSolid, borderRadius: radius }}>{sampleOrControl('hero_cta_primary', primaryCta)}</a>
+              <a href={secondaryHref} className="px-6 py-3 text-sm font-bold border" style={{ borderColor: primaryInk, color: primaryInk, borderRadius: radius }}>{sampleOrControl('hero_cta_secondary', secondaryCta)}</a>
             </div>
             {(highlights.length > 0 || editMode) && (() => {
               // Repeatable: the client can add / remove hero bullet points.
@@ -632,6 +704,46 @@ export default function GenericThemeView({
     );
   }
 
+  const programmeWrap = programmeLayout === 'cards' ? catalogueGrid : 'grid gap-2';
+  const renderProgrammeItem = (p, pi) => {
+    if (programmeLayout === 'list') {
+      return (
+        <div key={`${pi}-${p.title || pi}`} className="relative group flex items-start gap-3 bg-white px-4 py-3 border-b" style={{ borderColor: `${primary}22` }}>
+          {programmesCol.tools(pi)}
+          {programmeIconBadge(pi)}
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold" style={{ color: ink }}>{ed(`programs.${pi}.title`, p.title)}</h3>
+            <p className="mt-1 text-[12px] leading-relaxed opacity-65">{ed(`programs.${pi}.description`, p.description, 'longtext')}</p>
+            {p.meta && <div className="mt-1 text-[10px] font-bold uppercase tracking-wide" style={{ color: primaryInk }}>{ed(`programs.${pi}.meta`, p.meta)}</div>}
+          </div>
+        </div>
+      );
+    }
+    if (programmeLayout === 'rows') {
+      return (
+        <div key={`${pi}-${p.title || pi}`} className="relative group grid grid-cols-[1fr_auto] gap-3 items-start py-3 border-b" style={{ borderColor: `${primary}22` }}>
+          {programmesCol.tools(pi)}
+          <div className="min-w-0">
+            <h3 className="text-sm font-bold" style={{ color: ink }}>{ed(`programs.${pi}.title`, p.title)}</h3>
+            <p className="mt-1 text-[12px] leading-relaxed opacity-65">{ed(`programs.${pi}.description`, p.description, 'longtext')}</p>
+          </div>
+          {p.meta ? (
+            <div className="text-xs font-black whitespace-nowrap" style={{ color: primaryInk }}>{ed(`programs.${pi}.meta`, p.meta)}</div>
+          ) : <span />}
+        </div>
+      );
+    }
+    return (
+      <div key={`${pi}-${p.title || pi}`} className="relative group bg-white p-5 border" style={{ borderRadius: radius, borderColor: `${primary}22` }}>
+        {programmesCol.tools(pi)}
+        {programmeIconBadge(pi)}
+        <h3 className="mt-3 text-sm font-bold" style={{ color: ink }}>{ed(`programs.${pi}.title`, p.title)}</h3>
+        <p className="mt-1 text-[12px] leading-relaxed opacity-65">{ed(`programs.${pi}.description`, p.description, 'longtext')}</p>
+        {p.meta && <div className="mt-2 text-[10px] font-bold uppercase tracking-wide" style={{ color: primaryInk }}>{ed(`programs.${pi}.meta`, p.meta)}</div>}
+      </div>
+    );
+  };
+
   function renderSection(id) {
     const ctlKey = controlKeys[id];
     if (ctlKey && !sectionOn(controls, ctlKey)) return null;
@@ -639,24 +751,39 @@ export default function GenericThemeView({
       case 'hero':
         return renderHero();
       case 'trust-stats':
-      case 'stats':
+      case 'stats': {
+        const bandStats = statsStyle === 'band';
+        const inlineStats = statsStyle === 'inline';
         return statsCol.rows.length ? (
-          <section key={id} id={id} className="px-5 sm:px-10 py-8" style={{ background: `${primary}0d` }}>
-            <div {...statsCol.attrs} className="max-w-6xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-4">
+          <section
+            key={id}
+            id={id}
+            className={`px-5 sm:px-10 ${inlineStats ? 'py-5' : 'py-8'}`}
+            style={{ background: bandStats ? solid : inlineStats ? 'transparent' : `${primary}0d` }}
+          >
+            <div
+              {...statsCol.attrs}
+              className={
+                inlineStats
+                  ? 'max-w-6xl mx-auto flex flex-wrap items-end gap-x-8 gap-y-3'
+                  : 'max-w-6xl mx-auto grid grid-cols-2 md:grid-cols-4 gap-4'
+              }
+            >
               {statsCol.rows
                 .map((s, si) => ({ s, si }))
                 .filter(({ si }) => !isPathHidden(controls, `stats.${si}`))
                 .map(({ s, si }) => (
-                <div key={`${si}-${s.label}`} className="relative group text-center">
+                <div key={`${si}-${s.label}`} className={`relative group ${inlineStats ? 'text-left' : 'text-center'}`}>
                   {statsCol.tools(si)}
-                  <div className="text-2xl font-black" style={{ color: primaryInk }}>{ec(`stats.${si}.value`, s.value)}</div>
-                  <div className="text-[11px] font-semibold opacity-60 uppercase tracking-wide">{ec(`stats.${si}.label`, s.label)}</div>
+                  <div className="text-2xl font-black" style={{ color: bandStats ? onSolid : primaryInk }}>{ec(`stats.${si}.value`, s.value)}</div>
+                  <div className={`text-[11px] font-semibold uppercase tracking-wide ${bandStats ? '' : 'opacity-60'}`} style={bandStats ? { color: onSolid, opacity: 0.82 } : undefined}>{ec(`stats.${si}.label`, s.label)}</div>
                 </div>
               ))}
-              {statsCol.addTile('text-center')}
+              {statsCol.addTile(inlineStats ? 'text-left' : 'text-center')}
             </div>
           </section>
         ) : null;
+      }
       case 'about':
         return (
           <section key={id} id="about" className={`px-5 sm:px-10 ${pad}`}>
@@ -707,11 +834,31 @@ export default function GenericThemeView({
           <section key={id} id="programmes" className={`px-5 sm:px-10 ${pad}`} style={{ background: surface === '#ffffff' ? '#fbfbfd' : surface }}>
             <div className="max-w-6xl mx-auto">
               <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>
-                {t(controls, 'programmes_title', programmesHeading)}
+                {sampleOrControl('programmes_title', programmesHeading)}
               </h2>
-              {programmeGroups ? (
+              {visibleProgrammeGroups ? (
                 <div className="mt-6 space-y-8">
-                  {programmeGroups.map((group) => (
+                  {tabbedGroups ? (
+                    <div className="flex flex-wrap gap-2">
+                      {tabbedGroups.map((group) => (
+                        <button
+                          key={group.name}
+                          type="button"
+                          onClick={() => setProgrammeTab(group.name)}
+                          className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide border"
+                          style={{
+                            borderRadius: radius,
+                            borderColor: activeTab === group.name ? primary : `${primary}33`,
+                            background: activeTab === group.name ? solid : '#fff',
+                            color: activeTab === group.name ? onSolid : primaryInk,
+                          }}
+                        >
+                          {group.name}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                  {visibleProgrammeGroups.map((group) => (
                     <div key={group.name} id={`cat-${anchorSlug(group.name)}`} className="scroll-mt-28">
                       <div className="flex items-center gap-2 mb-3">
                         <span className="w-1.5 h-4 rounded-full" style={{ background: accent }} />
@@ -720,25 +867,13 @@ export default function GenericThemeView({
                         </h3>
                         <span className="text-[10px] font-bold opacity-40" aria-hidden="true">{group.items.length}</span>
                       </div>
-                      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      <div className={programmeWrap}>
                         {group.items.map((p, i) => {
                           // Rows removed with the old element Remove button linger as
                           // hidden index paths — skip them, never render an empty card.
                           const pi = programmes.indexOf(p);
                           if (pi < 0 || programmesCol.isRowHidden(pi)) return null;
-                          return (
-                          <div key={`${pi}-${p.title || i}`} className="relative group bg-white p-5 border" style={{ borderRadius: radius, borderColor: `${primary}22` }}>
-                            {programmesCol.tools(pi)}
-                            {programmeIconBadge(pi)}
-                            <h3 className="mt-3 text-sm font-bold" style={{ color: ink }}>
-                              {ed(`programs.${pi}.title`, p.title)}
-                            </h3>
-                            <p className="mt-1 text-[12px] leading-relaxed opacity-65">
-                              {ed(`programs.${pi}.description`, p.description, 'longtext')}
-                            </p>
-                            {p.meta && <div className="mt-2 text-[10px] font-bold uppercase tracking-wide" style={{ color: primaryInk }}>{ed(`programs.${pi}.meta`, p.meta)}</div>}
-                          </div>
-                          );
+                          return renderProgrammeItem(p, pi);
                         })}
                       </div>
                     </div>
@@ -746,19 +881,11 @@ export default function GenericThemeView({
                   {programmesCol.addTile('w-full mt-2')}
                 </div>
               ) : (
-                <div {...programmesCol.attrs} className="mt-6 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div {...programmesCol.attrs} className={`mt-6 ${programmeWrap}`}>
                   {programmes
                     .map((p, i) => ({ p, i }))
                     .filter(({ i }) => !programmesCol.isRowHidden(i))
-                    .map(({ p, i }) => (
-                    <div key={`${i}-${p.title}`} className="relative group bg-white p-5 border" style={{ borderRadius: radius, borderColor: `${primary}22` }}>
-                      {programmesCol.tools(i)}
-                      {programmeIconBadge(i)}
-                      <h3 className="mt-3 text-sm font-bold" style={{ color: ink }}>{ed(`programs.${i}.title`, p.title)}</h3>
-                      <p className="mt-1 text-[12px] leading-relaxed opacity-65">{ed(`programs.${i}.description`, p.description, 'longtext')}</p>
-                      {p.meta && <div className="mt-2 text-[10px] font-bold uppercase tracking-wide" style={{ color: primaryInk }}>{ed(`programs.${i}.meta`, p.meta)}</div>}
-                    </div>
-                  ))}
+                    .map(({ p, i }) => renderProgrammeItem(p, i))}
                   {programmesCol.addTile()}
                 </div>
               )}
@@ -806,7 +933,7 @@ export default function GenericThemeView({
             <div className="max-w-6xl mx-auto">
               <h2 className="text-2xl sm:text-3xl font-black" style={{ color: ink }}>{t(controls, 'site_gallery_title', galleryHeading)}</h2>
               {titles.gallery_sub && <p className="mt-2 text-sm opacity-65">{et('gallery_sub', titles.gallery_sub)}</p>}
-              <div {...tileAttrs} className={`mt-6 grid gap-3 ${isPlainGallery ? 'grid-cols-1' : 'grid-cols-2 md:grid-cols-3'}`}>
+              <div {...tileAttrs} className={`mt-6 grid gap-3 ${isPlainGallery ? 'grid-cols-1' : galleryGrid}`}>
                 {tiles.map((p) => (
                   <div
                     key={p.i}
@@ -943,6 +1070,8 @@ export default function GenericThemeView({
                   t={t}
                   controls={controls}
                   isSample={isSample}
+                  bookingSlots={bookingSlots}
+                  leadFields={leadFields}
                 />
               ) : (
                 <>
@@ -1091,7 +1220,7 @@ export default function GenericThemeView({
   return (
     <div
       style={shellStyle}
-      className={editMode ? 'site-edit-mode' : undefined}
+      className={`${editMode ? 'site-edit-mode' : ''} ${stickyContact ? 'pb-16 md:pb-0' : ''}`.trim() || undefined}
       // The inline editor reads the saved look from these attributes, so a live
       // site shows its current brand colour / section colours when editing
       // (not just the theme-preview page).
@@ -1154,7 +1283,7 @@ export default function GenericThemeView({
 
           <div className="flex items-center gap-2">
             <a href={waHref || `#contact`} className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold" style={{ background: solid, color: onSolid, borderRadius: radius }}>
-              {t(controls, 'hero_cta_primary', primaryCta)} <ArrowRight className="w-3.5 h-3.5" />
+              {sampleOrControl('hero_cta_primary', primaryCta)} <ArrowRight className="w-3.5 h-3.5" />
             </a>
             <NavLoginButton to="/login" color={primaryInk} controls={controls} size="sm" className="hidden sm:inline-flex" />
             <button type="button" onClick={() => setMenu((v) => !v)} className="lg:hidden p-2 rounded-lg border" style={{ borderColor: `${primary}33`, color: primaryInk }}>
@@ -1250,6 +1379,24 @@ export default function GenericThemeView({
       {sectionOn(controls, 'footer') && (
         <SiteFooter w={w || {}} slug={slug} siteBase={siteBase} qs={qs} pal={pal} waHref={waHref} nav={navLinks} variant="minimal" sampleNote={isSample ? (content.footer_note || '') : ''} />
       )}
+      {stickyContact ? (
+        <div className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t bg-white/95 backdrop-blur px-3 py-2 flex gap-2">
+          <a
+            href={`tel:${String(w?.phone || content.contact?.phone || '').replace(/\s+/g, '')}`}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 text-xs font-extrabold uppercase tracking-wide"
+            style={{ background: solid, color: onSolid, borderRadius: radius }}
+          >
+            <Phone className="w-3.5 h-3.5" /> Call
+          </a>
+          <a
+            href={waHref || (String(w?.whatsapp || w?.phone || content.contact?.phone || '').replace(/\D/g, '') ? `https://wa.me/${String(w?.whatsapp || w?.phone || content.contact?.phone || '').replace(/\D/g, '')}` : '#contact')}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 text-xs font-extrabold uppercase tracking-wide border"
+            style={{ borderColor: primaryInk, color: primaryInk, borderRadius: radius }}
+          >
+            <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+          </a>
+        </div>
+      ) : null}
     </div>
   );
 }

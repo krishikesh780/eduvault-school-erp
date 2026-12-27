@@ -24,7 +24,7 @@ import { brandColorOverride, resolveFontChoice } from '../lib/siteFonts';
 import { getThemeImages } from '../lib/themeImages';
 import { mapEmbedUrl } from '../lib/mapEmbed';
 import { getThemeControls, inquiryPlaceholder, requiredMark } from '../lib/themeControls';
-import { enquiryFieldAttrs, sanitizePhoneInput, validateEnquiryLead } from '../lib/enquiryFormValidation';
+import { composeLeadMessage, enquiryFieldAttrs, missingLeadField, sanitizePhoneInput, validateEnquiryLead } from '../lib/enquiryFormValidation';
 import { showEnquiryReceivedToast } from '../lib/enquiryUiCopy';
 import { siteNav, themeNavItems } from '../lib/siteNav';
 import { siteCopy } from '../lib/siteCategoryCopy';
@@ -196,7 +196,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
   const [submittingAdm, setSubmittingAdm] = useState(false);
   const [submittedRef, setSubmittedRef] = useState('');
 
-  const [contact, setContact] = useState({ name: '', phone: '', email: '', message: '' });
+  const [contact, setContact] = useState({ name: '', phone: '', email: '', message: '', preferred_date: '', preferred_slot: '' });
   const [sendingContact, setSendingContact] = useState(false);
   const [contactDone, setContactDone] = useState(false);
   const [contactDoneMessage, setContactDoneMessage] = useState('');
@@ -434,7 +434,28 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
       toast.info('This is a sample preview — demo enquiries are disabled.');
       return;
     }
-    const check = validateEnquiryLead(contact);
+    const bookingSlots = Boolean(data?.website?.theme_design?.booking_slots);
+    const leadFields = Array.isArray(data?.website?.theme_design?.lead_fields)
+      ? data.website.theme_design.lead_fields
+      : [];
+    if (bookingSlots && !String(contact.preferred_date || '').trim()) {
+      setContactFormError('Please choose a preferred date.');
+      setContactDone(false);
+      return;
+    }
+    if (bookingSlots && !String(contact.preferred_slot || '').trim()) {
+      setContactFormError('Please choose a preferred time slot.');
+      setContactDone(false);
+      return;
+    }
+    const leadGap = missingLeadField(contact, leadFields);
+    if (leadGap) {
+      setContactFormError(leadGap);
+      setContactDone(false);
+      return;
+    }
+    const message = composeLeadMessage(contact, { leadFields, bookingSlots });
+    const check = validateEnquiryLead({ ...contact, message });
     if (!check.ok) {
       setContactFormError(check.error);
       setContactDone(false);
@@ -448,7 +469,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
         name: contact.name,
         phone: contact.phone,
         email: contact.email,
-        message: contact.message,
+        message,
         source_page: activePage === 'contact' ? 'contact' : 'school_website',
       };
       const res = await fetch(`/api/v1/public/school/${slug}/inquiry`, {
@@ -458,7 +479,7 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Unable to send');
-      setContact({ name: '', phone: '', email: '', message: '' });
+      setContact({ name: '', phone: '', email: '', message: '', preferred_date: '', preferred_slot: '' });
       setContactDone(false);
       showEnquiryReceivedToast(toast, json, data?.website?.brand_name);
     } catch (err) {
@@ -1700,6 +1721,8 @@ export default function PublicSchoolWebsitePage({ slugOverride = '' }) {
                   t={t}
                   controls={controls}
                   isSample={sampleMode}
+                  bookingSlots={Boolean(w.theme_design?.booking_slots)}
+                  leadFields={Array.isArray(w.theme_design?.lead_fields) ? w.theme_design.lead_fields : []}
                 />
               )}
             </section>

@@ -143,6 +143,61 @@ _STRUCTURE: Dict[str, Dict[str, Any]] = {
         "module_labels": {"admissions": "Test Bookings", "notices": "Announcements", "inquiries": "Enquiries"},
         "module_groups": {},
     },
+    "factory": {
+        "emoji": "🏭",
+        "edu": False,
+        "module_keys": [],
+        "module_labels": {
+            "admissions": "Bulk Quotes",
+            "notices": "Dispatch Updates",
+            "inquiries": "Buyer Enquiries",
+        },
+        "module_groups": {},
+    },
+    "local_service": {
+        "emoji": "💇",
+        "edu": False,
+        "module_keys": [],
+        "module_labels": {
+            "admissions": "Bookings",
+            "notices": "Studio Updates",
+            "inquiries": "Booking Enquiries",
+        },
+        "module_groups": {},
+    },
+    "pg": {
+        "emoji": "🏠",
+        "edu": False,
+        "module_keys": [],
+        "module_labels": {
+            "admissions": "Room Visits",
+            "notices": "PG Notices",
+            "inquiries": "Stay Enquiries",
+        },
+        "module_groups": {},
+    },
+    "food": {
+        "emoji": "🍱",
+        "edu": False,
+        "module_keys": [],
+        "module_labels": {
+            "admissions": "Meal Plans",
+            "notices": "Kitchen Updates",
+            "inquiries": "Order Enquiries",
+        },
+        "module_groups": {},
+    },
+    "professional": {
+        "emoji": "🧰",
+        "edu": False,
+        "module_keys": [],
+        "module_labels": {
+            "admissions": "Consultations",
+            "notices": "Project Updates",
+            "inquiries": "Consultation Leads",
+        },
+        "module_groups": {},
+    },
     "local": {
         "emoji": "🏪",
         "edu": False,

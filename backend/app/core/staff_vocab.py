@@ -161,6 +161,24 @@ _ESSENTIAL_LABELS: Dict[str, Dict[str, str]] = {
         "enquiry_desk": "Lead Desk",
         "team_admin": "Agency Admin",
     },
+    "factory": {
+        "website_editor": "Website & Content",
+        "notice_publisher": "Dispatch Updates",
+        "enquiry_desk": "Buyer Enquiry",
+        "team_admin": "Works Admin",
+    },
+    "local_service": {
+        "website_editor": "Website & Content",
+        "notice_publisher": "Studio Updates",
+        "enquiry_desk": "Booking Desk",
+        "team_admin": "Studio Admin",
+    },
+    "professional": {
+        "website_editor": "Website & Content",
+        "notice_publisher": "Project Updates",
+        "enquiry_desk": "Consultation Desk",
+        "team_admin": "Practice Admin",
+    },
 }
 
 # Enquiry wording per vertical: (view label, reply label, group label).
@@ -175,6 +193,11 @@ _INQUIRY_COPY: Dict[str, tuple] = {
     "tax": ("View client enquiries", "Reply / convert enquiries", "Enquiries"),
     "real_estate": ("View property enquiries", "Reply / convert enquiries", "Enquiries"),
     "digital_marketing": ("View lead enquiries", "Reply / convert enquiries", "Enquiries"),
+    "factory": ("View buyer enquiries", "Reply / convert enquiries", "Buyer Enquiries"),
+    "local_service": ("View booking enquiries", "Reply / convert enquiries", "Enquiries"),
+    "professional": ("View consultation leads", "Reply / convert enquiries", "Enquiries"),
+    "pg": ("View stay enquiries", "Reply / convert enquiries", "Enquiries"),
+    "food": ("View order enquiries", "Reply / convert enquiries", "Enquiries"),
 }
 
 _ESSENTIAL_DEFAULT_LABELS = {

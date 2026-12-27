@@ -3,7 +3,7 @@
 Single source of truth for:
 - the category pickers in Super Admin (AI theme designer, client control)
 - the categorized Design Portfolio on the public landing page
-- the shipped starter themes (4 production-ready designs per category)
+- the shipped starter themes (ready-made designs per category)
 
 Each starter theme is a full `layout_spec` + demo `content` payload, so it renders
 through `GenericThemeView` with zero React changes and can be previewed without a
@@ -13,6 +13,17 @@ real client (see `GET /public/theme-samples/{key}`).
 from __future__ import annotations
 
 from typing import Any, Dict, List
+
+from app.core.lead_theme_variants import (
+    EXTRA_COACHING_VARIANTS,
+    EXTRA_PATHOLOGY_VARIANTS,
+    FACTORY_VARIANTS,
+    FOOD_VARIANTS,
+    LOCAL_SERVICE_VARIANTS,
+    PG_VARIANTS,
+    PROFESSIONAL_VARIANTS,
+)
+from app.core.theme_looks import apply_theme_look
 
 # ---------------------------------------------------------------------------
 # Category catalog (order drives the portfolio tabs)
@@ -85,10 +96,40 @@ CATEGORIES: List[Dict[str, str]] = [
         "blurb": "Hospitals, clinics and polyclinics with departments, doctors and appointments.",
     },
     {
+        "key": "factory",
+        "label": "MSME Factory",
+        "short": "Factory / Manufacturer",
+        "blurb": "Transformer, panel, mill, fabrication and auto-parts units with catalogues and bulk quotes.",
+    },
+    {
+        "key": "local_service",
+        "label": "Salon & Local Service",
+        "short": "Salon / Local Service",
+        "blurb": "Salons, boutiques, restaurants, car wash and appliance repair with rates and booking.",
+    },
+    {
+        "key": "professional",
+        "label": "Solo Professional",
+        "short": "Trade / Professional",
+        "blurb": "Construction, interiors, glass, CCTV, laptop and travel practices with packages and portfolios.",
+    },
+    {
+        "key": "pg",
+        "label": "PG & Hostel",
+        "short": "PG / Hostel",
+        "blurb": "Paying-guest homes and hostels with room types, rent, amenities and visit bookings.",
+    },
+    {
+        "key": "food",
+        "label": "Food, Tiffin & Catering",
+        "short": "Food / Tiffin",
+        "blurb": "Home tiffin kitchens and caterers with weekly menus, meal plans and delivery areas.",
+    },
+    {
         "key": "local",
         "label": "Local & Professional",
         "short": "Local Business",
-        "blurb": "Restaurants, salons, retail, law firms, travel, home services and every other local business.",
+        "blurb": "Law firms, photography, hotels and every other local business not covered by a named vertical.",
     },
 ]
 
@@ -115,7 +156,12 @@ CATEGORY_GROUP: Dict[str, str] = {
     "it_consultancy": "Business & finance",
     "real_estate": "Business & finance",
     "gym": "Local & lifestyle",
+    "local_service": "Local & lifestyle",
     "local": "Local & lifestyle",
+    "factory": "Business & finance",
+    "professional": "Business & finance",
+    "pg": "Local & lifestyle",
+    "food": "Local & lifestyle",
 }
 DEFAULT_CATEGORY_GROUP = "Business & services"
 
@@ -507,6 +553,99 @@ CATEGORY_COPY: Dict[str, Dict[str, Any]] = {
         "footer_note": "Walk in or book a home visit · Same-day slots available.",
         "sections_titles": {"programmes": "What We Offer", "gallery": "Our Work", "faq": "Common Questions"},
     },
+    "factory": {
+        "brand": "Shree Balaji Transformers & Industrial Works",
+        "tagline": "Product catalogue and bulk buyer quotes",
+        "hero_title": "MSME manufacturing with a catalogue buyers can quote from",
+        "hero_subtitle": "Transformers, panels, sheet-metal and machined parts for OEMs and traders. Share quantity, drawing and delivery city — the sales desk sends a bulk quote.",
+        "primary_cta": "Request Bulk Quote",
+        "secondary_cta": "WhatsApp Sales",
+        "nav": _nav("Home", "Capabilities", "Catalogue", "Gallery", "Quote", "Contact"),
+        "about_title": "Factory capabilities and certifications",
+        "about": "The unit runs winding, CNC, laser cutting and powder coating under one roof. Incoming material is checked against the drawing, and every dispatch lot carries an inspection sheet.",
+        "stats": [
+            {"value": "ISO 9001", "label": "Quality system"},
+            {"value": "40+", "label": "OEM buyers"},
+            {"value": "12 days", "label": "Typical first lot"},
+        ],
+        "programmes": [
+            {"title": "Distribution Transformers", "description": "Oil-cooled units built to the buyer drawing and routine-tested before dispatch.", "meta": "Quote on rating", "category": "Catalogue"},
+            {"title": "LT Panels", "description": "MCC, APFC and distribution panels wired and tested in-house.", "meta": "Bulk lots", "category": "Catalogue"},
+            {"title": "CNC & Fabrication", "description": "Turned parts, laser-cut sheet and welded frames to drawing.", "meta": "MOQ on request", "category": "Catalogue"},
+            {"title": "Custom Job Work", "description": "First-article approval before the production lot starts.", "meta": "Quote on drawing", "category": "Catalogue"},
+        ],
+        "highlights": ["ISO 9001 certified", "In-house inspection", "Bulk MOQ pricing", "Dispatch across India"],
+        "faqs": [
+            {"question": "How do I get a bulk quote?", "answer": "Send the product, quantity, drawing if you have one, and delivery city. Sales replies with price and lead time."},
+            {"question": "Can I visit the factory?", "answer": "Yes. Call or WhatsApp to fix a visit. The address is on the contact section."},
+            {"question": "Do you share certifications?", "answer": "ISO 9001 and routine test certificates are shared with the quotation for qualified buyers."},
+        ],
+        "contact": {"phone": "+91 90000 16016", "email": "sales@shreebalajiworks.in", "address": "MIDC Bhosari, Pune, Maharashtra"},
+        "footer_note": "Bulk quotes · Factory visits by appointment · Call or WhatsApp sales.",
+        "sections_titles": {"programmes": "Product Catalogue", "gallery": "Factory Floor", "faq": "Buyer Questions"},
+    },
+    "local_service": {
+        "brand": "Roopkala Beauty Salon & Studio",
+        "tagline": "Service menu, rates and appointment slots",
+        "hero_title": "Hair, skin and occasion styling with a clear rate card",
+        "hero_subtitle": "Walk in for a consult or book a date and time slot. Prices are listed before you sit down, and the desk confirms on WhatsApp or a call.",
+        "primary_cta": "Book Appointment",
+        "secondary_cta": "WhatsApp the Studio",
+        "nav": _nav("Home", "Services", "Rates", "Gallery", "Reviews", "Book", "Contact"),
+        "about_title": "A neighbourhood studio with published prices",
+        "about": "Stylists work from a written rate card for cuts, colour, bridal makeup and boutique draping. You pick a slot, and the same artist stays with you for the service.",
+        "stats": [
+            {"value": "4.8", "label": "Client rating"},
+            {"value": "45 min", "label": "Average cut"},
+            {"value": "Same day", "label": "Slot confirmation"},
+        ],
+        "programmes": [
+            {"title": "Haircut & Blow Dry", "description": "Consultation, cut and finish for everyday wear.", "meta": "From ₹499", "category": "Hair"},
+            {"title": "Global Colour", "description": "Ammonia-free colour with a strand test before the appointment.", "meta": "From ₹2,499", "category": "Hair"},
+            {"title": "Party Makeup", "description": "Skin prep, makeup and hair setting for the evening.", "meta": "From ₹3,499", "category": "Beauty"},
+            {"title": "Bridal Package", "description": "Trial, wedding-day makeup, hair and draping.", "meta": "From ₹14,999", "category": "Bridal"},
+        ],
+        "highlights": ["Published rate card", "Date and time slots", "Bridal trials", "WhatsApp confirmation"],
+        "faqs": [
+            {"question": "How do I book?", "answer": "Choose a preferred date and time slot on the booking form. We confirm the artist on WhatsApp or a call."},
+            {"question": "Are the rates final?", "answer": "The rate card lists starting prices. Hair length or a custom bridal look is confirmed before the service starts."},
+            {"question": "Can I see previous work?", "answer": "The gallery shows recent cuts, colour and bridal looks from the studio."},
+        ],
+        "contact": {"phone": "+91 90000 17017", "email": "hello@roopkalasalon.in", "address": "Market Road, Lucknow, Uttar Pradesh"},
+        "footer_note": "Book a slot · Rate card on this page · Call or WhatsApp the studio.",
+        "sections_titles": {"programmes": "Service Menu & Rate Card", "gallery": "Look Gallery", "faq": "Booking Questions"},
+    },
+    "professional": {
+        "brand": "Prime Construction & Glass Works",
+        "tagline": "Services, packages and a direct consultation",
+        "hero_title": "Site work and glass packages you can compare",
+        "hero_subtitle": "Construction coordination, interiors, aluminium and glass, CCTV and laptop supply — each with a starting package and a free consultation.",
+        "primary_cta": "Free Consultation",
+        "secondary_cta": "Call or WhatsApp",
+        "nav": _nav("Home", "Services", "Packages", "Projects", "Consult", "Contact"),
+        "about_title": "One desk for advice, quotes and delivery",
+        "about": "The practice handles residential and shop-front projects, glass and aluminium, and CCTV fit-outs. Every engagement starts with a free consultation, a written package and a named person who answers the phone.",
+        "stats": [
+            {"value": "180+", "label": "Sites handed over"},
+            {"value": "24 hrs", "label": "Consult callback"},
+            {"value": "Written", "label": "Package quotes"},
+        ],
+        "programmes": [
+            {"title": "Site Visit & Estimate", "description": "Measurement and a written estimate for renovation or new work.", "meta": "Free first visit", "category": "Projects"},
+            {"title": "Shop-front & Glass Work", "description": "Toughened glass, partitions and aluminium frames for retail.", "meta": "Quote on measure", "category": "Glass"},
+            {"title": "CCTV & Network Fit-out", "description": "Camera layout, installation and a handover checklist.", "meta": "From ₹8,999", "category": "Electronics"},
+            {"title": "Turnkey Coordination", "description": "Vendor follow-up, material tracking and handover photos.", "meta": "Project fee", "category": "Projects"},
+        ],
+        "highlights": ["Free consultation", "Package pricing", "Project photos", "Direct call and WhatsApp"],
+        "faqs": [
+            {"question": "Is the first consultation free?", "answer": "Yes. Share the service you need on the consultation form. We call back with the matching package."},
+            {"question": "Do you handle both site work and glass?", "answer": "Yes. Choose the package that matches the job. Unrelated work is quoted separately."},
+            {"question": "Can I see past projects?", "answer": "The portfolio section shows recent shop fronts, glass work and site handovers."},
+        ],
+        "contact": {"phone": "+91 90000 18018", "email": "hello@primeglassworks.in", "address": "Station Road, Ahmedabad, Gujarat"},
+        "footer_note": "Free consultation · Written packages · Call or WhatsApp the desk.",
+        "sections_titles": {"programmes": "Services & Packages", "gallery": "Projects & Portfolio", "faq": "Consultation Questions"},
+    },
     "it_consultancy": {
         "brand": "Northstar Technology Consulting",
         "tagline": "Systems that scale, advice you can ship",
@@ -538,6 +677,83 @@ CATEGORY_COPY: Dict[str, Dict[str, Any]] = {
         "footer_note": "Discovery call · Written scope · Weekly demos.",
         "sections_titles": {"programmes": "Services", "gallery": "Selected Work", "faq": "Working With Us"},
     },
+    "pg": {
+        "brand": "Saket Girls PG, New Delhi",
+        "tagline": "Girls PG rooms near Saket metro",
+        "hero_title": "Furnished girls PG in Saket with meals, Wi-Fi and a warden",
+        "hero_subtitle": "Single, double and triple sharing for students and working women. Rent starts at ₹9,500. Book a visit, see the room, and move in the same week.",
+        "primary_cta": "Book a Room Visit",
+        "secondary_cta": "WhatsApp the Warden",
+        "nav": _nav("Home", "Rooms", "About", "Gallery", "Reviews", "Visit", "Contact"),
+        "about_title": "A supervised girls PG two lanes from Saket metro",
+        "about": "Saket Girls PG keeps the floors women-only, serves home-style breakfast and dinner, and locks the gate at 10 PM. Parents can visit on Sunday. Electricity, Wi-Fi and laundry sit inside the monthly rent.",
+        "stats": [
+            {"value": "₹9,500", "label": "Rent from"},
+            {"value": "28", "label": "Beds"},
+            {"value": "10 PM", "label": "Gate lock"},
+        ],
+        "programmes": [
+            {"title": "Single sharing", "description": "Attached washroom, study table and a cupboard with a lock.", "meta": "₹16,500 / month", "category": "Rooms"},
+            {"title": "Double sharing", "description": "Two beds, shared wardrobe and a window facing the lane.", "meta": "₹12,000 / month", "category": "Rooms"},
+            {"title": "Triple sharing", "description": "Three beds for students who want the lowest monthly rent.", "meta": "₹9,500 / month", "category": "Rooms"},
+            {"title": "Home meals", "description": "Breakfast and dinner cooked in the PG kitchen, six days a week.", "meta": "Included", "category": "Amenities"},
+            {"title": "Wi-Fi and laundry", "description": "Campus Wi-Fi and a washing machine on each floor.", "meta": "Included", "category": "Amenities"},
+            {"title": "Warden and CCTV", "description": "Resident warden, visitor register and cameras at the gate and stairs.", "meta": "On site", "category": "Amenities"},
+        ],
+        "highlights": ["Meals included", "Women-only floors", "Sunday parent visits", "Walk to Saket metro"],
+        "faqs": [
+            {"question": "Who can stay here?", "answer": "Students and working women. Male visitors are received only in the ground-floor sitting room."},
+            {"question": "What is included in the rent?", "answer": "Bed, meals, Wi-Fi, laundry and electricity up to the monthly unit cap. AC rooms add a fixed summer charge."},
+            {"question": "Can parents visit?", "answer": "Parents may visit on Sunday between 11 AM and 5 PM. Other visits are logged at the gate with the warden."},
+            {"question": "What are the house rules?", "answer": "The gate locks at 10 PM. Overnight guests are not allowed. Cooking in rooms is not permitted because meals are served in the dining hall."},
+            {"question": "How do I book a visit?", "answer": "Share the room type and a visit date on the form, or WhatsApp the warden. A bed is held only after the token amount."},
+        ],
+        "contact": {"phone": "+91 90000 17017", "email": "warden@saketgirlspg.in", "address": "Paryavaran Complex, near Saket metro, New Delhi"},
+        "footer_note": "Room visits by appointment · Gate locks at 10 PM · Call or WhatsApp the warden.",
+        "sections_titles": {"programmes": "Rooms and Amenities", "gallery": "Rooms and Common Areas", "faq": "Stay Questions"},
+        "hero_badge": "Rent from ₹9,500",
+        "hero_tag": "Girls · Saket",
+    },
+    "food": {
+        "brand": "Annapurna Home Tiffin, Noida",
+        "tagline": "Pure veg lunch and dinner delivered to offices and homes",
+        "hero_title": "Home-style veg tiffin cooked fresh for Noida sectors",
+        "hero_subtitle": "Weekly lunch and dinner menus, monthly meal plans, and office catering. Tell us your sector and start date — the kitchen confirms the first dabba the same day.",
+        "primary_cta": "Start a Meal Plan",
+        "secondary_cta": "WhatsApp the Kitchen",
+        "nav": _nav("Home", "Menu", "Plans", "Gallery", "Reviews", "Order", "Contact"),
+        "about_title": "A Sector 62 kitchen that packs lunch before 11 AM",
+        "about": "Annapurna cooks pure veg meals in a home kitchen, packs steel-style dabbas, and delivers to Sector 62, 63, 18 and nearby offices. The weekly menu is posted on Sunday. Jain and less-oil meals are marked on the order.",
+        "stats": [
+            {"value": "Pure veg", "label": "Kitchen"},
+            {"value": "₹90", "label": "Lunch from"},
+            {"value": "11:30 AM", "label": "Lunch drop"},
+        ],
+        "programmes": [
+            {"title": "Monday lunch and dinner", "description": "Dal, seasonal sabzi, roti, rice and salad at lunch. Khichdi or paneer with roti at dinner.", "meta": "₹90 lunch", "category": "Monday"},
+            {"title": "Tuesday lunch and dinner", "description": "Rajma chawal lunch. Mixed veg, roti and curd at dinner.", "meta": "₹90 lunch", "category": "Tuesday"},
+            {"title": "Wednesday lunch and dinner", "description": "Chole with rice. Lauki kofta and roti for dinner.", "meta": "₹90 lunch", "category": "Wednesday"},
+            {"title": "Thursday lunch and dinner", "description": "Kadhi chawal. Aloo gobhi, roti and dal for dinner.", "meta": "₹90 lunch", "category": "Thursday"},
+            {"title": "Friday lunch and dinner", "description": "Veg pulao and raita. Paneer bhurji with roti at dinner.", "meta": "₹95 lunch", "category": "Friday"},
+            {"title": "Saturday lunch and dinner", "description": "Poori bhaji lunch. Light dal, roti and sabzi at dinner.", "meta": "₹95 lunch", "category": "Saturday"},
+            {"title": "Weekday lunch plan", "description": "Monday to Friday lunch delivered to your office desk.", "meta": "₹1,900 / month", "category": "Meal plans"},
+            {"title": "Lunch and dinner plan", "description": "Two meals a day for homes and PG residents in the delivery belt.", "meta": "₹3,400 / month", "category": "Meal plans"},
+            {"title": "Office catering tray", "description": "Party trays for 10 to 40 people, ordered a day ahead.", "meta": "Quote on menu", "category": "Meal plans"},
+        ],
+        "highlights": ["Pure veg kitchen", "Sunday menu post", "Sector delivery", "Jain meals on request"],
+        "faqs": [
+            {"question": "Which areas do you deliver?", "answer": "Sector 62, 63, 18, 15 and nearby office parks in Noida. Share your pin on the form and the kitchen confirms the slot."},
+            {"question": "When is lunch delivered?", "answer": "Office lunch leaves the kitchen by 11:30 AM. Dinner drops between 7:30 PM and 8:30 PM."},
+            {"question": "Is the kitchen pure veg?", "answer": "Yes. The kitchen is pure veg. Jain meals skip onion and garlic when you mark that on the order."},
+            {"question": "Can I pause a meal plan?", "answer": "Pause with a WhatsApp message before 8 PM the previous day. Unused days are added to the next month."},
+            {"question": "Do you take party orders?", "answer": "Office trays need one day's notice. Share headcount, veg preference and delivery time."},
+        ],
+        "contact": {"phone": "+91 90000 18018", "email": "kitchen@annapurnatiffin.in", "address": "Sector 62, Noida, Uttar Pradesh"},
+        "footer_note": "Lunch by 11:30 AM · Dinner 7:30–8:30 PM · Pause on WhatsApp before 8 PM.",
+        "sections_titles": {"programmes": "Weekly Menu and Meal Plans", "gallery": "Kitchen and Dabbas", "faq": "Order Questions"},
+        "hero_badge": "Pure Veg",
+        "hero_tag": "Lunch from ₹90",
+    },
 }
 
 ADMISSION_CTA = {
@@ -552,6 +768,11 @@ ADMISSION_CTA = {
     "it_consultancy": "Book a discovery call",
     "gym": "Claim a free trial session",
     "hospital": "Book an appointment",
+    "factory": "Request a bulk quote",
+    "local_service": "Book a slot or call us",
+    "professional": "Book a free consultation",
+    "pg": "Book a room visit",
+    "food": "Start a meal plan",
     "local": "Book a visit or call us",
 }
 
@@ -631,6 +852,36 @@ LEADER_COPY: Dict[str, Dict[str, str]] = {
         "experience": "20 years in clinical practice",
         "message": "Emergency care should never wait for paperwork. Our consultants, diagnostics and ICU sit on one campus so patients get clarity and a treatment plan the same day.",
     },
+    "factory": {
+        "name": "Balaji Sharma",
+        "designation": "Works Director",
+        "experience": "18 years in transformer and panel manufacturing",
+        "message": "Buyers should see the process, the tolerance we hold and the test certificate before a trial order. Send the drawing and monthly quantity, and we will quote the lot.",
+    },
+    "local_service": {
+        "name": "Roopkala Verma",
+        "designation": "Founder & Lead Stylist",
+        "experience": "12 years in salon and bridal styling",
+        "message": "A good visit starts with the price and the time. Book the slot that suits you, and the same artist or technician stays with the job until it is done.",
+    },
+    "pg": {
+        "name": "Kavita Mehra",
+        "designation": "Resident Warden",
+        "experience": "11 years running girls' PGs in South Delhi",
+        "message": "Parents should see the room, the kitchen and the gate timing before a token is paid. Call me for a visit, and I will walk you through the floor that matches the stay.",
+    },
+    "food": {
+        "name": "Meena Joshi",
+        "designation": "Head Cook",
+        "experience": "14 years cooking home tiffin in Noida",
+        "message": "A tiffin should taste like the meal you would pack at home. We post the week on Sunday, cook the same morning, and pause a dabba when you tell us the night before.",
+    },
+    "professional": {
+        "name": "Arvind Mehta",
+        "designation": "Principal Contractor",
+        "experience": "15 years in construction and glass works",
+        "message": "Clients should know the package, the timeline and who will call them back. The first consultation is free, and the quote stays written.",
+    },
     "local": {
         "name": "Sunil Deshpande",
         "designation": "Founder",
@@ -695,6 +946,31 @@ REVIEW_COPY: Dict[str, List[Dict[str, Any]]] = {
         {"name": "Imran Shaikh", "role": "Emergency patient", "rating": 5, "quote": "We reached at 2 AM and were triaged immediately. The ambulance team was calm and quick."},
         {"name": "Sunita Rao", "role": "Cashless insurance patient", "rating": 4, "quote": "Insurance paperwork was handled by their desk without us running between departments."},
     ],
+    "factory": [
+        {"name": "Nikhil Shah", "role": "Purchase · Auto ancillaries", "rating": 5, "quote": "The first-article report matched the drawing, and the bulk price held for the quarter."},
+        {"name": "Farah Khan", "role": "Trader · Electrical panels", "rating": 5, "quote": "They quoted from the catalogue the same day and dispatched the trial lot in two weeks."},
+        {"name": "Vivek Rao", "role": "OEM buyer", "rating": 4, "quote": "Factory visit was straightforward. Inspection sheets came with every carton."},
+    ],
+    "local_service": [
+        {"name": "Sneha Pillai", "role": "Regular · Hair colour", "rating": 5, "quote": "The rate was the same as the website, and my slot started on time."},
+        {"name": "Aditi Sharma", "role": "Bridal client", "rating": 5, "quote": "The trial used the same products as the wedding day. Booking on WhatsApp was easy."},
+        {"name": "Ritu Malhotra", "role": "Home service", "rating": 4, "quote": "I booked an evening slot after work and the technician arrived with the parts listed."},
+    ],
+    "pg": [
+        {"name": "Ananya Kapoor", "role": "DU student · Double sharing", "rating": 5, "quote": "The warden showed my parents the room and the dinner menu before we paid the token."},
+        {"name": "Ritika Malhotra", "role": "Working professional · Single room", "rating": 5, "quote": "Saket metro is a short walk, and the gate timing is written on the notice board."},
+        {"name": "Pooja Bansal", "role": "Parent · South Delhi", "rating": 4, "quote": "Sunday visits are calm. I could see the kitchen and the visitor register myself."},
+    ],
+    "food": [
+        {"name": "Karan Bhatia", "role": "Office lunch · Sector 62", "rating": 5, "quote": "The dabba reaches the desk before 12, and Friday pulao is the reason I renewed."},
+        {"name": "Shreya Nanda", "role": "Lunch and dinner plan", "rating": 5, "quote": "I paused two days on WhatsApp and those meals were added to the next month."},
+        {"name": "Imran Qureshi", "role": "Team catering · 18 plates", "rating": 4, "quote": "They confirmed the Jain count the evening before and the trays arrived warm."},
+    ],
+    "professional": [
+        {"name": "Manish Gupta", "role": "Shop owner · fit-out", "rating": 5, "quote": "The consultation mapped the glass work to one written package. No surprise invoices."},
+        {"name": "Leena Joseph", "role": "Homeowner · renovation", "rating": 5, "quote": "They measured the site, sent photos of similar work, and called the same evening."},
+        {"name": "Harish Patel", "role": "Retail · CCTV", "rating": 4, "quote": "WhatsApp updates continued until the cameras were handed over."},
+    ],
     "local": [
         {"name": "Rekha Nair", "role": "Repeat customer", "rating": 5, "quote": "They quoted a price on the phone and it was the exact amount on the bill. That alone makes me come back."},
         {"name": "Faisal Ahmed", "role": "First-time customer", "rating": 5, "quote": "Booked a slot in the morning and the team arrived on time with everything needed. No follow-up trips."},
@@ -714,6 +990,11 @@ REVIEW_LABELS: Dict[str, str] = {
     "it_consultancy": "Clients",
     "gym": "Members",
     "hospital": "Patients",
+    "factory": "Buyers",
+    "local_service": "Clients",
+    "professional": "Clients",
+    "pg": "Residents & Parents",
+    "food": "Subscribers",
     "local": "Customers",
 }
 
@@ -724,6 +1005,70 @@ VARIANTS: Dict[str, List[Dict[str, Any]]] = {
         {"key": "school-legacy", "name": "Legacy Crimson", "layout": "crimson", "primary": "#8a0f2a", "accent": "#f2b544", "font": "editorial", "density": "balanced", "card": "sharp", "hero": "split", "sections": ["hero", "about", "programmes", "trust-stats", "gallery", "faq", "admissions", "contact"], "tagline": "A legacy of confident learners"},
         {"key": "school-navy", "name": "Institutional Navy", "layout": "royal", "primary": "#0f2f57", "accent": "#e08a3c", "font": "modern", "density": "balanced", "card": "soft", "hero": "gradient", "sections": ["hero", "trust-stats", "programmes", "about", "gallery", "testimonials", "admissions", "contact"], "tagline": "Excellence, structured for every child"},
         {"key": "school-portal", "name": "Campus Portal", "layout": "indigo", "primary": "#0b3c63", "accent": "#b91c1c", "font": "geometric", "density": "compact", "card": "glass", "hero": "minimal", "sections": ["hero", "about", "programmes", "gallery", "faq", "contact"], "tagline": "One campus. Every opportunity."},
+        {
+            "key": "school-campus",
+            "name": "Campus Admissions",
+            "layout": "royal",
+            "primary": "#12355b",
+            "accent": "#e0a106",
+            "font": "modern",
+            "density": "balanced",
+            "card": "soft",
+            "hero": "split",
+            "sections": ["hero", "trust-stats", "about", "programmes", "gallery", "testimonials", "faq", "admissions", "contact"],
+            "tagline": "Admissions, classes and campus notices in one place",
+            "content": {
+                "brand_name": "Sunrise Public School",
+                "tagline": "Admissions, classes and campus notices in one place",
+                "hero_title": "A campus parents can visit, and students can grow in",
+                "hero_subtitle": "CBSE classes from Nursery to XII, experienced faculty, published results and a notice board that stays current. Send an admission enquiry and the office will call you back.",
+                "primary_cta": "Admission Enquiry",
+                "secondary_cta": "View Campus Gallery",
+                "nav": ["Home", "About", "Classes", "Results", "Gallery", "Notices", "Contact"],
+                "about_title": "Faculty who know every learner",
+                "about": "Sunrise keeps sections small enough for teachers to track reading, attendance and confidence. Subject heads publish the weekly plan, and the principal's office answers admission questions on the same working day.",
+                "leader": {
+                    "name": "Meera Kulkarni",
+                    "designation": "Principal",
+                    "experience": "18 years in school leadership",
+                    "message": "Admission is a conversation, not a formality. Visit the campus, meet the class teacher, and we will tell you honestly whether this is the right fit for your child.",
+                },
+                "section_titles": {
+                    "programmes": "Classes & Courses",
+                    "results": "Results & Faculty",
+                    "gallery": "Campus Gallery",
+                    "faq": "Admission Questions",
+                    "contact": "Talk to the admission desk",
+                    "admissions": "Admission enquiry",
+                },
+                "stats": [
+                    {"value": "100%", "label": "Class X pass rate"},
+                    {"value": "1:20", "label": "Teacher ratio"},
+                    {"value": "36", "label": "Faculty members"},
+                ],
+                "programmes": [
+                    {"title": "Foundational (Nursery – II)", "description": "Phonics, numeracy and play studios with a dedicated class teacher.", "meta": "Age 3–7", "category": "Classes"},
+                    {"title": "Preparatory & Middle (III – VIII)", "description": "CBSE curriculum with labs, languages, sport and weekly assessments.", "meta": "Age 8–13", "category": "Classes"},
+                    {"title": "Secondary & Senior (IX – XII)", "description": "Science, Commerce and Humanities with board mentoring.", "meta": "CBSE", "category": "Classes"},
+                    {"title": "Board results 2026", "description": "Class X and XII results published with subject toppers and university offers.", "meta": "Results", "category": "Results"},
+                    {"title": "Faculty desk", "description": "Subject heads for science, mathematics, languages and student counselling.", "meta": "Faculty", "category": "Results"},
+                ],
+                "highlights": ["Admission desk on campus", "Live notice board", "Faculty introductions", "GPS transport"],
+                "faqs": [
+                    {"question": "How do I apply for admission?", "answer": "Send the admission enquiry with the class you want. The desk calls back with the visit slot and document list."},
+                    {"question": "Where are notices published?", "answer": "Circulars, holidays and exam dates appear on the website notice board as soon as the office publishes them."},
+                    {"question": "Can I meet the faculty before admission?", "answer": "Yes. Campus visits include a short meeting with the class teacher or subject head."},
+                ],
+                "reviews": [
+                    {"name": "Anita Verma", "role": "Parent · Class IV", "rating": 5, "quote": "The admission call explained fees, transport and the class teacher before we visited."},
+                    {"name": "Rahul Sethi", "role": "Parent · Class IX", "rating": 5, "quote": "Notices reach the website the same day, so we stopped depending on forwarded messages."},
+                    {"name": "Kavya Iyer", "role": "Alumna · 2024", "rating": 4, "quote": "Faculty stayed back for board revision and the results page listed every subject topper."},
+                ],
+                "review_label": "Parents & Students",
+                "contact": {"phone": "+91 90000 14014", "email": "admissions@sunrisepublic.edu.in", "address": "Civil Lines, Jaipur, Rajasthan"},
+                "footer_note": "Admission enquiries · Campus visits by appointment · Notices updated daily.",
+            },
+        },
     ],
     "coaching": [
         {"key": "coaching-result-edge", "name": "Result Edge", "layout": "crimson", "primary": "#7f1d1d", "accent": "#fbbf24", "font": "geometric", "density": "compact", "card": "sharp", "hero": "split", "sections": ["hero", "trust-stats", "results", "programmes", "testimonials", "faq", "contact"], "tagline": "Ranks are built, not found"},
@@ -906,6 +1251,69 @@ VARIANTS: Dict[str, List[Dict[str, Any]]] = {
         {"key": "hospital-life", "name": "Lifeline Teal", "layout": "emerald", "primary": "#0b4f4a", "accent": "#34d399", "font": "modern", "density": "compact", "card": "soft", "hero": "gradient", "sections": ["hero", "programmes", "trust-stats", "about", "faq", "contact"], "tagline": "Care you can reach"},
         {"key": "hospital-medic", "name": "MedFirst Navy", "layout": "indigo", "primary": "#14284a", "accent": "#f97316", "font": "classic", "density": "airy", "card": "sharp", "hero": "full-image", "sections": ["hero", "trust-stats", "about", "programmes", "faq", "contact"], "tagline": "Specialists under one roof"},
         {"key": "hospital-pulse", "name": "Pulse Crimson", "layout": "crimson", "primary": "#7a1225", "accent": "#f2b544", "font": "geometric", "density": "compact", "card": "glass", "hero": "minimal", "sections": ["hero", "programmes", "trust-stats", "faq", "contact"], "tagline": "Emergency-ready, every hour"},
+        {
+            "key": "hospital-clinic",
+            "name": "Clinic Appointment",
+            "layout": "emerald",
+            "primary": "#0f4c5c",
+            "accent": "#f4a261",
+            "font": "modern",
+            "density": "balanced",
+            "card": "soft",
+            "hero": "split",
+            "booking_slots": True,
+            "sections": ["hero", "trust-stats", "about", "programmes", "testimonials", "faq", "admissions", "contact"],
+            "tagline": "Doctor profile, lab tests and appointment slots",
+            "content": {
+                "brand_name": "Aarohan Clinic & Diagnostics",
+                "tagline": "Doctor profile, lab tests and appointment slots",
+                "hero_title": "Book a clinic visit or a lab test without waiting on hold",
+                "hero_subtitle": "Physician consults, dental care and pathology collection with a preferred date and time slot. The desk confirms the appointment on call or WhatsApp.",
+                "primary_cta": "Book Appointment",
+                "secondary_cta": "WhatsApp the Clinic",
+                "nav": ["Home", "Doctor", "Services", "Lab Tests", "Appointment", "Contact"],
+                "about_title": "Your doctor, and the tests ordered in the same visit",
+                "about": "Dr. Ananya Bose leads outpatient consults for general medicine and dental review. Sample collection, ECG and routine pathology run on site, and reports are shared the same day for most panels.",
+                "leader": {
+                    "name": "Dr. Ananya Bose",
+                    "designation": "Consultant Physician",
+                    "experience": "14 years in clinic and diagnostic practice",
+                    "message": "Tell us the preferred date and slot. We confirm the doctor, the test and any fasting instruction before you arrive, so the visit stays short.",
+                },
+                "section_titles": {
+                    "programmes": "Services & Lab Tests",
+                    "faq": "Patient Questions",
+                    "contact": "Clinic location",
+                    "admissions": "Appointment booking",
+                },
+                "stats": [
+                    {"value": "20 min", "label": "Average consult"},
+                    {"value": "6 hrs", "label": "Routine report time"},
+                    {"value": "7 days", "label": "Clinic open"},
+                ],
+                "programmes": [
+                    {"title": "General Physician Consult", "description": "Fever, diabetes, thyroid and follow-up reviews with a written plan.", "meta": "By appointment", "category": "Clinic"},
+                    {"title": "Dental Check & Cleaning", "description": "Examination, scaling and a same-day treatment estimate.", "meta": "30–45 min", "category": "Clinic"},
+                    {"title": "Complete Blood Count", "description": "CBC with doctor's note on abnormal ranges.", "meta": "Same day", "category": "Lab tests"},
+                    {"title": "Diabetes & Thyroid Panel", "description": "Fasting sugar, HbA1c, T3, T4 and TSH with home collection on request.", "meta": "Fasting 8–10 hrs", "category": "Lab tests"},
+                    {"title": "Full Body Check", "description": "Physician review plus the core pathology panel in one morning slot.", "meta": "Book a morning slot", "category": "Lab tests"},
+                ],
+                "highlights": ["Named doctor profile", "Preferred date and slot", "On-site lab tests", "WhatsApp report copy"],
+                "faqs": [
+                    {"question": "How do I book?", "answer": "Choose a preferred date and time slot on the appointment form. The clinic confirms by phone or WhatsApp."},
+                    {"question": "Do I need to fast for lab tests?", "answer": "Sugar and lipid panels need 8–10 hours of fasting. The confirmation message repeats the instruction."},
+                    {"question": "Can I ask a question before visiting?", "answer": "Yes. Send a patient inquiry or WhatsApp the clinic with the test or symptom you want reviewed."},
+                ],
+                "reviews": [
+                    {"name": "Sanjay Mehta", "role": "Diabetes follow-up", "rating": 5, "quote": "I picked a morning slot, and the report was on WhatsApp before evening."},
+                    {"name": "Pooja Nair", "role": "Dental patient", "rating": 5, "quote": "The doctor explained the cleaning and the cost before starting. No surprise bill."},
+                    {"name": "Imran Ali", "role": "Home collection", "rating": 4, "quote": "The phlebotomist came in the slot I chose, and fasting instructions were clear."},
+                ],
+                "review_label": "Patients",
+                "contact": {"phone": "+91 90000 15015", "email": "appointments@aarohanclinic.in", "address": "Link Road, Andheri West, Mumbai, Maharashtra"},
+                "footer_note": "Appointments confirmed by phone or WhatsApp · Lab reports the same day.",
+            },
+        },
     ],
     "local": [
         {"key": "local-highstreet", "name": "High Street", "layout": "royal", "primary": "#1f2937", "accent": "#f59e0b", "font": "modern", "density": "balanced", "card": "soft", "hero": "split", "sections": ["hero", "trust-stats", "programmes", "gallery", "testimonials", "faq", "contact"], "tagline": "Your neighbourhood, done right"},
@@ -914,6 +1322,16 @@ VARIANTS: Dict[str, List[Dict[str, Any]]] = {
         {"key": "local-fresh", "name": "Fresh Slate", "layout": "indigo", "primary": "#0f172a", "accent": "#22d3ee", "font": "geometric", "density": "compact", "card": "glass", "hero": "minimal", "sections": ["hero", "programmes", "trust-stats", "gallery", "faq", "contact"], "tagline": "Book a slot in a minute"},
     ],
 }
+
+# Moved and newly shipped lead-group themes. The three specialised keys leave
+# `local` without changing their theme_key.
+VARIANTS["factory"] = FACTORY_VARIANTS
+VARIANTS["local_service"] = LOCAL_SERVICE_VARIANTS
+VARIANTS["professional"] = PROFESSIONAL_VARIANTS
+VARIANTS["pg"] = PG_VARIANTS
+VARIANTS["food"] = FOOD_VARIANTS
+VARIANTS["coaching"] = list(VARIANTS["coaching"]) + EXTRA_COACHING_VARIANTS
+VARIANTS["pathology"] = list(VARIANTS["pathology"]) + EXTRA_PATHOLOGY_VARIANTS
 
 
 def _ordered_sections(sections: List[str]) -> List[str]:
@@ -933,11 +1351,15 @@ def _design(variant: Dict[str, Any]) -> Dict[str, Any]:
         "layout": variant["layout"],
         "hero_style": variant["hero"],
         "nav_style": "topbar",
+        "programme_layout": variant.get("programme_layout") if variant.get("programme_layout") in ("cards", "list", "rows") else "cards",
+        "stats_style": variant.get("stats_style") if variant.get("stats_style") in ("strip", "band", "inline") else "strip",
         "card_style": variant["card"],
         "density": variant["density"],
         "font_pair": variant["font"],
         "radius": 8 if variant["card"] == "sharp" else 18 if variant["card"] == "soft" else 24,
-        "image_variant": 0,
+        "image_variant": int(variant.get("image_variant") or 0),
+        "columns": int(variant.get("columns") or 3) if int(variant.get("columns") or 3) in (2, 3, 4) else 3,
+        "gallery_columns": int(variant.get("gallery_columns") or 3) if int(variant.get("gallery_columns") or 3) in (2, 3, 4) else 3,
         "sections": _ordered_sections(variant["sections"]),
         "colors": {
             "primary": variant["primary"],
@@ -945,6 +1367,10 @@ def _design(variant: Dict[str, Any]) -> Dict[str, Any]:
             "surface": "#ffffff",
             "ink": "#0f172a",
         },
+        **({"booking_slots": True} if variant.get("booking_slots") else {}),
+        **({"lead_fields": list(variant["lead_fields"])} if variant.get("lead_fields") else {}),
+        **({"programme_tabs": True} if variant.get("programme_tabs") else {}),
+        **({"sticky_contact": True} if variant.get("sticky_contact") else {}),
     }
 
 
@@ -972,6 +1398,10 @@ def _content(category: str, variant: Dict[str, Any]) -> Dict[str, Any]:
         "contact": copy["contact"],
         "footer_note": copy["footer_note"],
     }
+    if copy.get("hero_badge"):
+        content["hero_badge"] = copy["hero_badge"]
+    if copy.get("hero_tag"):
+        content["hero_tag"] = copy["hero_tag"]
     # Country-specific variants (e.g. US vs India tax practice) ship their own
     # full copy; the base category copy is only a fallback.
     override = variant.get("content")
@@ -987,12 +1417,15 @@ def _content(category: str, variant: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def seed_theme_rows() -> List[Dict[str, Any]]:
-    """Four ready-to-ship theme rows per category (28 designs)."""
+    """Ready-to-ship theme rows for every category."""
     rows: List[Dict[str, Any]] = []
     for cat_index, cat in enumerate(CATEGORIES):
         key = cat["key"]
         copy = CATEGORY_COPY[key]
         for v_index, variant in enumerate(VARIANTS[key]):
+            variant = apply_theme_look(variant)
+            content = _content(key, variant)
+            images = content.get("images") if isinstance(content.get("images"), dict) else {}
             rows.append(
                 {
                     "theme_key": variant["key"],
@@ -1001,12 +1434,12 @@ def seed_theme_rows() -> List[Dict[str, Any]]:
                     "layout": variant["layout"],
                     "swatch": variant["primary"],
                     "accent": variant["accent"],
-                    "image": "",
-                    "description": f"{copy['tagline']} — {cat['short']} design.",
+                    "image": str(images.get("hero_campus") or ""),
+                    "description": f"{variant.get('tagline') or copy['tagline']} — {cat['short']} design.",
                     "category": key,
                     "source": "manual",
                     "layout_spec_json": _design(variant),
-                    "content_json": _content(key, variant),
+                    "content_json": content,
                     "is_active": True,
                     "is_system": key == "school",
                     "sort_order": (cat_index + 1) * 100 + (v_index + 1) * 10,

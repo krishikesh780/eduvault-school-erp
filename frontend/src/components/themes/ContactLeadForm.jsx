@@ -33,7 +33,10 @@ export default function ContactLeadForm({
   isSample = false,
   embedded = false,
   radius = '0.75rem',
+  bookingSlots = false,
+  leadFields = [],
 }) {
+  const fields = Array.isArray(leadFields) ? leadFields.filter((row) => row && row.name) : [];
   const label = (key, fallback) => (t && controls ? t(controls, key, fallback) : fallback);
   const field =
     'w-full px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-300/80 caret-slate-900';
@@ -111,12 +114,82 @@ export default function ContactLeadForm({
             />
           </label>
 
+          {bookingSlots ? (
+            <div className={`grid gap-3 ${compact ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">
+                  {label('form_preferred_date', 'Preferred date *')}
+                </span>
+                <input
+                  type="date"
+                  required
+                  value={contact?.preferred_date || ''}
+                  onChange={(e) => setContact?.({ ...contact, preferred_date: e.target.value })}
+                  className={field}
+                  disabled={isSample}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">
+                  {label('form_preferred_slot', 'Preferred time slot *')}
+                </span>
+                <select
+                  required
+                  value={contact?.preferred_slot || ''}
+                  onChange={(e) => setContact?.({ ...contact, preferred_slot: e.target.value })}
+                  className={field}
+                  disabled={isSample}
+                >
+                  <option value="">{label('form_slot_placeholder', 'Choose a slot')}</option>
+                  <option value="Morning">{label('form_slot_morning', 'Morning')}</option>
+                  <option value="Afternoon">{label('form_slot_afternoon', 'Afternoon')}</option>
+                  <option value="Evening">{label('form_slot_evening', 'Evening')}</option>
+                </select>
+              </label>
+            </div>
+          ) : null}
+
+          {fields.length ? (
+            <div className={`grid gap-3 ${compact ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'}`}>
+              {fields.map((row) => (
+                <label key={row.name} className="block space-y-1">
+                  <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">
+                    {requiredMark(row.label || row.name)}
+                  </span>
+                  {row.type === 'select' ? (
+                    <select
+                      required
+                      value={contact?.[row.name] || ''}
+                      onChange={(e) => setContact?.({ ...contact, [row.name]: e.target.value })}
+                      className={field}
+                      disabled={isSample}
+                    >
+                      <option value="">Choose</option>
+                      {(row.options || []).map((opt) => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type={row.type === 'date' ? 'date' : 'text'}
+                      required
+                      value={contact?.[row.name] || ''}
+                      onChange={(e) => setContact?.({ ...contact, [row.name]: e.target.value })}
+                      className={field}
+                      disabled={isSample}
+                    />
+                  )}
+                </label>
+              ))}
+            </div>
+          ) : null}
+
           <label className="block space-y-1">
             <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">
-              {requiredMark(label('form_inquiry', 'How can we help?'))}
+              {fields.length ? label('form_inquiry', 'How can we help?') : requiredMark(label('form_inquiry', 'How can we help?'))}
             </span>
             <textarea
-              {...enquiryFieldAttrs.message}
+              {...(fields.length ? { maxLength: enquiryFieldAttrs.message.maxLength } : enquiryFieldAttrs.message)}
               rows={compact ? 3 : 4}
               value={contact?.message || ''}
               onChange={(e) => setContact?.({ ...contact, message: e.target.value })}

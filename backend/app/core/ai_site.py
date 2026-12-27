@@ -29,8 +29,8 @@ PROVIDER_LABELS = {
 SYSTEM_PROMPT = (
     "You are an expert website copywriter for Indian and US businesses and institutions — "
     "schools, coaching institutes, universities, digital agencies, real-estate firms, "
-    "pharmacies, pathology labs, tax & accounting firms, gyms, hospitals/clinics and local "
-    "businesses (restaurants, salons, retail, law firms, travel, photography, home services). "
+    "pharmacies, pathology labs, tax & accounting firms, gyms, hospitals/clinics, MSME factories, "
+    "salons and local services, solo trade practices, and other local businesses. "
     "Write warm, professional, factually plausible website content for the business category "
     "given in the brief. Never invent contact details that were not provided. "
     "Reply with valid JSON only."
@@ -870,8 +870,8 @@ async def rewrite_section(
 FIELD_SYSTEM_PROMPT = (
     "You are a senior conversion copywriter and brand strategist for Indian and US businesses: "
     "schools, coaching institutes, universities, digital marketing agencies, real-estate brands, "
-    "pharmacies, pathology labs, tax & accounting firms, gyms, hospitals/clinics and local "
-    "businesses (restaurants, salons, retail, law firms, travel, home services). "
+    "pharmacies, pathology labs, tax & accounting firms, gyms, hospitals/clinics, MSME factories, "
+    "salons and local services, solo trade practices, and other local businesses. "
     "You write publish-ready website copy for ONE field at a time, tuned to the business category, "
     "the page section and the exact purpose of that field. "
     "Never invent phone numbers, emails, prices, addresses, staff names or awards. "
@@ -1144,8 +1144,8 @@ async def compose_field_copy(
 THEME_SYSTEM_PROMPT = (
     "You are a senior product designer and brand strategist for Indian and US businesses: schools, "
     "coaching institutes, universities, marketing agencies, real-estate brands, pharmacies, "
-    "diagnostic labs, tax & accounting firms, gyms, hospitals/clinics and local businesses "
-    "(restaurants, salons, retail, law firms, travel, home services). You design complete website themes: section layout, colour tokens, "
+    "diagnostic labs, tax & accounting firms, gyms, hospitals/clinics, MSME factories, "
+    "salons and local services, solo trade practices, and other local businesses. You design complete website themes: section layout, colour tokens, "
     "typography pairing and publish-ready copy. Colours must be accessible (WCAG AA contrast on "
     "white). Reply with valid JSON only."
 )
@@ -1162,6 +1162,11 @@ CATEGORY_PALETTE_HINT: Dict[str, str] = {
     "tax": "deep navy or charcoal with a restrained gold accent; add a green or amber CTA for refund/deadline urgency",
     "gym": "near-black charcoal or deep forest with a high-energy amber/lime accent; bold and high contrast",
     "hospital": "clinical blue or healing teal with a warm orange/amber accent for emergency and appointment CTAs; clean, calm, high-trust",
+    "factory": "industrial charcoal or steel navy with an amber safety accent; precise and buyer-facing",
+    "local_service": "deep plum or warm burgundy with a gold accent; polished and welcoming",
+    "pg": "deep indigo or warm navy with a terracotta accent; calm, supervised and residential",
+    "food": "leaf green with a saffron accent; fresh, home-cooked and vegetarian",
+    "professional": "slate or deep navy with a clear sky accent; practical and trustworthy",
     "local": "warm charcoal or deep forest with an amber/brick accent; friendly and human, never corporate blue",
 }
 
@@ -1236,6 +1241,41 @@ CATEGORY_PRESETS: Dict[str, Dict[str, str]] = {
         "tone": "calm, clinical, reassuring, accreditation-led",
         "sample_brand": "Your Hospital or Clinic",
     },
+    "factory": {
+        "label": "MSME Factory / Manufacturer",
+        "audience": "OEM buyers and traders comparing catalogue, certifications and bulk quotes",
+        "sections": "hero, trust-stats, about, programmes, gallery, testimonials, faq, contact",
+        "tone": "precise, industrial, buyer-facing",
+        "sample_brand": "Your Factory or Works",
+    },
+    "local_service": {
+        "label": "Salon / Boutique / Local Service",
+        "audience": "local clients comparing rates, galleries and booking slots",
+        "sections": "hero, about, programmes, gallery, testimonials, faq, contact",
+        "tone": "warm, polished, appointment-led",
+        "sample_brand": "Your Salon or Studio",
+    },
+    "pg": {
+        "label": "PG / Hostel",
+        "audience": "students, working residents and parents comparing rooms, rent and house rules",
+        "sections": "hero, trust-stats, programmes, about, gallery, testimonials, faq, contact",
+        "tone": "calm, supervised, visit-led",
+        "sample_brand": "Your PG or Hostel",
+    },
+    "food": {
+        "label": "Food / Tiffin / Catering",
+        "audience": "office workers and households comparing menus, meal plans and delivery areas",
+        "sections": "hero, trust-stats, programmes, about, gallery, testimonials, faq, contact",
+        "tone": "fresh, home-cooked, order-led",
+        "sample_brand": "Your Tiffin Kitchen",
+    },
+    "professional": {
+        "label": "Solo Professional / Trade Practice",
+        "audience": "clients comparing packages, past projects and a consultation",
+        "sections": "hero, trust-stats, about, programmes, gallery, testimonials, faq, contact",
+        "tone": "practical, written-quote, portfolio-led",
+        "sample_brand": "Your Practice or Works",
+    },
     "local": {
         "label": "Local & Professional Business",
         "audience": "neighbourhood customers comparing local businesses, prices and reviews",
@@ -1248,7 +1288,7 @@ CATEGORY_PRESETS: Dict[str, Dict[str, str]] = {
 THEME_SCHEMA_HINT = """{
   "label": "<Theme N · a fresh, category-appropriate design name you invent>",
   "tag": "<Theme N · short category tag>",
-  "category": "<one of: school, coaching, university, digital_marketing, real_estate, pharmacy, pathology, tax, gym, hospital, local>",
+  "category": "<one of: school, coaching, university, digital_marketing, real_estate, pharmacy, pathology, tax, gym, hospital, factory, local_service, pg, food, professional, local>",
   "design": {
     "layout": "<one of: emerald, crimson, royal, indigo>",
     "hero_style": "<one of: split, full-image, gradient, minimal>",

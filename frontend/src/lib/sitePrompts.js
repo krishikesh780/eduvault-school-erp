@@ -77,6 +77,36 @@ const TEMPLATES = {
     '{brand}: cashless insurance and diagnostics under one roof',
     'Family hospital in {city} with emergency care',
   ],
+  factory: [
+    '{brand}: MSME manufacturer with a product catalogue',
+    'Factory in {city} with bulk quotes and inspection sheets',
+    '{brand}: certified production and dispatch across India',
+    'Industrial works in {city} taking OEM and trader enquiries',
+  ],
+  local_service: [
+    '{brand}: salon and studio with a published rate card',
+    'Local service in {city} with booking slots on WhatsApp',
+    '{brand}: bridal, boutique and repair with listed prices',
+    'Neighbourhood studio in {city} taking same-day bookings',
+  ],
+  pg: [
+    '{brand}: girls PG with listed rent and room visits',
+    'Hostel in {city} with meals, Wi-Fi and a resident warden',
+    '{brand}: co-living rooms near campus with Sunday parent visits',
+    'Paying guest accommodation in {city} with single and sharing rooms',
+  ],
+  food: [
+    '{brand}: pure veg home tiffin with a weekly menu',
+    'Tiffin kitchen in {city} delivering lunch and dinner',
+    '{brand}: meal plans and office catering with listed prices',
+    'Home-style dabba service in {city} with sector delivery',
+  ],
+  professional: [
+    '{brand}: construction and glass packages with a free consultation',
+    'Trade practice in {city} with project photos and written quotes',
+    '{brand}: site work, CCTV and fit-out with a named callback',
+    'Professional practice in {city} for consultation and handover',
+  ],
   local: [
     '{brand}: trusted {city} business with online booking',
     'Neighbourhood favourite in {city} with loyal regulars',

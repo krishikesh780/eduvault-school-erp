@@ -11,7 +11,12 @@ export const SITE_CATEGORIES = [
   { id: 'it_consultancy', label: 'IT & Consultancy', hint: 'Software · cloud · consulting' },
   { id: 'gym', label: 'Gym & Fitness', hint: 'Gyms · PT · studios' },
   { id: 'hospital', label: 'Hospital & Clinic', hint: 'Departments · doctors · appointments' },
-  { id: 'local', label: 'Local & Professional', hint: 'Restaurants · salons · retail · travel' },
+  { id: 'factory', label: 'MSME Factory', hint: 'Catalogue · certifications · bulk quotes' },
+  { id: 'local_service', label: 'Salon & Local Service', hint: 'Rates · gallery · booking slots' },
+  { id: 'pg', label: 'PG & Hostel', hint: 'Rooms · rent · visit booking' },
+  { id: 'food', label: 'Food, Tiffin & Catering', hint: 'Menus · meal plans · delivery' },
+  { id: 'professional', label: 'Solo Professional', hint: 'Packages · portfolio · consultation' },
+  { id: 'local', label: 'Local & Professional', hint: 'Law · photo · hotel · other local' },
 ];
 
 export const CATEGORY_LABEL = SITE_CATEGORIES.reduce((acc, c) => {

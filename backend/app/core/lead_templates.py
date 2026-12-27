@@ -95,6 +95,41 @@ CATEGORY_LEAD_COPY: Dict[str, Dict[str, str]] = {
         "cta": "Book a discovery call",
         "cta_note": "A first conversation is complimentary and carries no obligation.",
     },
+    "factory": {
+        "ack": "Thank you for contacting {brand}.",
+        "hook": "Share the drawing, quantity and delivery city and sales will send a written quote.",
+        "proof": "Every dispatch lot carries an inspection sheet against the agreed drawing.",
+        "cta": "Request a bulk quote",
+        "cta_note": "A factory visit can be fixed on call or WhatsApp.",
+    },
+    "local_service": {
+        "ack": "Thank you for contacting {brand}.",
+        "hook": "Tell us the service and a preferred slot, and the desk will confirm.",
+        "proof": "Prices are listed before the work starts, and the same person stays with the job.",
+        "cta": "Book a slot",
+        "cta_note": "Walk-ins are welcome during working hours.",
+    },
+    "pg": {
+        "ack": "Thank you for contacting {brand}.",
+        "hook": "Share the room type and a visit date, and the warden will confirm the slot.",
+        "proof": "Rent, meals and gate timing are listed before a token is paid.",
+        "cta": "Book a room visit",
+        "cta_note": "A bed is held only after the visit and the token amount.",
+    },
+    "food": {
+        "ack": "Thank you for contacting {brand}.",
+        "hook": "Share the meal plan, diet and delivery area, and the kitchen will confirm the first dabba.",
+        "proof": "The weekly menu is posted before the plan starts, and a dabba can be paused the night before.",
+        "cta": "Start a meal plan",
+        "cta_note": "Lunch and dinner slots are confirmed for your sector.",
+    },
+    "professional": {
+        "ack": "Thank you for contacting {brand}.",
+        "hook": "We start with a short consultation before proposing a written package.",
+        "proof": "The quote, timeline and the person who answers the phone stay named.",
+        "cta": "Book a free consultation",
+        "cta_note": "The first consultation carries no obligation.",
+    },
     "local": {
         "ack": "Thank you for contacting {brand}.",
         "hook": "We review every enquiry and reply with the relevant details.",
@@ -152,6 +187,26 @@ INSTANT_ACK_COPY: Dict[str, Dict[str, str]] = {
         "subject": "Thank you for your appointment enquiry — {brand}",
         "line": "We have received your enquiry and will confirm appointment availability shortly.",
     },
+    "factory": {
+        "subject": "Thank you for your quote enquiry — {brand}",
+        "line": "We have received your enquiry and will reply with price and lead time.",
+    },
+    "local_service": {
+        "subject": "Thank you for your booking enquiry — {brand}",
+        "line": "We have received your enquiry and will confirm the slot shortly.",
+    },
+    "pg": {
+        "subject": "Thank you for your room enquiry — {brand}",
+        "line": "We have received your enquiry and will confirm the visit shortly.",
+    },
+    "food": {
+        "subject": "Thank you for your meal-plan enquiry — {brand}",
+        "line": "We have received your enquiry and will confirm the first delivery shortly.",
+    },
+    "professional": {
+        "subject": "Thank you for your consultation enquiry — {brand}",
+        "line": "We have received your enquiry and will call back with the matching package.",
+    },
     "local": {
         "subject": "Thank you for your enquiry — {brand}",
         "line": "We have received your enquiry and will reply with the relevant details shortly.",
@@ -184,6 +239,11 @@ def category_title(category: str) -> str:
         "tax": "Tax & Accounting",
         "gym": "Gym & Fitness",
         "hospital": "Hospital & Clinic",
+        "factory": "MSME Factory",
+        "local_service": "Salon & Local Service",
+        "professional": "Solo Professional",
+        "pg": "PG & Hostel",
+        "food": "Food, Tiffin & Catering",
         "it_consultancy": "IT & Consultancy",
         "local": "Local & Professional",
     }

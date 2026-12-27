@@ -219,6 +219,31 @@ const CATEGORY_BRIEF = {
     notes: 'Software and cloud consultancy, product engineering, 40+ launches',
     tip: 'Capabilities, case studies and a discovery-call CTA.',
   },
+  factory: {
+    brand: 'e.g. Shree Balaji Transformers',
+    notes: 'MSME works with a product catalogue, certifications and bulk quotes',
+    tip: 'Catalogue, inspection proof and a quote form.',
+  },
+  local_service: {
+    brand: 'e.g. Roopkala Beauty Salon',
+    notes: 'Salon or local service with a rate card, gallery and booking slots',
+    tip: 'Rates, recent work and how to book.',
+  },
+  pg: {
+    brand: 'e.g. Saket Girls PG',
+    notes: 'Girls or co-living PG with room types, rent, amenities and visit booking',
+    tip: 'Rooms, rent and a visit form come first.',
+  },
+  food: {
+    brand: 'e.g. Annapurna Home Tiffin',
+    notes: 'Home tiffin kitchen with a weekly menu, meal plans and delivery areas',
+    tip: 'Menu, plans and a delivery-area form.',
+  },
+  professional: {
+    brand: 'e.g. Prime Construction & Glass Works',
+    notes: 'Trade practice with packages, project photos and a free consultation',
+    tip: 'Packages, portfolio and a consultation CTA.',
+  },
   local: {
     brand: 'e.g. Sharma Hair Studio',
     notes: 'Neighbourhood studio with walk-in service, home visits and packages',
@@ -252,6 +277,11 @@ const CATEGORY_NOUN = {
   gym: 'Fitness',
   hospital: 'Care',
   it_consultancy: 'Tech',
+  factory: 'Works',
+  local_service: 'Studio',
+  pg: 'PG',
+  food: 'Kitchen',
+  professional: 'Practice',
   local: 'Services',
 };
 
@@ -302,6 +332,26 @@ const BLUEPRINT_RECOS = {
   it_consultancy: {
     template: 'catalogue',
     reason: 'Firms win on capabilities and case studies — a service grid beats a long intro.',
+  },
+  factory: {
+    template: 'catalogue',
+    reason: 'Buyers scan the catalogue, certifications and a bulk-quote form first.',
+  },
+  local_service: {
+    template: 'conversion',
+    reason: 'Rates, a gallery and a booking slot are the whole funnel.',
+  },
+  pg: {
+    template: 'conversion',
+    reason: 'Rooms, rent and a visit form are the whole funnel.',
+  },
+  food: {
+    template: 'conversion',
+    reason: 'The weekly menu, meal plans and a delivery form are the whole funnel.',
+  },
+  professional: {
+    template: 'catalogue',
+    reason: 'Packages and project photos lead; the consultation form follows.',
   },
   local: {
     template: 'conversion',
@@ -502,6 +552,31 @@ const AI_BRIEF_BY_CATEGORY = {
     brand: 'e.g. Northstar Technology Consulting',
     notes: 'e.g. Software and cloud consultancy, product engineering for growing teams',
     chips: ['Cloud & DevOps consulting', 'Product engineering partner', 'Fixed-scope discovery sprints'],
+  },
+  factory: {
+    brand: 'e.g. Shree Balaji Transformers',
+    notes: 'e.g. Transformer and panel works with catalogue, ISO process and bulk quotes',
+    chips: ['Product catalogue', 'ISO process', 'Bulk quotes on WhatsApp'],
+  },
+  local_service: {
+    brand: 'e.g. Roopkala Beauty Salon',
+    notes: 'e.g. Salon or local service with published rates and appointment slots',
+    chips: ['Published rate card', 'Date and time slots', 'Gallery of recent work'],
+  },
+  pg: {
+    brand: 'e.g. Saket Girls PG',
+    notes: 'e.g. Girls PG in Saket with sharing rooms, meals and a resident warden',
+    chips: ['Listed monthly rent', 'Room visit booking', 'Meals and Wi-Fi included'],
+  },
+  food: {
+    brand: 'e.g. Annapurna Home Tiffin',
+    notes: 'e.g. Pure veg tiffin kitchen in Noida with weekly menus and sector delivery',
+    chips: ['Pure veg kitchen', 'Weekly lunch and dinner', 'Meal plans by sector'],
+  },
+  professional: {
+    brand: 'e.g. Prime Construction & Glass Works',
+    notes: 'e.g. Construction and glass practice with packages and a free consultation',
+    chips: ['Written packages', 'Project portfolio', 'Free consultation'],
   },
   local: {
     brand: 'e.g. Sharma Hair Studio',

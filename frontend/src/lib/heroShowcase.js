@@ -15,6 +15,11 @@ export const HERO_CATEGORY_COPY = {
   it_consultancy: { emoji: '💻', label: 'IT & Consulting' },
   gym: { emoji: '🏋️', label: 'Gym & Fitness' },
   hospital: { emoji: '🏥', label: 'Hospital' },
+  factory: { emoji: '🏭', label: 'Factory' },
+  local_service: { emoji: '💇', label: 'Salon & Service' },
+  pg: { emoji: '🏠', label: 'PG & Hostel' },
+  food: { emoji: '🍱', label: 'Food & Tiffin' },
+  professional: { emoji: '🧰', label: 'Professional' },
   local: { emoji: '🏪', label: 'Local & Professional' },
 };
 
@@ -30,6 +35,11 @@ const ORDER = [
   'it_consultancy',
   'gym',
   'hospital',
+  'factory',
+  'local_service',
+  'pg',
+  'food',
+  'professional',
   'local',
 ];
 

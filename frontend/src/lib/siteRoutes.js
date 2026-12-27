@@ -21,6 +21,11 @@ export const CATEGORY_PREFIXES = {
   it_consultancy: 'it-consultancy',
   gym: 'gym',
   hospital: 'hospital',
+  factory: 'factory',
+  local_service: 'local-service',
+  pg: 'pg',
+  food: 'food',
+  professional: 'professional',
   local: 'local',
 };
 

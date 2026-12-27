@@ -60,6 +60,31 @@ const SETS = {
     [6476257, 12903168, 6476255, 6192762, 577195, 3747070],
   ],
   // Neutral people-at-work / interior photos for a generic local business.
+  factory: [
+    [39662599, 5279317, 257736, 30367510, 236698, 1216589],
+    [39639325, 17842834, 257736, 38831295, 10290624, 1216588],
+    [27382493, 36397791, 32845682, 29842696, 8803230, 29442953],
+    [39013526, 28752153, 1108101, 28929510, 10290624, 37602851],
+    [32200453, 17180807, 40760513, 27102111, 585418, 585419],
+  ],
+  local_service: [
+    [3993449, 3992874, 3065209, 3992870, 1813272, 3993444],
+    [1319460, 3993467, 262978, 958545, 3992855, 3738349],
+  ],
+  pg: [
+    [1743229, 439227, 2082087, 6585764, 90317, 1571453],
+    [271624, 1454806, 271743, 1648776, 271816, 1571463],
+    [2631746, 6585757, 4907191, 1329711, 279719, 4393021],
+  ],
+  food: [
+    [5835353, 5410400, 5560763, 958545, 3935350, 1117862],
+    [1640777, 1640770, 674574, 3338497, 2474661, 7625056],
+    [2474661, 674574, 2474658, 1640777, 3338497, 7625056],
+  ],
+  professional: [
+    [1216589, 1216588, 323780, 834892, 442150, 259588],
+    [1571460, 2760243, 585419, 323705, 1643383, 1216589],
+  ],
   local: [
     [6963053, 6927546, 6863330, 8297076, 5816300, 7654131],
     [8068654, 6863175, 7821551, 5198201, 210990, 6927599],
@@ -78,7 +103,14 @@ function hashSeed(text) {
 /** Six stock photos for a category, deterministic per theme key. */
 export function stockImageSet(category, seed = '') {
   const pool = SETS[(category || '').toLowerCase()] || SETS.school;
-  const ids = pool[hashSeed(seed) % pool.length];
+  const cat = (category || '').toLowerCase();
+  const variantMatch = String(seed || '').match(/#(\d+)\s*$/);
+  // Factory demos ship a distinct image_variant so each ready-made theme keeps its own photos.
+  const index =
+    cat === 'factory' && variantMatch
+      ? Number(variantMatch[1]) % pool.length
+      : hashSeed(seed) % pool.length;
+  const ids = pool[index];
   return ids.map((id) => stockUrl(id));
 }
 

@@ -202,6 +202,86 @@ NOTICE_COPY: Dict[str, Dict[str, Any]] = {
             ],
         },
     },
+    "factory": {
+        "board_label": "Announcements",
+        "heading": "Factory & Dispatch Updates",
+        "intro": "Production slots, dispatch dates, buyer visits and holiday notices — posted by the works office.",
+        "search_placeholder": "Search factory updates…",
+        "empty": "No factory updates yet.",
+        "types": ["Dispatch", "Production", "Buyer Visit", "Holiday", "General"],
+        "default_notice": {
+            "title": "Bulk quotes open this week",
+            "category": "Production",
+            "points": [
+                "Share the drawing and monthly quantity for a written quote",
+                "Factory visits by appointment on working days",
+            ],
+        },
+    },
+    "local_service": {
+        "board_label": "Announcements",
+        "heading": "Studio & Service Updates",
+        "intro": "Opening hours, seasonal offers, menu changes and holiday notices — posted by the studio.",
+        "search_placeholder": "Search studio updates…",
+        "empty": "No studio updates yet.",
+        "types": ["Offer", "Hours", "Booking", "Menu", "Holiday", "General"],
+        "default_notice": {
+            "title": "Book a slot or walk in",
+            "category": "Booking",
+            "points": [
+                "Rate card and menu prices are listed on the website",
+                "Call or WhatsApp to confirm the same-day slot",
+            ],
+        },
+    },
+    "pg": {
+        "board_label": "Announcements",
+        "heading": "PG & Hostel Notices",
+        "intro": "Gate timings, meal changes, visitor hours and holiday notices — posted by the warden.",
+        "search_placeholder": "Search PG notices…",
+        "empty": "No PG notices yet.",
+        "types": ["Rooms", "Meals", "Visitors", "Gate", "Holiday", "General"],
+        "default_notice": {
+            "title": "Room visits open this week",
+            "category": "Rooms",
+            "points": [
+                "Share the room type and a visit date on the enquiry form",
+                "Parents may visit on Sunday between 11 AM and 5 PM",
+            ],
+        },
+    },
+    "food": {
+        "board_label": "Announcements",
+        "heading": "Kitchen & Delivery Updates",
+        "intro": "Weekly menus, pause rules, delivery slots and holiday notices — posted by the kitchen.",
+        "search_placeholder": "Search kitchen updates…",
+        "empty": "No kitchen updates yet.",
+        "types": ["Menu", "Delivery", "Pause", "Catering", "Holiday", "General"],
+        "default_notice": {
+            "title": "This week's tiffin menu is posted",
+            "category": "Menu",
+            "points": [
+                "Lunch leaves the kitchen by 11:30 AM",
+                "Pause a dabba on WhatsApp before 8 PM the previous day",
+            ],
+        },
+    },
+    "professional": {
+        "board_label": "Announcements",
+        "heading": "Project & Consultation Updates",
+        "intro": "Site visits, package changes, handover notes and holiday notices — posted by the practice.",
+        "search_placeholder": "Search project updates…",
+        "empty": "No project updates yet.",
+        "types": ["Consultation", "Site Visit", "Handover", "Holiday", "General"],
+        "default_notice": {
+            "title": "Free consultation this week",
+            "category": "Consultation",
+            "points": [
+                "Share the site or service you need on the enquiry form",
+                "Written packages are confirmed before work starts",
+            ],
+        },
+    },
     "local": {
         "board_label": "Announcements",
         "heading": "Shop & Service Updates",
