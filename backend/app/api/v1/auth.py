@@ -330,10 +330,15 @@ def _link_legacy(db: Session, email: str, target, kind: str, password: str) -> A
         if team_id is not None:
             user.team_member_id = team_id
 
-    if fb.is_configured() and (not user.firebase_uid or user.firebase_uid.startswith("legacy:")):
+    if fb.is_configured():
         # get_user_by_email() returns a dict, create_user() returns a uid string.
         existing = fb.get_user_by_email(email)
-        uid = (existing or {}).get("uid") or fb.create_user(email, password)
+        uid = (existing or {}).get("uid") or ""
+        if uid:
+            # Keep Firebase aligned with the password that just signed in locally.
+            fb.set_password(uid, password)
+        elif not user.firebase_uid or user.firebase_uid.startswith("legacy:"):
+            uid = fb.create_user(email, password) or ""
         if uid:
             user.firebase_uid = uid
     db.commit()
@@ -480,9 +485,22 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
             if exc.code == "TOO_MANY_ATTEMPTS_TRY_LATER":
                 raise HTTPException(status_code=429, detail="Too many attempts. Try again later.")
             if mode == "firebase" or not _firebase_should_fallback(exc.code, email):
-                write_audit(db, "auth.login.failed", target=email, ip=ip,
-                            meta={"reason": exc.code, "provider": "firebase"})
-                raise HTTPException(status_code=401, detail="Invalid email or password.")
+                # Admin password resets update the local hash first. If Firebase
+                # still has the previous password, dual mode must accept the
+                # verified local password instead of locking the client out.
+                local_ok = False
+                if mode != "firebase" and exc.code in (
+                    "INVALID_LOGIN_CREDENTIALS",
+                    "INVALID_PASSWORD",
+                    "INVALID_EMAIL",
+                    "EMAIL_NOT_FOUND",
+                ):
+                    legacy = _legacy_lookup(db, email)
+                    local_ok = bool(legacy and verify_password(password, legacy[0].password_hash))
+                if not local_ok:
+                    write_audit(db, "auth.login.failed", target=email, ip=ip,
+                                meta={"reason": exc.code, "provider": "firebase"})
+                    raise HTTPException(status_code=401, detail="Invalid email or password.")
 
     # 2. Legacy password path (dual-mode migration / Firebase not configured)
     if user is None:

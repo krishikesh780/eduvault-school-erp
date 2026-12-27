@@ -10519,22 +10519,49 @@ def _sync_identity_credentials(db: Session, school: School, email: Optional[str]
     from app.core import firebase_auth as fb
 
     result = {"firebase": False, "auth_user": False}
-    user = db.query(AuthUser).filter(AuthUser.school_id == school.id).first()
-    if user is None and email:
-        user = db.query(AuthUser).filter(AuthUser.email == email).first()
+    owner_email = (email or school.email or "").strip().lower()
+    # Owner identity only. A staff AuthUser can share school_id and must not
+    # receive the owner's email or password.
+    user = None
+    if owner_email:
+        user = (
+            db.query(AuthUser)
+            .filter(AuthUser.email == owner_email, AuthUser.staff_member_id.is_(None))
+            .first()
+        )
     if user is None:
-        return result
+        user = (
+            db.query(AuthUser)
+            .filter(AuthUser.school_id == school.id, AuthUser.staff_member_id.is_(None))
+            .first()
+        )
 
-    if email and user.email != email:
+    if user is not None and email and user.email != email:
         user.email = email
         result["auth_user"] = True
-        if user.firebase_uid and fb.is_configured():
-            result["firebase"] = bool(fb.set_email(user.firebase_uid, email))
-    if password:
+
+    if user is not None and password:
         user.perms_version = (user.perms_version or 1) + 1
         result["auth_user"] = True
-        if user.firebase_uid and fb.is_configured():
-            result["firebase"] = bool(fb.set_password(user.firebase_uid, password))
+
+    if fb.is_configured() and owner_email:
+        uid = ""
+        if user is not None and user.firebase_uid and not str(user.firebase_uid).startswith("legacy:"):
+            uid = user.firebase_uid
+        if not uid:
+            uid = ((fb.get_user_by_email(owner_email) or {}).get("uid") or "")
+        if email and uid:
+            result["firebase"] = bool(fb.set_email(uid, email)) or result["firebase"]
+        if password:
+            if uid:
+                result["firebase"] = bool(fb.set_password(uid, password))
+            else:
+                created = fb.create_user(owner_email, password) or ""
+                result["firebase"] = bool(created)
+                uid = created
+        if user is not None and uid and user.firebase_uid != uid:
+            user.firebase_uid = uid
+            result["auth_user"] = True
     return result
 
 
