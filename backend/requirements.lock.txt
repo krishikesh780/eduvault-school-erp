@@ -49,7 +49,7 @@ pillow==13.0.0
 qrcode==8.2
 # Pharmacy bill PDF import (`app/core/pharmacy_pdf.py`) imports these lazily;
 # without them the web image fails only at runtime.
-pypdf==6.21.4
+pypdf==7.2.0
 pdfplumber==0.11.11
 pdfminer.six==20260107
 pypdfium2==5.15.2
