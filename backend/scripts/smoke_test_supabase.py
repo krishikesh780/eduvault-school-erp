@@ -41,15 +41,32 @@ check("ready", st == 200 and isinstance(body, dict) and body.get("status") == "r
 
 st, body, ms = call("GET", "/api/v1/public/website-samples")
 samples = body.get("samples") if isinstance(body, dict) else None
-laid_out = [
+classics = {"emerald", "crimson", "royal", "indigo", "smartweb-platform"}
+catalog = [
     row for row in (samples or [])
-    if isinstance(row, dict) and isinstance(row.get("design"), dict) and row["design"].get("programme_layout")
+    if isinstance(row, dict) and str(row.get("id") or "") not in classics
+]
+laid_out = [
+    row for row in catalog
+    if isinstance(row.get("design"), dict) and row["design"].get("programme_layout")
 ]
 check(
     "catalog theme layouts",
-    st == 200 and isinstance(samples, list) and len(laid_out) >= 75,
-    {"samples": len(samples) if isinstance(samples, list) else samples, "with_layout": len(laid_out)},
+    st == 200 and isinstance(samples, list) and catalog and len(laid_out) == len(catalog),
+    {"catalog": len(catalog), "with_layout": len(laid_out)},
 )
+
+# A Super Admin can hide a shipped theme from the public list. Preview still
+# has to serve the uniqueness layout for those keys.
+for key in ("tax-ledger", "school-heritage", "food-tiffin", "pg-rooms"):
+    st, body, ms = call("GET", "/api/v1/public/theme-samples/" + key)
+    website = body.get("website") if isinstance(body, dict) else None
+    design = website.get("theme_design") if isinstance(website, dict) else None
+    check(
+        "theme preview " + key,
+        st == 200 and isinstance(design, dict) and bool(design.get("programme_layout")),
+        {"status": st, "layout": (design or {}).get("programme_layout") if isinstance(design, dict) else None},
+    )
 
 if ADMIN_EMAIL and ADMIN_PASSWORD:
     # login super admin
